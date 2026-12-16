@@ -1,0 +1,24 @@
+{
+  "name": "sayeban",
+  "productName": "Sayeban",
+  "version": "1.0.0",
+  "description": "Sayeban desktop proxy/VPN client with a bundled sing-box engine, full-system tunneling, per-app rules and live connection logs.",
+  "main": "electron/main.cjs",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "web": "node src/web.js",
+    "test": "node --test test/*.test.js",
+    "engine:fetch": "node scripts/fetch-engine.mjs",
+    "package:win": "node scripts/package.mjs win32",
+    "package:linux": "node scripts/package.mjs linux"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.7.0"
+  },
+  "dependencies": {
+    "flag-icons": "^7.8.0"
+  }
+}

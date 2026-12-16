@@ -1,0 +1,252 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { defaultMode, capabilities } = require('./platform');
+const { nodeKey } = require('./analyzer');
+const secure = require('./secure');
+
+const DEFAULT_TEST_URL = 'https://cp.cloudflare.com/generate_204';
+const DEFAULT_SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=';
+const DEFAULT_UPLOAD_URL = 'https://speed.cloudflare.com/__up';
+const TIMELINE_LIMIT = 500;
+const PERF_HISTORY_LIMIT = 40;
+
+function defaultResult() {
+  return {
+    tcp: null, realDelay: null, download: null, upload: null, jitter: null, loss: null,
+    ok: null, status: null, error: null, checkedAt: null, tcpAt: null,
+    history: [],
+  };
+}
+
+function defaultState() {
+  return {
+    version: 2,
+    nodes: [],
+    subscriptions: [],
+    selected: 'auto',
+    routingMode: 'smart',
+    results: {},
+    timeline: [],
+    profiles: [],
+    settings: {
+      mode: defaultMode(),
+      localPort: 2080,
+      allowLan: false,
+      authEnabled: false,
+      authUser: '',
+      authPass: '',
+      testUrl: DEFAULT_TEST_URL,
+      speedUrl: DEFAULT_SPEED_URL,
+      uploadUrl: DEFAULT_UPLOAD_URL,
+      speedBytes: 5000000,
+      testWorkers: 4,
+      testTimeoutMs: 5000,
+      realDelayRounds: 1,
+      autoTestAfterImport: false,
+      autoTestAfterUpdate: false,
+      remoteDns: '1.1.1.1',
+      language: 'fa',
+      ipv6: true,
+      tunStack: 'mixed',
+      autoSelectMode: 'balanced',
+      rankingWeights: { latency: 30, download: 25, upload: 10, jitter: 15, loss: 20 },
+      autoFailover: false,
+      failoverThreshold: 3,
+      failoverIntervalSec: 30,
+    },
+    rules: {
+      iranDirect: true,
+      adBlock: true,
+      directDomains: [],
+      proxyDomains: [],
+      blockDomains: [],
+      appRules: [],
+    },
+  };
+}
+
+function isObject(v) {
+  return v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function deepMerge(base, patch) {
+  if (!isObject(patch)) return base;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (isObject(v) && isObject(base[k])) out[k] = deepMerge(base[k], v);
+    else if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+function randomId(len = 12) {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, len);
+}
+
+class Store {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.file = path.join(dataDir, 'state.json');
+    this.state = this.load();
+    this._migrate();
+  }
+
+  load() {
+    try {
+      if (fs.existsSync(this.file)) {
+        const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+        const merged = deepMerge(defaultState(), raw);
+        merged.settings = { ...defaultState().settings, ...(merged.settings || {}) };
+        merged.settings.authPass = secure.getSecret(this.dataDir, 'authPass') || merged.settings.authPass || '';
+        if (!merged.settings || typeof merged.settings.localPort !== 'number') {
+          merged.settings = { ...defaultState().settings, ...(merged.settings || {}) };
+        }
+        return merged;
+      }
+    } catch {
+      // corrupted state file: keep a copy and start clean
+      try {
+        if (fs.existsSync(this.file)) fs.copyFileSync(this.file, `${this.file}.corrupt-${Date.now()}`);
+      } catch {
+        // ignore
+      }
+    }
+    const s = defaultState();
+    s.settings.authPass = secure.getSecret(this.dataDir, 'authPass') || '';
+    return s;
+  }
+
+  _migrate() {
+    const s = this.state;
+    const def = defaultState();
+    if (!isObject(s.results)) s.results = {};
+    if (!Array.isArray(s.timeline)) s.timeline = [];
+    if (!Array.isArray(s.profiles)) s.profiles = [];
+    for (const node of s.nodes || []) {
+      if (!Array.isArray(node.tags)) node.tags = [];
+      if (typeof node.favorite !== 'boolean') node.favorite = false;
+      if (typeof node.pinned !== 'boolean') node.pinned = false;
+      if (typeof node.note !== 'string') node.note = '';
+      if (typeof node.quarantine !== 'boolean') node.quarantine = false;
+      if (!node.key) node.key = nodeKey(node);
+    }
+    for (const sub of s.subscriptions || []) {
+      if (!Array.isArray(sub.tags)) sub.tags = [];
+      if (sub.autoUpdateMin === undefined) sub.autoUpdateMin = 0;
+      if (sub.lastDiff === undefined) sub.lastDiff = null;
+      if (sub.usage === undefined) sub.usage = null;
+      if (sub.lastStatus === undefined) sub.lastStatus = sub.lastError ? 'error' : (sub.updatedAt ? 'ok' : null);
+      if (!Array.isArray(sub.snapshot)) {
+        sub.snapshot = (s.nodes || []).filter((n) => n.subscriptionId === sub.id).map((n) => ({ name: n.name, key: n.key }));
+      }
+    }
+    for (const [k, v] of Object.entries(s.settings)) {
+      if (v === undefined) delete s.settings[k];
+    }
+    s.settings = { ...def.settings, ...s.settings };
+    s.version = 2;
+  }
+
+  save() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    try { secure.setSecret(this.dataDir, 'authPass', this.state.settings && this.state.settings.authPass); } catch {}
+    const out = JSON.parse(JSON.stringify(this.state));
+    if (out.settings) out.settings.authPass = '';
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), 'utf8');
+    fs.renameSync(tmp, this.file);
+  }
+
+  get() {
+    return this.state;
+  }
+
+  update(mutator) {
+    mutator(this.state);
+    this.save();
+    return this.state;
+  }
+
+  addNode(parsed, extra = {}) {
+    const node = {
+      id: randomId(12),
+      name: parsed.name,
+      protocol: parsed.protocol,
+      host: parsed.host,
+      port: parsed.port,
+      raw: parsed.raw || '',
+      outbound: parsed.outbound,
+      key: nodeKey(parsed),
+      subscriptionId: extra.subscriptionId || null,
+      favorite: false,
+      pinned: false,
+      tags: [],
+      note: '',
+      quarantine: false,
+      createdAt: Date.now(),
+    };
+    this.state.nodes.push(node);
+    return node;
+  }
+
+  addNodes(parsedNodes, extra = {}) {
+    return parsedNodes.map((p) => this.addNode(p, extra));
+  }
+
+  findNode(id) {
+    return this.state.nodes.find((n) => n.id === id) || null;
+  }
+
+  removeNode(id) {
+    const idx = this.state.nodes.findIndex((n) => n.id === id);
+    if (idx < 0) return false;
+    this.state.nodes.splice(idx, 1);
+    delete this.state.results[id];
+    if (this.state.selected === id) this.state.selected = 'auto';
+    return true;
+  }
+
+  removeNodes(ids) {
+    const set = new Set(ids);
+    const before = this.state.nodes.length;
+    this.state.nodes = this.state.nodes.filter((n) => !set.has(n.id));
+    for (const id of set) delete this.state.results[id];
+    if (set.has(this.state.selected)) this.state.selected = 'auto';
+    return before - this.state.nodes.length;
+  }
+
+  getResult(nodeId) {
+    if (!this.state.results[nodeId]) this.state.results[nodeId] = defaultResult();
+    const r = this.state.results[nodeId];
+    if (!Array.isArray(r.history)) r.history = [];
+    return r;
+  }
+
+  addHistorySample(nodeId, sample) {
+    const r = this.getResult(nodeId);
+    r.history.push({ t: Date.now(), ...sample });
+    if (r.history.length > PERF_HISTORY_LIMIT) r.history = r.history.slice(-PERF_HISTORY_LIMIT);
+  }
+
+  addEvent(type, message, extra = {}) {
+    const event = { id: randomId(10), t: Date.now(), type, message, ok: extra.ok !== false, ...extra };
+    delete event.id2;
+    this.state.timeline.push(event);
+    if (this.state.timeline.length > TIMELINE_LIMIT) this.state.timeline = this.state.timeline.slice(-TIMELINE_LIMIT);
+    return event;
+  }
+
+  ensureDefaults() {
+    const fresh = defaultState();
+    if (!capabilities().systemProxy && this.state.settings.mode === 'system') {
+      // A state copied from another machine (or a Linux box without gsettings)
+      // must not silently pretend the system proxy is active.
+      this.state.settings.mode = fresh.settings.mode;
+    }
+  }
+}
+
+module.exports = { Store, defaultState, defaultResult, DEFAULT_TEST_URL, deepMerge, randomId, TIMELINE_LIMIT };

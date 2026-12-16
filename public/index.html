@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>سایه‌بان — کلاینت پروکسی و تونل امن</title>
+  <link rel="icon" type="image/svg+xml" href="/icons/logo.svg">
+  <link rel="preload" href="/fonts/vazirmatn-arabic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" aria-label="ناوبری اصلی">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" role="img">
+            <defs>
+              <linearGradient id="brandGrad" x1="4" y1="2" x2="36" y2="38" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#5eead4"/>
+                <stop offset="0.55" stop-color="#38bdf8"/>
+                <stop offset="1" stop-color="#a78bfa"/>
+              </linearGradient>
+            </defs>
+            <path d="M20 2.8 33.6 7.6v11.1c0 8.4-5.7 14.9-13.6 18.9C12.1 33.6 6.4 27.1 6.4 18.7V7.6L20 2.8Z" fill="url(#brandGrad)"/>
+            <path d="M22.3 9.2 13.6 22h5.2l-1.4 8.4L26.6 17h-5.3l1-7.8Z" fill="#07111f"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>سایه‌بان</strong>
+          <span>پروکسی و تونل امن</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav"></nav>
+      <div class="sidebar-foot">
+        <div class="engine-chip" id="engine-chip">
+          <span class="dot"></span>
+          <span class="engine-chip-text">در حال بارگذاری…</span>
+        </div>
+        <div class="sidebar-tiny">موتور داخلی <bdi class="ltr">sing-box 1.14.9</bdi></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-heading">
+          <h1 id="page-title">داشبورد</h1>
+          <p id="page-sub">وضعیت اتصال و کنترل سریع</p>
+        </div>
+        <div class="top-actions">
+          <span class="status-pill is-down" id="top-status"><i></i><span>قطع</span></span>
+          <button class="btn ghost small" id="top-ip-btn" type="button">تست آی‌پی</button>
+        </div>
+      </header>
+
+      <div class="views" id="views">
+        <section class="view" data-view="dashboard" id="view-dashboard">
+          <div id="dash-root"></div>
+        </section>
+
+        <section class="view" data-view="configs" id="view-configs" hidden>
+          <div id="configs-root"></div>
+        </section>
+
+        <section class="view" data-view="subscriptions" id="view-subscriptions" hidden>
+          <div id="subs-root"></div>
+        </section>
+
+        <section class="view" data-view="diagnostics" id="view-diagnostics" hidden>
+          <div id="diag-root"></div>
+        </section>
+
+        <section class="view" data-view="logs" id="view-logs" hidden>
+          <div class="logs-stats" id="logs-stats"></div>
+          <div class="card" style="margin-bottom:12px">
+            <h3 class="card-title">Application Intelligence</h3>
+            <div id="app-intel" class="caption">در حال جمع‌آوری…</div>
+          </div>
+          <section class="card logs-card">
+            <div class="logs-toolbar">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+                <input id="log-search" type="search" placeholder="جست‌وجوی دامنه، برنامه، IP یا قانون…" autocomplete="off">
+              </div>
+              <select id="log-app" class="input select-compact" aria-label="فیلتر برنامه"><option value="">همه برنامه‌ها</option></select>
+              <select id="log-status" class="input select-compact" aria-label="فیلتر وضعیت">
+                <option value="">همه وضعیت‌ها</option>
+                <option value="active">فعال</option>
+                <option value="closed">پایان‌یافته</option>
+                <option value="blocked">مسدود</option>
+              </select>
+              <select id="log-route" class="input select-compact" aria-label="فیلتر مسیر">
+                <option value="">همه مسیرها</option>
+                <option value="proxy">از پروکسی</option>
+                <option value="direct">مستقیم</option>
+                <option value="block">مسدود</option>
+              </select>
+              <button id="log-group" class="btn ghost small" type="button">گروه‌بندی بر اساس برنامه</button>
+              <button id="log-pause" class="btn ghost small" type="button">توقف زنده</button>
+              <button id="log-export" class="btn ghost small" type="button">خروجی CSV</button>
+              <button id="log-clear" class="btn danger-ghost small" type="button">پاک کردن</button>
+            </div>
+            <div class="logs-note" id="logs-note">
+              هر ردیف یک اتصال واقعی است: نام برنامه، مقصد (دامنه/SNI)، IP مقصد، مسیر عبور، قانون و حجم داده.
+              <span class="logs-live" id="logs-live"><i></i> زنده</span>
+            </div>
+            <div class="table-wrap">
+              <table class="log-table">
+                <thead>
+                  <tr>
+                    <th>زمان</th>
+                    <th>برنامه</th>
+                    <th>مقصد درخواست</th>
+                    <th>مسیر</th>
+                    <th>قانون</th>
+                    <th>حجم</th>
+                    <th>مدت</th>
+                    <th>وضعیت</th>
+                  </tr>
+                </thead>
+                <tbody id="logs-body"></tbody>
+              </table>
+            </div>
+            <div class="logs-foot">
+              <span id="logs-foot-text"></span>
+              <button id="log-more" class="btn ghost small" type="button" hidden>نمایش بیشتر</button>
+            </div>
+          </section>
+        </section>
+
+        <section class="view" data-view="rules" id="view-rules" hidden>
+          <div id="rules-root"></div>
+        </section>
+
+        <section class="view" data-view="settings" id="view-settings" hidden>
+          <div id="settings-root"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="modal-root" hidden></div>
+  <div id="toasts" class="toast-wrap" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
