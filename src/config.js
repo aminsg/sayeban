@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { domainToASCII } = require('url');
 const { ensureDir } = require('./paths');
+const { BLACKOUT_ESSENTIAL_DOMAINS, BLACKOUT_BLOCK_DOMAINS } = require('./circumvention-extra');
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -214,6 +215,10 @@ function buildConfig(state, opts) {
     selectedTag = 'auto',
     warpOutbound = null,
     torPort = null,
+    psiphonPort = null,
+    dnsttPort = null,
+    i2pPort = null,
+    icmpPort = null,
     skipRemoteRuleSets = false,
   } = opts;
   const settings = state.settings || {};
@@ -233,11 +238,24 @@ function buildConfig(state, opts) {
 
   const hasWarp = Boolean(warpOutbound && warpOutbound.private_key && warpOutbound.peer_public_key);
   const hasTor = Number.isInteger(Number(torPort)) && Number(torPort) > 0;
+  const hasPsiphon = Number.isInteger(Number(psiphonPort)) && Number(psiphonPort) > 0;
+  const hasDnstt = Number.isInteger(Number(dnsttPort)) && Number(dnsttPort) > 0;
+  const hasI2p = Number.isInteger(Number(i2pPort)) && Number(i2pPort) > 0;
+  const hasIcmp = Number.isInteger(Number(icmpPort)) && Number(icmpPort) > 0;
   const validNodeIds = new Set((state.nodes || []).filter((n) => n && n.outbound).map((n) => n.id));
 
   const selectorOutbounds = nodeTags.length ? ['auto', ...nodeTags] : [];
   if (hasWarp) selectorOutbounds.push('warp');
   if (hasTor) selectorOutbounds.push('tor');
+  if (hasPsiphon) selectorOutbounds.push('psiphon');
+  if (hasDnstt) selectorOutbounds.push('dnstt');
+  if (hasI2p) selectorOutbounds.push('i2p');
+  if (hasIcmp) selectorOutbounds.push('icmp');
+
+  const now = Date.now();
+  const activeGuests = (state.guestUsers || [])
+    .filter((g) => g && g.username && g.password && (!g.expiresAt || g.expiresAt > now))
+    .map((g) => ({ username: String(g.username), password: String(g.password) }));
 
   const inbounds = [{
     type: 'mixed',
@@ -246,7 +264,16 @@ function buildConfig(state, opts) {
     listen_port: mixedPort,
   }];
   if (settings.authEnabled && settings.authUser && settings.authPass) {
-    inbounds[0].users = [{ username: String(settings.authUser), password: String(settings.authPass) }];
+    inbounds[0].users = [{ username: String(settings.authUser), password: String(settings.authPass) }, ...activeGuests];
+  } else if (activeGuests.length) {
+    const guestPort = cleanPort(opts.guestPort || (mixedPort < 65535 ? mixedPort + 1 : mixedPort - 1), mixedPort + 1, 1024, 65535);
+    inbounds.push({
+      type: 'mixed',
+      tag: 'guest-in',
+      listen: '0.0.0.0',
+      listen_port: guestPort,
+      users: activeGuests,
+    });
   }
   if (mode === 'tun') {
     const tunInbound = {
@@ -296,16 +323,23 @@ function buildConfig(state, opts) {
       ob.detour = 'warp';
     } else if (detour === 'tor' && hasTor) {
       ob.detour = 'tor';
+    } else if (detour === 'psiphon' && hasPsiphon) {
+      ob.detour = 'psiphon';
+    } else if (detour === 'dnstt' && hasDnstt) {
+      ob.detour = 'dnstt';
     } else if (detour && detour !== node.id && validNodeIds.has(detour)) {
       ob.detour = `node-${detour}`;
     }
 
-    // TLS Fragment anti-censorship
+    // TLS Fragment & Traffic-Shaping anti-censorship
     const useFrag = (node.fragment && node.fragment.enabled) || Boolean(settings.fragmentEnabled);
-    if (useFrag && ob.tls && ob.tls.enabled) {
-      ob.tls.fragment = true;
-      ob.tls.fragment_fallback_delay = String((node.fragment && node.fragment.fallbackDelay) || settings.fragmentFallbackDelay || '200ms');
-      if ((node.fragment && node.fragment.recordFragment) || settings.recordFragment) {
+    const useRecordFrag = Boolean((node.fragment && node.fragment.recordFragment) || settings.recordFragment || (settings.trafficShaping && settings.trafficShaping.enabled));
+    if ((useFrag || useRecordFrag) && ob.tls && ob.tls.enabled) {
+      if (useFrag) {
+        ob.tls.fragment = true;
+        ob.tls.fragment_fallback_delay = String((node.fragment && node.fragment.fallbackDelay) || settings.fragmentFallbackDelay || '200ms');
+      }
+      if (useRecordFrag) {
         ob.tls.record_fragment = true;
       }
     }
@@ -342,6 +376,42 @@ function buildConfig(state, opts) {
       version: '5',
     });
   }
+  if (hasPsiphon) {
+    outbounds.push({
+      type: 'socks',
+      tag: 'psiphon',
+      server: '127.0.0.1',
+      server_port: Number(psiphonPort),
+      version: '5',
+    });
+  }
+  if (hasDnstt) {
+    outbounds.push({
+      type: 'socks',
+      tag: 'dnstt',
+      server: '127.0.0.1',
+      server_port: Number(dnsttPort),
+      version: '5',
+    });
+  }
+  if (hasI2p) {
+    outbounds.push({
+      type: 'socks',
+      tag: 'i2p',
+      server: '127.0.0.1',
+      server_port: Number(i2pPort),
+      version: '5',
+    });
+  }
+  if (hasIcmp) {
+    outbounds.push({
+      type: 'socks',
+      tag: 'icmp',
+      server: '127.0.0.1',
+      server_port: Number(icmpPort),
+      version: '5',
+    });
+  }
 
   outbounds.push({ type: 'direct', tag: 'direct' });
 
@@ -360,6 +430,19 @@ function buildConfig(state, opts) {
     if (rr) routeRules.push(rr);
   }
   if (routingMode === 'smart') {
+    if (settings.blackoutMode) {
+      routeRules.push({
+        domain: BLACKOUT_BLOCK_DOMAINS,
+        domain_suffix: BLACKOUT_BLOCK_DOMAINS.map((d) => `.${d}`),
+        action: 'reject',
+      });
+      routeRules.push({
+        domain: BLACKOUT_ESSENTIAL_DOMAINS,
+        domain_suffix: BLACKOUT_ESSENTIAL_DOMAINS.map((d) => `.${d}`),
+        action: 'route',
+        outbound: 'proxy',
+      });
+    }
     if (rules.adBlock) {
       routeRules.push({ rule_set: 'ads-domains', action: 'reject' });
     }
@@ -371,6 +454,40 @@ function buildConfig(state, opts) {
     }
     if (rules.iranDirect && !settings.killSwitch) {
       routeRules.push({ rule_set: iranSetTags, action: 'route', outbound: 'direct' });
+    }
+    // Flow-Aware Multi-Path Split Routing
+    const flowCfg = settings.flowRouting || {};
+    if (flowCfg.enabled) {
+      const resolveFlowTag = (rawTag) => {
+        const t = String(rawTag || '').trim();
+        if (!t || t === 'proxy') return 'proxy';
+        if (t === 'auto' && nodeTags.length) return 'auto';
+        if (t === 'warp' && hasWarp) return 'warp';
+        if (t === 'tor' && hasTor) return 'tor';
+        if (t === 'psiphon' && hasPsiphon) return 'psiphon';
+        if (t === 'dnstt' && hasDnstt) return 'dnstt';
+        if (t === 'i2p' && hasI2p) return 'i2p';
+        if (t === 'icmp' && hasIcmp) return 'icmp';
+        const bare = t.replace(/^node-/, '');
+        if (validNodeIds.has(bare)) return `node-${bare}`;
+        return 'proxy';
+      };
+      const interOut = resolveFlowTag(flowCfg.interactiveTag);
+      const bulkOut = resolveFlowTag(flowCfg.bulkTag);
+      if (interOut !== 'proxy') {
+        const interParsed = parseDomainEntries(flowCfg.interactiveDomains || []);
+        if (interParsed.domains.length || interParsed.cidrs.length) {
+          routeRules.push(domainRuleFields(interParsed.domains, interParsed.cidrs, { action: 'route', outbound: interOut }));
+        }
+        routeRules.push({ network: ['udp'], port: [53, 853, 3478, 3479, 5222, 5228, 27015], action: 'route', outbound: interOut });
+        routeRules.push({ port: [22, 5222, 5228], action: 'route', outbound: interOut });
+      }
+      if (bulkOut !== 'proxy') {
+        const bulkParsed = parseDomainEntries(flowCfg.bulkDomains || ['youtube.com', 'googlevideo.com', 'twitch.tv', 'githubusercontent.com']);
+        if (bulkParsed.domains.length || bulkParsed.cidrs.length) {
+          routeRules.push(domainRuleFields(bulkParsed.domains, bulkParsed.cidrs, { action: 'route', outbound: bulkOut }));
+        }
+      }
     }
   }
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });

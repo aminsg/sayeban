@@ -16,6 +16,7 @@ const PERF_HISTORY_LIMIT = 40;
 function defaultResult() {
   return {
     tcp: null, realDelay: null, download: null, upload: null, jitter: null, loss: null,
+    decayRatio: null, throttled: false, speedCurve: [],
     ok: null, status: null, error: null, checkedAt: null, tcpAt: null,
     history: [],
   };
@@ -31,6 +32,10 @@ function defaultState() {
     results: {},
     timeline: [],
     profiles: [],
+    cleanIpPool: {},
+    guestUsers: [],
+    canaryTimeline: [],
+    operatorSla: {},
     settings: {
       mode: defaultMode(),
       localPort: 2080,
@@ -56,6 +61,44 @@ function defaultState() {
       autoFailover: false,
       failoverThreshold: 3,
       failoverIntervalSec: 30,
+      microFailover: true,
+      stallThreshold: 3,
+      circuitBreakerEnabled: true,
+      circuitBreakerThreshold: 3,
+      cleanIpAutoRotate: false,
+      operatorAutoSwitch: true,
+      chaff: {
+        enabled: false,
+        intensity: 'low',
+        humanBurst: false,
+        targets: ['www.aparat.com', 'www.digikala.com', 'www.cloudflare.com'],
+      },
+      blackoutMode: false,
+      trafficShaping: {
+        enabled: false,
+        humanBurst: false,
+      },
+      dnstt: {
+        resolver: '1.1.1.1:53',
+        dohUrl: '',
+        pubkey: '',
+        domain: '',
+      },
+      psiphon: {
+        region: '',
+      },
+      icmp: {
+        server: '',
+        password: '',
+      },
+      ispProfiles: {},
+      flowRouting: {
+        enabled: false,
+        interactiveTag: 'auto',
+        bulkTag: 'auto',
+        interactiveDomains: [],
+        bulkDomains: ['youtube.com', 'googlevideo.com', 'twitch.tv', 'githubusercontent.com'],
+      },
       killSwitch: false,
       gamingMode: false,
       compactMode: false,
@@ -87,6 +130,7 @@ function defaultState() {
         mtu: 1280,
         licenseKey: '',
         warpPlus: false,
+        amnezia: { jc: 4, jmin: 40, jmax: 70, s1: 0, s2: 0, h1: 1, h2: 2, h3: 3, h4: 4 },
       },
       tor: {
         enabled: false,
@@ -171,6 +215,10 @@ class Store {
     if (!isObject(s.results)) s.results = {};
     if (!Array.isArray(s.timeline)) s.timeline = [];
     if (!Array.isArray(s.profiles)) s.profiles = [];
+    if (!isObject(s.cleanIpPool)) s.cleanIpPool = {};
+    if (!Array.isArray(s.guestUsers)) s.guestUsers = [];
+    if (!Array.isArray(s.canaryTimeline)) s.canaryTimeline = [];
+    if (!isObject(s.operatorSla)) s.operatorSla = {};
     for (const node of s.nodes || []) {
       if (!Array.isArray(node.tags)) node.tags = [];
       if (typeof node.favorite !== 'boolean') node.favorite = false;
@@ -178,10 +226,12 @@ class Store {
       if (typeof node.note !== 'string') node.note = '';
       if (typeof node.quarantine !== 'boolean') node.quarantine = false;
       if (typeof node.detourNodeId !== 'string') node.detourNodeId = '';
+      if (node.spa === undefined) node.spa = null;
       if (!node.key) node.key = nodeKey(node);
     }
     for (const sub of s.subscriptions || []) {
       if (!Array.isArray(sub.tags)) sub.tags = [];
+      if (!Array.isArray(sub.mirrorUrls)) sub.mirrorUrls = [];
       if (sub.autoUpdateMin === undefined) sub.autoUpdateMin = 0;
       if (sub.lastDiff === undefined) sub.lastDiff = null;
       if (sub.usage === undefined) sub.usage = null;
@@ -236,6 +286,7 @@ class Store {
       detourNodeId: extra.detourNodeId || '',
       fragment: extra.fragment || null,
       mux: extra.mux || null,
+      spa: extra.spa || null,
       createdAt: Date.now(),
     };
     this.state.nodes.push(node);

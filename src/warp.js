@@ -247,6 +247,51 @@ async function scanCleanCloudflareIps({ port = 443, hosts = CLOUDFLARE_CDN_IPS }
   return probes;
 }
 
+function defaultAmneziaParams(overrides = {}) {
+  return {
+    jc: Number(overrides.jc) || 4,
+    jmin: Number(overrides.jmin) || 40,
+    jmax: Number(overrides.jmax) || 70,
+    s1: Number(overrides.s1) || 0,
+    s2: Number(overrides.s2) || 0,
+    h1: Number(overrides.h1) || 1,
+    h2: Number(overrides.h2) || 2,
+    h3: Number(overrides.h3) || 3,
+    h4: Number(overrides.h4) || 4,
+  };
+}
+
+function buildAmneziaWgConfig(warp, opts = {}) {
+  if (!warp || !warp.privateKey) throw new Error('ابتدا کلید WARP یا WireGuard را بسازید');
+  const awg = defaultAmneziaParams(opts);
+  const addresses = [warp.addressV4 || '172.16.0.2/32'];
+  if (warp.addressV6) addresses.push(warp.addressV6);
+  const endpointHost = warp.endpoint || CF_DEFAULT_ENDPOINT;
+  const endpointPort = Number(warp.port) || 500;
+  return [
+    '[Interface]',
+    `PrivateKey = ${warp.privateKey}`,
+    `Address = ${addresses.join(', ')}`,
+    'DNS = 1.1.1.1, 1.0.0.1',
+    `MTU = ${Number(warp.mtu) || 1280}`,
+    `Jc = ${awg.jc}`,
+    `Jmin = ${awg.jmin}`,
+    `Jmax = ${awg.jmax}`,
+    `S1 = ${awg.s1}`,
+    `S2 = ${awg.s2}`,
+    `H1 = ${awg.h1}`,
+    `H2 = ${awg.h2}`,
+    `H3 = ${awg.h3}`,
+    `H4 = ${awg.h4}`,
+    '',
+    '[Peer]',
+    `PublicKey = ${warp.peerPublicKey || CF_DEFAULT_PUBKEY}`,
+    'AllowedIPs = 0.0.0.0/0, ::/0',
+    `Endpoint = ${endpointHost}:${endpointPort}`,
+    'PersistentKeepalive = 25',
+  ].join('\n');
+}
+
 module.exports = {
   CF_DEFAULT_PUBKEY,
   CF_DEFAULT_ENDPOINT,
@@ -257,6 +302,8 @@ module.exports = {
   registerWarp,
   buildWarpOutbound,
   buildWarpShareLink,
+  defaultAmneziaParams,
+  buildAmneziaWgConfig,
   scanWarpEndpoints,
   scanCleanCloudflareIps,
 };

@@ -13,6 +13,7 @@ const { ProcessLookup } = require('./process-lookup');
 const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
 const { buildWarpOutbound } = require('./warp');
 const { enableOsKillSwitch, disableOsKillSwitch, recoverOsKillSwitch } = require('./killswitch');
+const { sendSpaKnock } = require('./circumvention-extra');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -102,6 +103,7 @@ class EngineManager extends EventEmitter {
     this.resourcesDir = opts.resourcesDir;
     this.binaryPath = opts.binaryPath;
     this.torManager = opts.torManager || null;
+    this.sidecarManager = opts.sidecarManager || null;
     this.runtimeDir = ensureDir(path.join(this.dataDir, 'runtime'));
     this.backupFile = path.join(this.runtimeDir, 'system-proxy-backup.json');
     this.historyLimit = 1500;
@@ -149,6 +151,78 @@ class EngineManager extends EventEmitter {
     this.stopping = false;
     this.exitInfo = null;
     this.processLookup = new ProcessLookup();
+    this.circuitBreakers = new Map();
+    this.circuitBreakerThreshold = 3;
+    this.circuitBreakerEnabled = true;
+  }
+
+  stalledConnectionsCount() {
+    const now = Date.now();
+    let count = 0;
+    for (const item of this.active.values()) {
+      if (!item || item.blocked) continue;
+      if (item.route && item.route.kind !== 'proxy') continue;
+      if ((now - (item.startMs || now)) > 8000 && (item.download || 0) === 0 && (item.upload || 0) > 0) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  circuitStatus() {
+    const now = Date.now();
+    const out = {};
+    for (const [nodeId, rec] of this.circuitBreakers.entries()) {
+      const open = Boolean(rec.openUntil && rec.openUntil > now);
+      if (!open && now - (rec.lastFailAt || 0) > 120000) continue;
+      out[nodeId] = {
+        failures: rec.failures || 0,
+        open,
+        openUntil: rec.openUntil || 0,
+        reason: rec.reason || '',
+      };
+    }
+    return out;
+  }
+
+  recordNodeFailure(nodeId, reason = 'Handshake failure') {
+    if (!nodeId || !this.circuitBreakerEnabled) return null;
+    const now = Date.now();
+    const prev = this.circuitBreakers.get(nodeId) || { failures: 0, lastFailAt: 0, openUntil: 0, reason: '' };
+    const withinWindow = now - (prev.lastFailAt || 0) <= 35000;
+    const failures = withinWindow ? prev.failures + 1 : 1;
+    const openUntil = failures >= (this.circuitBreakerThreshold || 3) ? now + 60000 : prev.openUntil;
+    const next = { failures, lastFailAt: now, openUntil, reason: String(reason || '').slice(0, 140) };
+    this.circuitBreakers.set(nodeId, next);
+    if (openUntil > now && (!prev.openUntil || prev.openUntil <= now)) {
+      this.emit('circuit-open', { nodeId, ...next });
+      this.emit('state');
+    }
+    return next;
+  }
+
+  recordNodeSuccess(nodeId) {
+    if (!nodeId) return;
+    if (this.circuitBreakers.has(nodeId)) {
+      this.circuitBreakers.delete(nodeId);
+      this.emit('state');
+    }
+  }
+
+  resetCircuitBreaker(nodeId = null) {
+    if (nodeId) this.circuitBreakers.delete(nodeId);
+    else this.circuitBreakers.clear();
+    this.emit('state');
+  }
+
+  isCircuitOpen(nodeId) {
+    const rec = this.circuitBreakers.get(nodeId);
+    if (!rec || !rec.openUntil) return false;
+    if (rec.openUntil <= Date.now()) {
+      this.circuitBreakers.delete(nodeId);
+      return false;
+    }
+    return true;
   }
 
   statusInfo() {
@@ -160,6 +234,8 @@ class EngineManager extends EventEmitter {
       startedAt: this.startedAt,
       mixedPort: this.mixedPort,
       activeCount: this.active.size,
+      stalledCount: this.stalledConnectionsCount(),
+      circuitBreakers: this.circuitStatus(),
       totals: { ...this.totals },
       speed: { ...this.speed },
       delays: { ...this.delays },
@@ -253,6 +329,8 @@ class EngineManager extends EventEmitter {
         throw new Error(`موتور داخلی پیدا نشد: ${this.binaryPath}. دستور «npm run engine:fetch» را اجرا کنید.`);
       }
       const settings = state.settings || {};
+      this.circuitBreakerEnabled = settings.circuitBreakerEnabled !== false;
+      this.circuitBreakerThreshold = Math.max(2, Math.min(10, Number(settings.circuitBreakerThreshold) || 3));
       const mode = settings.mode || 'system';
       this.mode = mode;
       this.testUrl = settings.testUrl || 'https://cp.cloudflare.com/generate_204';
@@ -265,9 +343,21 @@ class EngineManager extends EventEmitter {
         ? buildWarpOutbound(settings.warp, 'warp')
         : null;
       const torPort = this.torManager && this.torManager.status === 'running' ? this.torManager.socksPort : null;
+      const psiphonPort = this.sidecarManager && this.sidecarManager.psiphon && this.sidecarManager.psiphon.status === 'running'
+        ? this.sidecarManager.psiphon.socksPort
+        : null;
+      const dnsttPort = this.sidecarManager && this.sidecarManager.dnstt && this.sidecarManager.dnstt.status === 'running'
+        ? this.sidecarManager.dnstt.socksPort
+        : null;
+      const i2pPort = this.sidecarManager && this.sidecarManager.i2p && this.sidecarManager.i2p.status === 'running'
+        ? this.sidecarManager.i2p.socksPort
+        : null;
+      const icmpPort = this.sidecarManager && this.sidecarManager.icmp && this.sidecarManager.icmp.status === 'running'
+        ? this.sidecarManager.icmp.socksPort
+        : null;
 
-      if (nodes.length === 0 && !warpOutbound && !torPort) {
-        throw new Error('هیچ کانفیگ معتبری وجود ندارد. ابتدا یک لینک کانفیگ، اشتراک، WARP یا Tor اضافه کنید.');
+      if (nodes.length === 0 && !warpOutbound && !torPort && !psiphonPort && !dnsttPort && !i2pPort && !icmpPort) {
+        throw new Error('هیچ کانفیگ معتبری وجود ندارد. ابتدا یک لینک کانفیگ، اشتراک، WARP، Tor یا مسیر رایگان اضافه کنید.');
       }
 
       this.mixedHost = settings.allowLan ? '0.0.0.0' : '127.0.0.1';
@@ -296,18 +386,38 @@ class EngineManager extends EventEmitter {
       this.nodeNames = new Map(nodes.map((n) => [`node-${n.id}`, n.name]));
       if (warpOutbound) this.nodeNames.set('warp', 'Cloudflare WARP');
       if (torPort) this.nodeNames.set('tor', 'Tor Network');
+      if (psiphonPort) this.nodeNames.set('psiphon', 'Psiphon Network');
+      if (dnsttPort) this.nodeNames.set('dnstt', 'DNSTT Tunnel');
+      if (i2pPort) this.nodeNames.set('i2p', 'I2P Network');
+      if (icmpPort) this.nodeNames.set('icmp', 'ICMP Ping Tunnel');
       this.nodeOrder = nodes.map((n) => n.id);
       if (state.selected === 'warp' && warpOutbound) {
         this.selectedTag = 'warp';
       } else if (state.selected === 'tor' && torPort) {
         this.selectedTag = 'tor';
+      } else if (state.selected === 'psiphon' && psiphonPort) {
+        this.selectedTag = 'psiphon';
+      } else if (state.selected === 'dnstt' && dnsttPort) {
+        this.selectedTag = 'dnstt';
+      } else if (state.selected === 'i2p' && i2pPort) {
+        this.selectedTag = 'i2p';
+      } else if (state.selected === 'icmp' && icmpPort) {
+        this.selectedTag = 'icmp';
       } else if (state.selected && state.selected !== 'auto' && nodes.some((n) => n.id === state.selected)) {
         this.selectedTag = `node-${state.selected}`;
       } else {
-        this.selectedTag = nodes.length ? 'auto' : (warpOutbound ? 'warp' : 'tor');
+        this.selectedTag = nodes.length ? 'auto' : (warpOutbound ? 'warp' : (torPort ? 'tor' : (psiphonPort ? 'psiphon' : (dnsttPort ? 'dnstt' : (i2pPort ? 'i2p' : 'icmp')))));
       }
       this.autoNow = null;
       this.autoNowName = null;
+
+      if (this.selectedTag.startsWith('node-')) {
+        const selId = this.selectedTag.slice(5);
+        const selNode = nodes.find((n) => n.id === selId);
+        if (selNode && selNode.spa && selNode.spa.enabled) {
+          await sendSpaKnock(selNode.spa, selNode.host).catch(() => {});
+        }
+      }
 
       const config = buildConfig(state, {
         runtimeDir: this.runtimeDir,
@@ -319,6 +429,10 @@ class EngineManager extends EventEmitter {
         selectedTag: this.selectedTag,
         warpOutbound,
         torPort,
+        psiphonPort,
+        dnsttPort,
+        i2pPort,
+        icmpPort,
         skipRemoteRuleSets: Boolean(runOpts.skipRemoteRules),
       });
       const configPath = path.join(this.runtimeDir, 'config.json');
@@ -546,6 +660,14 @@ class EngineManager extends EventEmitter {
 
     if (/connection closed(?::|$)/i.test(line)) {
       const rejected = tr.rejected || /connection closed: rejected|\(rejected/.test(line);
+      if (!rejected && tr.outboundTag && tr.outboundTag.startsWith('node-')) {
+        const nid = tr.outboundTag.slice(5);
+        if (/tls|eof|reset|broken pipe|handshake|refused|unreachable/i.test(line) && (tr.item.download || 0) === 0) {
+          this.recordNodeFailure(nid, line.replace(/^.*connection closed:\s*/i, ''));
+        } else if ((tr.item.download || 0) > 0) {
+          this.recordNodeSuccess(nid);
+        }
+      }
       this._finalizeLogTrack(tr, rejected ? 'blocked' : 'closed');
     }
   }
@@ -1188,9 +1310,20 @@ class EngineManager extends EventEmitter {
 
   async applySelection(state) {
     const nodes = (state.nodes || []).filter((n) => n && n.outbound);
-    const target = state.selected && state.selected !== 'auto' && nodes.some((n) => n.id === state.selected)
-      ? `node-${state.selected}`
-      : 'auto';
+    let target = 'auto';
+    if (state.selected === 'warp') target = 'warp';
+    else if (state.selected === 'tor') target = 'tor';
+    else if (state.selected === 'psiphon') target = 'psiphon';
+    else if (state.selected === 'dnstt') target = 'dnstt';
+    else if (state.selected === 'i2p') target = 'i2p';
+    else if (state.selected === 'icmp') target = 'icmp';
+    else if (state.selected && state.selected !== 'auto') {
+      const n = nodes.find((x) => x.id === state.selected);
+      if (n) {
+        target = `node-${n.id}`;
+        if (n.spa && n.spa.enabled) await sendSpaKnock(n.spa, n.host).catch(() => {});
+      }
+    }
     if (this.status === 'running') {
       await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
       this.selectedTag = target;
@@ -1231,11 +1364,52 @@ class EngineManager extends EventEmitter {
     let target = 'auto';
     if (id === 'warp') target = 'warp';
     else if (id === 'tor') target = 'tor';
-    else if (id && id !== 'auto' && state.nodes.some((n) => n.id === id)) target = `node-${id}`;
+    else if (id === 'psiphon') target = 'psiphon';
+    else if (id === 'dnstt') target = 'dnstt';
+    else if (id === 'i2p') target = 'i2p';
+    else if (id === 'icmp') target = 'icmp';
+    else if (id && id !== 'auto') {
+      const node = state.nodes.find((n) => n.id === id);
+      if (node) {
+        target = `node-${id}`;
+        if (node.spa && node.spa.enabled) {
+          await sendSpaKnock(node.spa, node.host).catch(() => {});
+        }
+      }
+    }
     await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
     this.selectedTag = target;
     await this._refreshProxies().catch(() => {});
     this.emit('state');
+  }
+
+  async raceBestNodes(state, candidateIds = [], timeoutMs = 1800) {
+    if (this.status !== 'running') return [];
+    const url = (state.settings && state.settings.testUrl) || this.testUrl;
+    const ids = (Array.isArray(candidateIds) ? candidateIds : []).slice(0, 3);
+    if (!ids.length) return [];
+    const settled = await Promise.all(ids.map(async (id) => {
+      if (this.isCircuitOpen(id)) return null;
+      const tag = `node-${id}`;
+      try {
+        const data = await this._api(
+          'GET',
+          `/proxies/${encodeURIComponent(tag)}/delay?url=${encodeURIComponent(url)}&timeout=${timeoutMs}`,
+          null,
+          timeoutMs + 800,
+        );
+        const delay = Number(data && data.delay);
+        if (Number.isFinite(delay) && delay > 0) {
+          this.delays[id] = delay;
+          this.recordNodeSuccess(id);
+          return { id, delay };
+        }
+      } catch {
+        this.recordNodeFailure(id, 'Probe timeout/failure');
+      }
+      return null;
+    }));
+    return settled.filter(Boolean).sort((a, b) => a.delay - b.delay);
   }
 
   async advancedPing(state, nodeId = null, rounds = 5) {
@@ -1244,6 +1418,10 @@ class EngineManager extends EventEmitter {
     let tag = 'auto';
     if (targetId === 'warp') tag = 'warp';
     else if (targetId === 'tor') tag = 'tor';
+    else if (targetId === 'psiphon') tag = 'psiphon';
+    else if (targetId === 'dnstt') tag = 'dnstt';
+    else if (targetId === 'i2p') tag = 'i2p';
+    else if (targetId === 'icmp') tag = 'icmp';
     else if (targetId && targetId !== 'auto') tag = `node-${targetId}`;
     const url = (state.settings && state.settings.testUrl) || this.testUrl;
     const nRounds = Math.max(3, Math.min(8, Number(rounds) || 5));

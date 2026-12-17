@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { ensureDir } = require('./paths');
 const { buildConfig } = require('./config');
+const { recordOperatorSlaSample } = require('./circumvention-extra');
 const { findFreePort } = require('./engine').findFreePort ? require('./engine') : { findFreePort: null };
 
 let findFreePortFn = null;
@@ -31,6 +32,21 @@ function freePort() {
 }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+function computeDecayMetrics(samples = []) {
+  if (!Array.isArray(samples) || samples.length < 2) {
+    return { curve: Array.isArray(samples) ? samples : [], peakBps: null, tailBps: null, decayRatio: 0, throttled: false };
+  }
+  const clean = samples.filter((s) => s && Number.isFinite(s.bps) && s.bps >= 0);
+  if (clean.length < 2) {
+    return { curve: clean, peakBps: clean[0] ? clean[0].bps : null, tailBps: clean[0] ? clean[0].bps : null, decayRatio: 0, throttled: false };
+  }
+  const peakBps = Math.max(...clean.map((s) => s.bps));
+  const tailBps = clean[clean.length - 1].bps;
+  const decayRatio = peakBps > 0 ? Math.max(0, Math.min(100, Math.round(((peakBps - tailBps) / peakBps) * 100))) : 0;
+  const throttled = decayRatio >= 55 && tailBps < 350000;
+  return { curve: clean, peakBps: Math.round(peakBps), tailBps: Math.round(tailBps), decayRatio, throttled };
+}
 
 class Tester extends EventEmitter {
   constructor(opts) {
@@ -112,12 +128,29 @@ class Tester extends EventEmitter {
         const now = Date.now();
         if (result.tcp !== undefined) { r.tcp = result.tcp; r.tcpAt = now; }
         if (result.realDelay !== undefined) { r.realDelay = result.realDelay; r.ok = result.ok; r.status = result.status || null; r.error = result.error || null; r.checkedAt = now; }
-        if (result.download !== undefined) { r.download = result.download; r.upload = result.upload; r.checkedAt = now; }
+        if (result.download !== undefined) {
+          r.download = result.download;
+          r.upload = result.upload;
+          if (result.decayRatio !== undefined) r.decayRatio = result.decayRatio;
+          if (result.throttled !== undefined) r.throttled = Boolean(result.throttled);
+          if (Array.isArray(result.speedCurve)) r.speedCurve = result.speedCurve;
+          r.checkedAt = now;
+        }
         if (result.jitter !== undefined) r.jitter = result.jitter;
         if (result.loss !== undefined) r.loss = result.loss;
         this.store.addHistorySample(node.id, {
           tcp: result.tcp, delay: result.realDelay, download: result.download, upload: result.upload,
+          decayRatio: result.decayRatio, throttled: result.throttled,
           jitter: result.jitter, loss: result.loss, ok: result.ok,
+        });
+        const okSample = result.ok !== undefined ? Boolean(result.ok) : (result.tcp != null || (result.download != null && result.download > 0));
+        recordOperatorSlaSample(this.store, null, {
+          nodeId: node.id,
+          subscriptionId: node.subscriptionId || null,
+          ok: okSample,
+          delayMs: result.realDelay != null ? result.realDelay : result.tcp,
+          downBps: result.download || 0,
+          throttled: Boolean(result.throttled),
         });
         job.results[id] = result;
         job.done += 1;
@@ -153,6 +186,9 @@ class Tester extends EventEmitter {
       const sp = await this.speedTest(node, options);
       result.download = sp.download;
       result.upload = sp.upload;
+      if (sp.decayRatio !== undefined) result.decayRatio = sp.decayRatio;
+      if (sp.throttled !== undefined) result.throttled = sp.throttled;
+      if (sp.speedCurve) result.speedCurve = sp.speedCurve;
     }
     // cleanup undefined
     for (const k of Object.keys(result)) if (result[k] === undefined) delete result[k];
@@ -273,16 +309,41 @@ class Tester extends EventEmitter {
     const bytes = Number(options.bytes || this.settings().speedBytes || 5000000);
     const downUrl = (this.settings().speedUrl || 'https://speed.cloudflare.com/__down?bytes=') + String(bytes);
     const upUrl = this.settings().uploadUrl || 'https://speed.cloudflare.com/__up';
-    const out = { download: null, upload: null };
+    const out = { download: null, upload: null, decayRatio: 0, throttled: false, speedCurve: [] };
     try {
       const down = await this._runTempEngine(node, async (port) => {
         const started = Date.now();
-        const r = await this._proxyRequest(port, downUrl, { method: 'GET', timeoutMs, maxBytes: bytes + 1024 });
+        let lastTickMs = started;
+        let lastTickBytes = 0;
+        const curve = [];
+        const r = await this._proxyRequest(port, downUrl, {
+          method: 'GET',
+          timeoutMs,
+          maxBytes: bytes + 1024,
+          onProgress: (totalBytes) => {
+            const now = Date.now();
+            const dt = now - lastTickMs;
+            if (dt >= 900) {
+              const delta = Math.max(0, totalBytes - lastTickBytes);
+              curve.push({ sec: Number(((now - started) / 1000).toFixed(1)), bps: Math.round((delta * 8 * 1000) / dt) });
+              lastTickMs = now;
+              lastTickBytes = totalBytes;
+            }
+          },
+        });
         const elapsed = Math.max(1, Date.now() - started);
         const bps = (r.bytes * 8 * 1000) / elapsed;
-        return { bytes: r.bytes, ms: elapsed, bps };
+        if (curve.length < 2 && elapsed >= 400) {
+          curve.push({ sec: Number((elapsed / 1000).toFixed(1)), bps: Math.round(bps) });
+        }
+        return { bytes: r.bytes, ms: elapsed, bps, decay: computeDecayMetrics(curve) };
       }, timeoutMs);
       out.download = down.bps;
+      if (down.decay) {
+        out.decayRatio = down.decay.decayRatio;
+        out.throttled = down.decay.throttled;
+        out.speedCurve = down.decay.curve;
+      }
     } catch {}
     try {
       const up = await this._runTempEngine(node, async (port) => {
@@ -298,7 +359,7 @@ class Tester extends EventEmitter {
     return out;
   }
 
-  async _proxyRequest(port, url, { method = 'GET', timeoutMs = 10000, maxBytes = 64 * 1024, body = null }) {
+  async _proxyRequest(port, url, { method = 'GET', timeoutMs = 10000, maxBytes = 64 * 1024, body = null, onProgress = null }) {
     const u = new URL(url);
     const isHttps = u.protocol === 'https:';
     const targetHost = u.hostname;
@@ -310,7 +371,11 @@ class Tester extends EventEmitter {
           host: '127.0.0.1', port, method, path, headers: { Host: targetHost, 'User-Agent': 'Sayeban/1.0' }, timeout: timeoutMs,
         }, (res) => {
           let bytes = 0;
-          res.on('data', (c) => { bytes += c.length; if (bytes > maxBytes) req.destroy(); });
+          res.on('data', (c) => {
+            bytes += c.length;
+            if (onProgress) onProgress(bytes);
+            if (bytes > maxBytes) req.destroy();
+          });
           res.on('end', () => resolve({ status: res.statusCode, bytes }));
           res.on('error', (e) => reject(e));
         });
@@ -356,7 +421,11 @@ class Tester extends EventEmitter {
         createConnection: () => tlsSock, agent: false, timeout: timeoutMs,
       }, (res) => {
         let bytes = 0;
-        res.on('data', (c) => { bytes += c.length; if (bytes > maxBytes) req.destroy(); });
+        res.on('data', (c) => {
+          bytes += c.length;
+          if (onProgress) onProgress(bytes);
+          if (bytes > maxBytes) req.destroy();
+        });
         res.on('end', () => resolve({ status: res.statusCode, bytes }));
         res.on('error', (e) => reject(e));
       });
@@ -368,4 +437,4 @@ class Tester extends EventEmitter {
   }
 }
 
-module.exports = { Tester };
+module.exports = { Tester, computeDecayMetrics };

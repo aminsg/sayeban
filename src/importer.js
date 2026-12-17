@@ -57,6 +57,11 @@ function parseWireGuard(line) {
     const nums = reserved.split(',').map((v) => Number(v)).filter((v) => Number.isInteger(v) && v >= 0 && v <= 255);
     if (nums.length) out.reserved = nums;
   }
+  const awg = {};
+  for (const k of ['jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4']) {
+    const val = params.get(k) || params.get(k.toUpperCase());
+    if (val != null && Number.isFinite(Number(val))) awg[k] = Number(val);
+  }
   const hash = url.hash ? safeDecode(url.hash.slice(1)).trim() : '';
   return {
     protocol: 'wireguard',
@@ -64,15 +69,76 @@ function parseWireGuard(line) {
     host,
     port,
     outbound: cleanObject(out),
+    ...(Object.keys(awg).length ? { amnezia: awg } : {}),
     raw: line,
   };
+}
+
+function parseSsConfPayload(payload, fallbackName = 'Outline Server') {
+  const raw = String(payload || '').trim();
+  if (!raw) throw new Error('محتوای Outline ssconf خالی است');
+  if (raw.startsWith('ss://')) {
+    const node = parseAnyLink(raw);
+    if (!node) throw new Error('لینک Outline ss:// نامعتبر است');
+    return node;
+  }
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error('فرمت JSON کلید Outline (ssconf) معتبر نیست');
+  }
+  if (data && data.error && data.error.message) {
+    throw new Error(String(data.error.message));
+  }
+  const server = String(data.server || '').trim();
+  const port = Number(data.server_port || 0);
+  const method = String(data.method || 'chacha20-ietf-poly1305').trim();
+  const password = String(data.password || '');
+  if (!server || !port || !password) {
+    throw new Error('اطلاعات سرور، پورت یا رمز در کلید Outline کامل نیست');
+  }
+  const name = String(data.name || fallbackName || `Outline ${server}:${port}`).slice(0, 80);
+  const out = cleanObject({
+    type: 'shadowsocks',
+    server,
+    server_port: port,
+    method,
+    password,
+  });
+  const encodedUser = Buffer.from(`${method}:${password}`, 'utf8').toString('base64url');
+  const q = data.prefix ? `?prefix=${encodeURIComponent(data.prefix)}&outline=1` : '';
+  return {
+    protocol: 'shadowsocks',
+    name,
+    host: server,
+    port,
+    outbound: out,
+    ...(data.prefix ? { outlinePrefix: String(data.prefix) } : {}),
+    raw: `ss://${encodedUser}@${server}:${port}${q}#${encodeURIComponent(name)}`,
+  };
+}
+
+async function resolveSsConfLink(ssconfUrl, fetchFn = null) {
+  const raw = String(ssconfUrl || '').trim();
+  if (!/^ssconf:\/\//i.test(raw)) throw new Error('لینک باید با ssconf:// شروع شود');
+  const withoutHash = raw.split('#')[0];
+  const hashName = raw.includes('#') ? safeDecode(raw.split('#')[1]).trim() : '';
+  const httpsUrl = withoutHash.replace(/^ssconf:\/\//i, 'https://');
+  const fetcher = fetchFn || (async (u) => {
+    const res = await fetch(u, { redirect: 'follow', headers: { 'User-Agent': 'Outline/1.0 Sayeban/1.0' }, signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  });
+  const body = await fetcher(httpsUrl);
+  return parseSsConfPayload(body, hashName || 'Outline Free');
 }
 
 /* --------------------------- text / link input --------------------------- */
 
 /** Extract every share link found anywhere in a block of text. */
 function extractShareLinks(text) {
-  const re = /(?:vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|anytls|wireguard|wg|socks5?|socks4a?|https?|http\+tls):\/\/[^\s"'<>`]+/gi;
+  const re = /(?:vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|anytls|wireguard|wg|awg|socks5?|socks4a?|https?|http\+tls):\/\/[^\s"'<>`]+/gi;
   const out = [];
   const seen = new Set();
   const str = String(text || '');
@@ -88,7 +154,7 @@ function extractShareLinks(text) {
 
 function parseAnyLink(link) {
   const lower = String(link || '').toLowerCase();
-  if (lower.startsWith('wireguard://') || lower.startsWith('wg://')) return parseWireGuard(link);
+  if (lower.startsWith('wireguard://') || lower.startsWith('wg://') || lower.startsWith('awg://')) return parseWireGuard(link);
   return parseShareLink(link);
 }
 
@@ -473,6 +539,8 @@ module.exports = {
   clashProxyToNode,
   nodeFromOutbound,
   parseWireGuard,
+  parseSsConfPayload,
+  resolveSsConfLink,
   extractShareLinks,
   SUPPORTED_OUTBOUND_TYPES,
 };

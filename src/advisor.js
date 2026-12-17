@@ -2,6 +2,7 @@
 
 const { execFile } = require('child_process');
 const { analyzeNode } = require('./analyzer');
+const { auditFingerprintDrift } = require('./circumvention');
 
 const PRESET_PROFILES = [
   {
@@ -219,6 +220,111 @@ function analyzeEnvironment(state, engineStatus = {}, extra = {}) {
       actionLabelFa: 'فعال‌سازی WARP',
       actionLabelEn: 'Enable WARP',
       action: { type: 'settings', patch: { warp: { enabled: true } } },
+    });
+  }
+
+  if (activeNode) {
+    const fpAudit = auditFingerprintDrift(activeNode);
+    const highDrift = fpAudit.warnings.find((w) => w.level === 'high' && w.code !== 'missing_utls');
+    if (highDrift) {
+      suggestions.push({
+        id: `fp-drift-${activeNode.id}`,
+        severity: 'high',
+        titleFa: `هشدار ناهماهنگی اثر انگشت TLS در «${activeNode.name}»`,
+        titleEn: `TLS Fingerprint Drift Warning on "${activeNode.name}"`,
+        descFa: highDrift.messageFa,
+        descEn: highDrift.messageEn,
+        actionLabelFa: 'بررسی در ویرایشگر',
+        actionLabelEn: 'Inspect Config',
+        action: { type: 'open-editor', nodeId: activeNode.id },
+      });
+    }
+    if (activeRes.throttled || (activeRes.decayRatio != null && activeRes.decayRatio >= 50)) {
+      suggestions.push({
+        id: `decay-${activeNode.id}`,
+        severity: 'high',
+        titleFa: `افت سرعت تاخیری (${activeRes.decayRatio || 0}%) روی «${activeNode.name}»`,
+        titleEn: `Delayed Throttling (${activeRes.decayRatio || 0}% Decay) on "${activeNode.name}"`,
+        descFa: 'این سرور در ثانیه‌های ابتدایی سریع است اما بعد از چند ثانیه دچار افت شدید (Throttling) می‌شود. تغییر سرور یا استفاده از Fragment/چرخاندن IP تمیز توصیه می‌شود.',
+        descEn: 'This node starts fast but throttles after a few seconds. Consider rotating CDN IP or enabling DPI tuning.',
+        actionLabelFa: 'تست و تنظیم DPI',
+        actionLabelEn: 'Run DPI Auto-Tuner',
+        action: { type: 'open-diagnostics' },
+      });
+    }
+  }
+
+  if (engineStatus && Number(engineStatus.stalledCount || 0) >= 2 && !settings.microFailover) {
+    suggestions.push({
+      id: 'enable-micro-failover',
+      severity: 'high',
+      titleFa: `${engineStatus.stalledCount} اتصال معلق شناسایی شد · فعال‌سازی Micro-Failover`,
+      titleEn: `${engineStatus.stalledCount} Stalled Connections · Enable Micro-Failover`,
+      descFa: 'با فعال‌سازی جابه‌جایی موازی (Zero-Drop)، سایه‌بان هنگام گیرکردن اتصالات بدون قطعی نشست‌های قبلی به سریع‌ترین نود سوئیچ می‌کند.',
+      descEn: 'Zero-Drop Micro-Failover races backup nodes in parallel when connections stall.',
+      actionLabelFa: 'فعال‌سازی Micro-Failover',
+      actionLabelEn: 'Enable Micro-Failover',
+      action: { type: 'settings', patch: { microFailover: true } },
+    });
+  }
+
+  const healthyNodes = nodes.filter((n) => !n.quarantine);
+  if (healthyNodes.length >= 2 && !(settings.flowRouting && settings.flowRouting.enabled)) {
+    suggestions.push({
+      id: 'enable-flow-routing',
+      severity: 'low',
+      titleFa: 'پیشنهاد: تفکیک هوشمند جریان‌ها (Flow-Aware Split Routing)',
+      titleEn: 'Tip: Enable Flow-Aware Multi-Path Routing',
+      descFa: 'با داشتن ۲ سرور یا بیشتر، می‌توانید ترافیک تعاملی (پیام‌رسان/UDP) را از سرور کم‌پینگ و دانلودهای سنگین را از سرور پرسرعت عبور دهید.',
+      descEn: 'With 2+ nodes, route low-latency interactive/UDP flows separately from bulk streaming/downloads.',
+      actionLabelFa: 'تنظیم در بخش قوانین',
+      actionLabelEn: 'Open Routing Rules',
+      action: { type: 'open-rules' },
+    });
+  }
+
+  const timeline = state.canaryTimeline || [];
+  const latestCanary = timeline.length ? timeline[timeline.length - 1] : null;
+  if (latestCanary && Array.isArray(latestCanary.shifts) && latestCanary.shifts.length > 0) {
+    suggestions.push({
+      id: `canary-shift-${latestCanary.id || 'latest'}`,
+      severity: 'high',
+      titleFa: `هشدار رادار سانسور: تغییر وضعیت پروتکل (${latestCanary.shifts.join('، ')})`,
+      titleEn: `Canary Radar Alert: Protocol Shift (${latestCanary.shifts.join(', ')})`,
+      descFa: 'رادار دوره‌ای محدودیت جدید روی QUIC/DoH/TLS شبکه فعلی ثبت کرده است. بررسی تیونر DPI یا چرخش SNI/IP توصیه می‌شود.',
+      descEn: 'Canary radar detected newly dropped QUIC/DoH/TLS probes on this network. Inspect diagnostics or adapt TLS/SNI.',
+      actionLabelFa: 'مشاهده رادار در آزمایش شبکه',
+      actionLabelEn: 'Open Diagnostics Radar',
+      action: { type: 'open-diagnostics' },
+    });
+  }
+
+  const chaffEnabled = Boolean(settings.chaff && settings.chaff.enabled);
+  if (!chaffEnabled && (activeRes.throttled || (engineStatus && Number(engineStatus.stalledCount || 0) >= 2) || (latestCanary && latestCanary.shifts && latestCanary.shifts.length > 0))) {
+    suggestions.push({
+      id: 'enable-decoy-chaff',
+      severity: 'medium',
+      titleFa: 'فعال‌سازی ترافیک پوششی ضدتحلیل (Decoy Chaff)',
+      titleEn: 'Enable Anti-Traffic-Analysis Decoy Chaff',
+      descFa: 'تولید ترافیک HTTPS هم‌پوشان کم‌حجم با زمان‌بندی تصادفی، شناسایی الگوی بسته و افت سرعت تاخیری توسط DPI را دشوارتر می‌کند.',
+      descEn: 'Lightweight randomized cover HTTPS chaff masks packet-timing and burst signatures against ML-based DPI throttling.',
+      actionLabelFa: 'فعال‌سازی Chaff (کم)',
+      actionLabelEn: 'Enable Low Chaff',
+      action: { type: 'settings', patch: { chaff: { ...(settings.chaff || {}), enabled: true, intensity: 'low' } } },
+    });
+  }
+
+  if (activeNode && activeNode.outbound && activeNode.outbound.tls && activeNode.outbound.tls.enabled && (tcpGoodRealBad || (latestCanary && latestCanary.tls443 === false))) {
+    suggestions.push({
+      id: `adapt-tls-${activeNode.id}`,
+      severity: 'high',
+      titleFa: `انطباق خودکار ALPN و SNI همسایه روی «${activeNode.name}»`,
+      titleEn: `Run Adaptive ALPN & Neighbor SNI Rotator on "${activeNode.name}"`,
+      descFa: 'هندشیک TLS این سرور روی شبکه فعلی با اختلال روبه‌روست؛ تست گواهی‌های همسایه و هم‌ترازی ALPN/uTLS می‌تواند اتصال را بازیابی کند.',
+      descEn: 'TLS handshake interference detected; probing SAN neighbor SNIs and aligning transport ALPN/uTLS may restore connectivity.',
+      actionLabelFa: 'تطبیق خودکار TLS',
+      actionLabelEn: 'Adapt TLS/SNI Now',
+      action: { type: 'adapt-tls', nodeId: activeNode.id },
     });
   }
 

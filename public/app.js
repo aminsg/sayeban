@@ -84,10 +84,17 @@
     showProcPicker: false,
     simResult: null,
     netCheck: null,
+    dpiProbe: null,
+    canaryHistory: null,
+    p2pOffer: null,
+    guestInfo: null,
+    stegoOutput: null,
     ruleSetsStatus: null,
     elevatedStatus: null,
     toolsInfo: null,
-    busy: { connect: false, dns: false, advPing: false, ip: false, warp: false, warpScan: false, cdnScan: false, tor: false, ruleSets: false, sni: false, bench: false },
+    workerBundle: null,
+    frontingResults: null,
+    busy: { connect: false, dns: false, advPing: false, ip: false, warp: false, warpScan: false, cdnScan: false, tor: false, ruleSets: false, sni: false, bench: false, dpi: false, stego: false, rotateIp: false, canary: false, chaff: false, p2p: false, adaptTls: false, magicFree: false, freeHarvest: false, fronting: false },
   };
 
   function formatBytes(bytes) {
@@ -180,6 +187,7 @@
     if ($('#features-head')) $('#features-head').textContent = t('addedFeatures');
     if ($('#lbl-killswitch')) $('#lbl-killswitch').textContent = t('killSwitch');
     if ($('#lbl-gaming')) $('#lbl-gaming').textContent = t('gamingMode');
+    if ($('#lbl-blackout')) $('#lbl-blackout').textContent = t('blackoutMode');
     if ($('#compact-btn-label')) $('#compact-btn-label').textContent = t('compactMode');
     if ($('#lang-btn-fa')) $('#lang-btn-fa').classList.toggle('is-active', lang === 'fa');
     if ($('#lang-btn-en')) $('#lang-btn-en').classList.toggle('is-active', lang === 'en');
@@ -193,10 +201,13 @@
     const settings = (S && S.settings) || {};
     const ksOn = Boolean(settings.killSwitch);
     const gmOn = Boolean(settings.gamingMode);
+    const boOn = Boolean(settings.blackoutMode);
     if ($('#sidebar-killswitch')) $('#sidebar-killswitch').classList.toggle('is-on', ksOn);
     if ($('#state-killswitch')) $('#state-killswitch').textContent = ksOn ? t('active') : t('inactive');
     if ($('#sidebar-gaming')) $('#sidebar-gaming').classList.toggle('is-on', gmOn);
     if ($('#state-gaming')) $('#state-gaming').textContent = gmOn ? t('active') : t('inactive');
+    if ($('#sidebar-blackout')) $('#sidebar-blackout').classList.toggle('is-on', boOn);
+    if ($('#state-blackout')) $('#state-blackout').textContent = boOn ? t('active') : t('inactive');
 
     const eng = (S && S.engine) || {};
     const engStatus = eng.status || 'stopped';
@@ -332,6 +343,10 @@
     const sel = S.selected || 'auto';
     if (sel === 'warp') return { label: t('dash.warpServer'), proto: 'WireGuard · WARP', code: '', ping: null };
     if (sel === 'tor') return { label: t('dash.torServer'), proto: 'SOCKS5 · Tor Onion', code: '', ping: null };
+    if (sel === 'psiphon') return { label: t('dash.psiphonServer'), proto: 'SOCKS5 · Psiphon', code: '', ping: null };
+    if (sel === 'dnstt') return { label: t('dash.dnsttServer'), proto: 'DNS Tunnel · DNSTT', code: '', ping: null };
+    if (sel === 'i2p') return { label: t('dash.i2pServer'), proto: 'SOCKS5 · I2P Onion', code: '', ping: null };
+    if (sel === 'icmp') return { label: t('dash.icmpServer'), proto: 'ICMP · Ping Tunnel', code: '', ping: null };
     if (sel === 'auto') {
       const autoName = S.engine && S.engine.autoNowName;
       return {
@@ -383,6 +398,11 @@
     const nodes = sortedNodes(S.nodes || []);
     const hasWarp = Boolean(settings.warp && settings.warp.enabled && settings.warp.privateKey);
     const hasTor = Boolean(S.tor && S.tor.status === 'running');
+    const sidecars = S.sidecars || {};
+    const hasPsiphon = Boolean(sidecars.psiphon && sidecars.psiphon.status === 'running');
+    const hasDnstt = Boolean(sidecars.dnstt && sidecars.dnstt.status === 'running');
+    const hasI2p = Boolean(sidecars.i2p && sidecars.i2p.status === 'running');
+    const hasIcmp = Boolean(sidecars.icmp && sidecars.icmp.status === 'running');
 
     const activeConns = (eng.activeCount != null ? eng.activeCount : state.logs.active.length) || 0;
     const speedDown = formatSpeed(eng.speed ? eng.speed.down : 0);
@@ -470,6 +490,10 @@
                         <option value="auto" ${S.selected === 'auto' ? 'selected' : ''}>⚡ ${esc(t('dash.autoServer'))}</option>
                         ${hasWarp ? `<option value="warp" ${S.selected === 'warp' ? 'selected' : ''}>☁ ${esc(t('dash.warpServer'))}</option>` : ''}
                         ${hasTor ? `<option value="tor" ${S.selected === 'tor' ? 'selected' : ''}>🧅 ${esc(t('dash.torServer'))}</option>` : ''}
+                        ${hasPsiphon ? `<option value="psiphon" ${S.selected === 'psiphon' ? 'selected' : ''}>🌐 ${esc(t('dash.psiphonServer'))}</option>` : ''}
+                        ${hasDnstt ? `<option value="dnstt" ${S.selected === 'dnstt' ? 'selected' : ''}>🛰 ${esc(t('dash.dnsttServer'))}</option>` : ''}
+                        ${hasI2p ? `<option value="i2p" ${S.selected === 'i2p' ? 'selected' : ''}>🕶 ${esc(t('dash.i2pServer'))}</option>` : ''}
+                        ${hasIcmp ? `<option value="icmp" ${S.selected === 'icmp' ? 'selected' : ''}>📡 ${esc(t('dash.icmpServer'))}</option>` : ''}
                         ${nodes.map((n) => {
                           const r = (S.results && S.results[n.id]) || {};
                           const ms = (eng.delays && eng.delays[n.id]) || r.realDelay || r.tcp;
@@ -527,6 +551,20 @@
                 </div>
               </div>
               <canvas id="speed-canvas" width="760" height="145"></canvas>
+            </div>
+          </section>
+
+          <section class="card" style="border-color:rgba(45,212,191,0.34);background:linear-gradient(135deg,rgba(45,212,191,0.08),rgba(56,189,248,0.05))">
+            <div class="card-head-row">
+              <h3 class="card-title">${ICONS.zap} ${esc(t('dash.magicFreeTitle'))}</h3>
+              <button type="button" class="btn ghost small" id="dash-open-freehub">${ICONS.extensions} ${esc(t('dash.magicFreeHubBtn'))}</button>
+            </div>
+            <p class="caption" style="margin:4px 0 12px">${esc(t('dash.magicFreeSub'))}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+              <button type="button" class="btn primary" id="dash-magic-free" ${state.busy.magicFree ? 'disabled' : ''}>
+                ${ICONS.zap} ${esc(state.busy.magicFree ? t('dash.magicFreeWorking') : t('dash.magicFreeBtn'))}
+              </button>
+              <span class="caption">${fmtNum(S.freeFeedsCount || 3)} ${esc(I18N.getLang() === 'en' ? 'curated free feeds + WARP + Fragment' : 'منبع رایگان معتبر + WARP + ضدسانسور خودکار')}</span>
             </div>
           </section>
 
@@ -648,6 +686,22 @@
       } catch (err) { toast(err.message, 'err'); }
     });
     $('#hero-ping-one', root)?.addEventListener('click', () => runAdvancedPing());
+    $('#dash-open-freehub', root)?.addEventListener('click', () => switchView('extensions'));
+    $('#dash-magic-free', root)?.addEventListener('click', async () => {
+      state.busy.magicFree = true;
+      renderDashboard();
+      try {
+        const res = await api('POST', '/api/free/quick-connect', { connect: true });
+        const summary = (res.steps && res.steps[0]) || t('common.success');
+        toast(summary, res.engineWarning ? 'info' : 'ok');
+        if (res.engineWarning) toast(res.engineWarning, 'err');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.magicFree = false;
+        renderDashboard();
+      }
+    });
     $('#dash-view-logs', root)?.addEventListener('click', () => switchView('logs'));
     $$('[data-mode]', root).forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -741,6 +795,14 @@
         const s = state.advisor && state.advisor.suggestions && state.advisor.suggestions[idx];
         if (!s || !s.action) return;
         try {
+          if (s.action.type === 'open-diagnostics') {
+            switchView('diagnostics');
+            return;
+          }
+          if (s.action.type === 'open-rules') {
+            switchView('rules');
+            return;
+          }
           if (s.action.type === 'open-editor') {
             const node = (state.S.nodes || []).find((x) => x.id === s.action.nodeId);
             if (node) {
@@ -942,11 +1004,14 @@
     const protocols = Array.from(new Set(allNodes.map((n) => n.protocol).filter(Boolean)));
     const selCount = state.selectedNodes.size;
 
+    const circuitBreakers = (S.engine && S.engine.circuitBreakers) || {};
+
     const nodeCardHtml = (n) => {
       const r = results[n.id] || {};
       const ms = engDelays[n.id] || r.realDelay || r.tcp || null;
       const isSelected = S.selected === n.id;
       const isChecked = state.selectedNodes.has(n.id);
+      const cb = circuitBreakers[n.id];
       const pingClass = ms == null ? '' : (ms < 220 ? 'is-good' : ms < 550 ? 'is-mid' : 'is-bad');
       const detourName = n.detourNodeId
         ? (n.detourNodeId === 'warp' ? 'WARP' : n.detourNodeId === 'tor' ? 'Tor' : ((allNodes.find((x) => x.id === n.detourNodeId) || {}).name || n.detourNodeId))
@@ -962,6 +1027,8 @@
               <div class="node-title">
                 <span>${esc(n.name)}</span>
                 ${n.quarantine ? `<span class="badge-warn">${esc(t('configs.quarantinedBadge'))}</span>` : ''}
+                ${cb && cb.open ? `<span class="badge-danger" title="${esc(cb.reason || '')}">${esc(t('configs.circuitOpenBadge'))}</span>` : ''}
+                ${r.throttled ? `<span class="badge-warn">${esc(t('configs.throttledBadge'))}${r.decayRatio ? ` (${r.decayRatio}%)` : ''}</span>` : ''}
                 ${detourName ? `<span class="nav-badge" style="font-size:10px">${esc(t('configs.chainTag'))} ${esc(detourName)}</span>` : ''}
               </div>
               <div class="node-sub">
@@ -973,11 +1040,15 @@
           </div>
           <div class="node-actions">
             <span class="ping-badge ${pingClass} ltr">${ms ? `${fmtNum(ms)} ms` : '—'}</span>
+            ${cb && cb.open ? `<button type="button" class="btn small ghost" data-act="reset-circuit" data-id="${esc(n.id)}">${esc(t('configs.resetCircuit'))}</button>` : ''}
             ${n.quarantine ? `<button type="button" class="btn small ghost" data-act="unquarantine" data-id="${esc(n.id)}">${esc(t('configs.releaseQuarantine'))}</button>` : ''}
             <button type="button" class="btn small ${isSelected ? 'primary' : 'ghost'}" data-act="select" data-id="${esc(n.id)}">
               ${esc(isSelected ? t('configs.selectedNode') : t('configs.connectNode'))}
             </button>
             <button type="button" class="icon-btn ${n.pinned ? 'is-pinned' : ''}" data-act="pin" data-id="${esc(n.id)}" title="${esc(n.pinned ? t('configs.unpin') : t('configs.pin'))}">${ICONS.pin}</button>
+            <button type="button" class="icon-btn" data-act="fp-audit" data-id="${esc(n.id)}" title="Fingerprint Drift Guard">${ICONS.shield}</button>
+            <button type="button" class="icon-btn" data-act="adapt-tls" data-id="${esc(n.id)}" title="${esc(t('configs.adaptTlsBtn'))}">${ICONS.route}</button>
+            <button type="button" class="icon-btn ${n.spa && n.spa.enabled ? 'is-pinned' : ''}" data-act="spa" data-id="${esc(n.id)}" title="${esc(t('configs.spaBtn'))}">${ICONS.extensions}</button>
             <button type="button" class="icon-btn" data-act="edit" data-id="${esc(n.id)}" title="${esc(t('configs.editFull'))}">${ICONS.edit}</button>
             <button type="button" class="icon-btn" data-act="cdn" data-id="${esc(n.id)}" title="${esc(t('configs.cleanIpBtn'))}">${ICONS.zap}</button>
             <button type="button" class="icon-btn" data-act="qr" data-id="${esc(n.id)}" title="${esc(t('configs.qrCode'))}">${ICONS.qr}</button>
@@ -996,6 +1067,7 @@
           <button type="button" class="btn ghost small" id="cfg-paste-btn">${ICONS.plus} ${esc(t('configs.addLink'))}</button>
           <button type="button" class="btn ghost small" id="cfg-test-tcp">${ICONS.zap} ${esc(t('configs.testAllTcp'))}</button>
           <button type="button" class="btn ghost small" id="cfg-cdn-scan">${ICONS.globe} ${esc(t('configs.cleanIpBtn'))}</button>
+          <button type="button" class="btn ghost small" id="cfg-rotate-ip" ${state.busy.rotateIp ? 'disabled' : ''}>${ICONS.refresh} ${esc(t('configs.rotateIpBtn'))}</button>
           <button type="button" class="btn ghost small" id="cfg-dedupe">${esc(t('configs.dedupe'))}</button>
           <button type="button" class="btn ghost small" id="cfg-prune-dead">${ICONS.trash} ${esc(t('configs.pruneDead'))}</button>
           <button type="button" class="btn ghost small" id="cfg-export">${ICONS.copy} ${esc(t('configs.exportAll'))}</button>
@@ -1069,6 +1141,19 @@
     $('#cfg-paste-btn', root)?.addEventListener('click', openPasteModal);
     $('#empty-paste', root)?.addEventListener('click', openPasteModal);
     $('#cfg-cdn-scan', root)?.addEventListener('click', () => openCdnScanModal(null));
+    $('#cfg-rotate-ip', root)?.addEventListener('click', async () => {
+      state.busy.rotateIp = true;
+      renderConfigs();
+      try {
+        const res = await api('POST', '/api/clean-ip/rotate', {});
+        toast(`${fmtNum((res.rotated || []).length)} · ${t('common.success')}`, 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.rotateIp = false;
+        renderConfigs();
+      }
+    });
 
     $('#cfg-search', root)?.addEventListener('input', (e) => {
       const pos = e.target.selectionStart;
@@ -1149,6 +1234,17 @@
             await api('PUT', `/api/nodes/${id}/meta`, { quarantine: false });
             refreshAdvisor();
             renderConfigs();
+          } else if (act === 'reset-circuit') {
+            await api('POST', '/api/engine/circuit-reset', { nodeId: id });
+            toast(t('common.success'), 'ok');
+            renderConfigs();
+          } else if (act === 'fp-audit') {
+            const res = await api('GET', `/api/nodes/${id}/fingerprint-audit`);
+            openFingerprintAuditModal(node, res.audit);
+          } else if (act === 'adapt-tls') {
+            openAdaptTlsModal(node);
+          } else if (act === 'spa') {
+            openSpaModal(node);
           } else if (act === 'edit') {
             openEditorFor(node);
           } else if (act === 'cdn') {
@@ -1172,10 +1268,230 @@
     });
   }
 
+  function openSpaModal(node) {
+    const root = $('#modal-root');
+    if (!root || !node) return;
+    const spa = node.spa || { enabled: false, mode: 'spa', secret: '', knockPort: 62201, sequencePorts: '10001,10002,10003', delayMs: 60 };
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="spa-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>${esc(t('configs.spaTitle'))} — ${esc(node.name)}</h3>
+            <button type="button" class="icon-btn" id="spa-close">✕</button>
+          </div>
+          <div class="modal-body">
+            <label class="check-row"><input type="checkbox" id="spa-en" ${spa.enabled ? 'checked' : ''}><span>${esc(t('configs.spaEnable'))}</span></label>
+            <div class="ed-grid">
+              <label class="field">
+                <span>${esc(t('configs.spaMode'))}</span>
+                <select class="input" id="spa-mode">
+                  <option value="spa" ${spa.mode !== 'sequence' ? 'selected' : ''}>UDP HMAC-SHA256 SPA</option>
+                  <option value="sequence" ${spa.mode === 'sequence' ? 'selected' : ''}>TCP Port Sequence</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>${esc(t('configs.spaKnockPort'))}</span>
+                <input class="input ltr" type="number" id="spa-port" value="${esc(spa.knockPort || 62201)}">
+              </label>
+              <label class="field ed-span2">
+                <span>${esc(t('configs.spaSecret'))}</span>
+                <input class="input ltr" type="password" id="spa-secret" value="${esc(spa.secret || '')}" placeholder="shared-secret">
+              </label>
+              <label class="field ed-span2">
+                <span>${esc(t('configs.spaSeqPorts'))}</span>
+                <input class="input ltr" id="spa-seq" value="${esc(spa.sequencePorts || '10001,10002,10003')}">
+              </label>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <div class="modal-foot-btns">
+              <button type="button" class="btn ghost" id="spa-cancel">${esc(t('common.cancel'))}</button>
+              <button type="button" class="btn ghost" id="spa-test-btn">${esc(t('configs.spaTest'))}</button>
+              <button type="button" class="btn primary" id="spa-save-btn">${esc(t('common.save'))}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    const collect = () => ({
+      enabled: $('#spa-en', root).checked,
+      mode: $('#spa-mode', root).value,
+      knockPort: Number($('#spa-port', root).value || 62201),
+      secret: $('#spa-secret', root).value,
+      sequencePorts: $('#spa-seq', root).value.trim(),
+      delayMs: 60,
+    });
+    $('#spa-close', root)?.addEventListener('click', close);
+    $('#spa-cancel', root)?.addEventListener('click', close);
+    $('#spa-backdrop', root)?.addEventListener('click', (e) => { if (e.target.id === 'spa-backdrop') close(); });
+    $('#spa-save-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('PUT', `/api/nodes/${node.id}/meta`, { spa: collect() });
+        toast(t('common.success'), 'ok');
+        close();
+        renderConfigs();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#spa-test-btn', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', `/api/nodes/${node.id}/spa-knock`, { spa: collect() });
+        toast(res.knock && res.knock.sent ? `Knock sent (${res.knock.mode})` : t('common.success'), 'ok');
+        close();
+        renderConfigs();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  function openFingerprintAuditModal(node, audit) {
+    const root = $('#modal-root');
+    if (!root || !node || !audit) return;
+    const lang = I18N.getLang();
+    const scoreClass = audit.score >= 80 ? 'badge-ok' : (audit.score >= 55 ? 'badge-warn' : 'badge-danger');
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="fp-backdrop">
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>TLS Fingerprint Drift Guard — ${esc(node.name)}</h3>
+            <button type="button" class="icon-btn" id="fp-close">✕</button>
+          </div>
+          <div class="modal-body">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+              <span class="${scoreClass}">Score: ${fmtNum(audit.score)}/100</span>
+              <span class="proto-tag">${esc(audit.riskLevel)}</span>
+            </div>
+            ${!(audit.warnings && audit.warnings.length)
+              ? `<div class="caption">${esc(t('advisor.allGood'))}</div>`
+              : `<div class="advisor-list">
+                  ${audit.warnings.map((w) => `
+                    <div class="advisor-item sev-${esc(w.level || 'low')}">
+                      <div class="advisor-copy">
+                        <div class="advisor-head">
+                          <span class="sev-pill">${esc(w.code)}</span>
+                          <span>${esc(lang === 'en' ? w.messageEn : w.messageFa)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`
+            }
+          </div>
+          <div class="modal-foot">
+            <div class="modal-foot-btns">
+              <button type="button" class="btn ghost" id="fp-fix-utls">Apply chrome uTLS</button>
+              <button type="button" class="btn primary" id="fp-done">${esc(t('common.close'))}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    $('#fp-close', root)?.addEventListener('click', close);
+    $('#fp-done', root)?.addEventListener('click', close);
+    $('#fp-backdrop', root)?.addEventListener('click', (e) => { if (e.target.id === 'fp-backdrop') close(); });
+    $('#fp-fix-utls', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/advisor/apply', { action: { type: 'node-utls', nodeId: node.id, fingerprint: 'chrome' } });
+        toast(t('common.success'), 'ok');
+        close();
+        renderConfigs();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  async function openAdaptTlsModal(node) {
+    const root = $('#modal-root');
+    if (!root || !node) return;
+    let loading = true;
+    let data = null;
+
+    const draw = () => {
+      root.hidden = false;
+      const prop = data && data.proposal;
+      root.innerHTML = `
+        <div class="modal-backdrop" id="adp-backdrop">
+          <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+            <div class="modal-head">
+              <h3>${esc(t('configs.adaptTlsTitle'))} — ${esc(node.name)}</h3>
+              <button type="button" class="icon-btn" id="adp-close">✕</button>
+            </div>
+            <div class="modal-body">
+              <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                <input class="input ltr" id="adp-cands" style="flex:1" placeholder="cdn.jsdelivr.net, fonts.googleapis.com">
+                <button type="button" class="btn ghost small" id="adp-rescan" ${loading ? 'disabled' : ''}>${ICONS.refresh} ${esc(t('configs.adaptTlsScan'))}</button>
+              </div>
+              ${loading ? `<div class="caption">${esc(t('configs.adaptTlsScanning'))}</div>` : prop ? `
+                <div class="kpi-strip" style="margin-bottom:12px">
+                  <div class="kpi-tile"><span class="kpi-label">SNI</span><strong class="kpi-val ltr">${esc(prop.sni)}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">ALPN</span><strong class="kpi-val ltr">${esc((prop.alpn || []).join(', '))}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">uTLS</span><strong class="kpi-val ltr">${esc(prop.fingerprint)}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">Fragment</span><strong class="kpi-val">${prop.fragmentRecommended ? 'Recommended' : 'Optional'}</strong></div>
+                </div>
+                ${(prop.certSans && prop.certSans.length) ? `
+                  <div class="dest-chips" style="margin-bottom:10px">
+                    ${prop.certSans.map((s) => `<span class="dest-chip ltr">SAN: ${esc(s)}</span>`).join('')}
+                  </div>
+                ` : ''}
+                <div class="node-list">
+                  ${(prop.testedSnis || []).slice(0, 8).map((r) => `
+                    <div class="node-row" style="padding:7px 11px">
+                      <span class="ltr">${esc(r.sni)} ${r.fromCertSan ? '<span class="nav-badge" style="font-size:10px">SAN</span>' : ''}</span>
+                      <span class="ping-badge ${r.ok ? 'is-good' : 'is-bad'} ltr">${r.ok ? `${fmtNum(r.ms)} ms` : (r.stage || 'fail')}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+            <div class="modal-foot">
+              <div class="modal-foot-btns">
+                ${prop ? `<button type="button" class="btn primary" id="adp-apply" ${loading ? 'disabled' : ''}>${esc(t('configs.adaptTlsApply'))}</button>` : ''}
+                <button type="button" class="btn ghost" id="adp-done">${esc(t('common.close'))}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      const close = () => { root.hidden = true; root.innerHTML = ''; };
+      $('#adp-close', root)?.addEventListener('click', close);
+      $('#adp-done', root)?.addEventListener('click', close);
+      $('#adp-backdrop', root)?.addEventListener('click', (e) => { if (e.target.id === 'adp-backdrop') close(); });
+      $('#adp-rescan', root)?.addEventListener('click', () => runProbe(false));
+      $('#adp-apply', root)?.addEventListener('click', () => runProbe(true));
+    };
+
+    const runProbe = async (apply) => {
+      const candsRaw = ($('#adp-cands', root)?.value || '').split(',').map((x) => x.trim()).filter(Boolean);
+      loading = true;
+      draw();
+      try {
+        const res = await api('POST', `/api/nodes/${node.id}/adapt-tls`, { candidates: candsRaw, apply });
+        data = res;
+        if (apply) {
+          toast(t('common.success'), 'ok');
+          root.hidden = true;
+          root.innerHTML = '';
+          renderConfigs();
+          return;
+        }
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        loading = false;
+        if (!root.hidden) draw();
+      }
+    };
+
+    draw();
+    await runProbe(false);
+  }
+
   async function openCdnScanModal(targetNode) {
     const root = $('#modal-root');
     if (!root) return;
-    const renderBody = (scanning, list) => {
+    const netKey = (state.S && state.S.network && state.S.network.networkKey) || 'default';
+    const renderBody = (scanning, list, poolList) => {
       root.hidden = false;
       root.innerHTML = `
         <div class="modal-backdrop" id="cdn-backdrop">
@@ -1185,6 +1501,10 @@
               <button type="button" class="icon-btn" id="cdn-close">✕</button>
             </div>
             <div class="modal-body">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+                <span class="nav-badge ltr">${esc(netKey)}</span>
+                <span class="caption ltr">Pool: ${fmtNum((poolList || []).length)} IPs</span>
+              </div>
               ${scanning ? `<div class="caption">${esc(t('configs.cleanIpScanning'))}</div>` : `
                 <div class="node-list">
                   ${(list || []).slice(0, 8).map((ep) => `
@@ -1230,14 +1550,14 @@
     };
 
     const runScan = async () => {
-      renderBody(true, []);
+      renderBody(true, [], []);
       try {
-        const res = await api('POST', '/api/cdn/scan', { port: (targetNode && targetNode.port) || 443 });
+        const res = await api('POST', '/api/clean-ip/pool/scan', { port: (targetNode && targetNode.port) || 443 });
         state.cdnScan = res.endpoints || [];
-        renderBody(false, state.cdnScan);
+        renderBody(false, state.cdnScan, res.pool || []);
       } catch (err) {
         toast(err.message, 'err');
-        renderBody(false, []);
+        renderBody(false, [], []);
       }
     };
     runScan();
@@ -1498,6 +1818,7 @@
                 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center">
                   <button type="button" class="btn ghost small" data-sub-upd="${esc(s.id)}">${ICONS.refresh} ${esc(t('subs.updateOne'))}</button>
                   <button type="button" class="btn ghost small" data-sub-diff="${esc(s.id)}">${esc(t('subs.diffBtn'))}</button>
+                  <button type="button" class="btn ghost small" data-sub-mirrors="${esc(s.id)}">${ICONS.globe} ${esc(t('subs.mirrorsBtn'))}${s.mirrorUrls && s.mirrorUrls.length ? ` (${fmtNum(s.mirrorUrls.length)})` : ''}</button>
                   <button type="button" class="btn ghost small" data-sub-prune="${esc(s.id)}">${ICONS.trash} ${esc(t('subs.pruneSub'))}</button>
                   <button type="button" class="btn danger-ghost small" data-sub-del="${esc(s.id)}">${ICONS.trash} ${esc(t('common.delete'))}</button>
                 </div>
@@ -1543,6 +1864,48 @@
       b.addEventListener('click', () => {
         const sub = subs.find((x) => x.id === b.dataset.subDiff);
         if (sub) openSubDiffModal(sub);
+      });
+    });
+    $$('[data-sub-mirrors]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        const sub = subs.find((x) => x.id === b.dataset.subMirrors);
+        if (!sub) return;
+        const mRoot = $('#modal-root');
+        if (!mRoot) return;
+        mRoot.hidden = false;
+        mRoot.innerHTML = `
+          <div class="modal-backdrop" id="mir-backdrop">
+            <div class="modal-card" role="dialog" aria-modal="true">
+              <div class="modal-head">
+                <h3>${esc(t('subs.mirrorsTitle'))} — ${esc(sub.name)}</h3>
+                <button type="button" class="icon-btn" id="mir-close">✕</button>
+              </div>
+              <div class="modal-body">
+                <p class="caption" style="margin-top:0">${esc(t('subs.mirrorsHint'))}</p>
+                <textarea class="input ltr" id="mir-lines" rows="5" placeholder="https://mirror.example.com/sub.txt&#10;dns-txt://sub.example.com">${esc((sub.mirrorUrls || []).join('\n'))}</textarea>
+              </div>
+              <div class="modal-foot">
+                <div class="modal-foot-btns">
+                  <button type="button" class="btn ghost" id="mir-cancel">${esc(t('common.cancel'))}</button>
+                  <button type="button" class="btn primary" id="mir-save">${esc(t('common.save'))}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+        const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+        $('#mir-close', mRoot)?.addEventListener('click', closeM);
+        $('#mir-cancel', mRoot)?.addEventListener('click', closeM);
+        $('#mir-backdrop', mRoot)?.addEventListener('click', (e) => { if (e.target.id === 'mir-backdrop') closeM(); });
+        $('#mir-save', mRoot)?.addEventListener('click', async () => {
+          const mirrorUrls = ($('#mir-lines', mRoot)?.value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+          try {
+            await api('POST', `/api/subscriptions/${sub.id}/mirrors`, { mirrorUrls });
+            toast(t('common.success'), 'ok');
+            closeM();
+            renderSubscriptions();
+          } catch (err) { toast(err.message, 'err'); }
+        });
       });
     });
     $$('[data-sub-prune]', root).forEach((b) => {
@@ -1643,6 +2006,32 @@
             </div>
             ${state.simResult ? `<div class="caption" style="margin-top:10px;color:var(--teal)"><strong>${esc(state.simResult.route)}</strong>: ${esc(state.simResult.reason)}</div>` : ''}
           </section>
+
+          ${(() => {
+            const flow = (state.S.settings && state.S.settings.flowRouting) || {};
+            const allNodes = state.S.nodes || [];
+            const optsHtml = (curVal) => [
+              `<option value="auto" ${curVal === 'auto' ? 'selected' : ''}>⚡ Auto (URLTest)</option>`,
+              `<option value="warp" ${curVal === 'warp' ? 'selected' : ''}>☁ WARP</option>`,
+              `<option value="tor" ${curVal === 'tor' ? 'selected' : ''}>🧅 Tor</option>`,
+              ...allNodes.map((n) => `<option value="node-${esc(n.id)}" ${curVal === `node-${n.id}` ? 'selected' : ''}>${esc(n.name)}</option>`),
+            ].join('');
+            return `
+              <section class="card">
+                <div class="card-head-row"><h3 class="card-title">${ICONS.route} ${esc(t('rules.flowTitle'))}</h3></div>
+                <label class="check-row"><input type="checkbox" id="flow-enable" ${flow.enabled ? 'checked' : ''}><span>${esc(t('rules.flowEnable'))}</span></label>
+                <div class="ed-grid">
+                  <label class="field"><span>${esc(t('rules.flowInteractive'))}</span><select class="input" id="flow-interactive">${optsHtml(flow.interactiveTag || 'auto')}</select></label>
+                  <label class="field"><span>${esc(t('rules.flowBulk'))}</span><select class="input" id="flow-bulk">${optsHtml(flow.bulkTag || 'auto')}</select></label>
+                </div>
+                <div class="ed-grid">
+                  <label class="field"><span>${esc(t('rules.flowInteractiveDomains'))}</span><textarea class="input ltr" id="flow-inter-domains" rows="3">${esc((flow.interactiveDomains || []).join('\n'))}</textarea></label>
+                  <label class="field"><span>${esc(t('rules.flowBulkDomains'))}</span><textarea class="input ltr" id="flow-bulk-domains" rows="3">${esc((flow.bulkDomains || []).join('\n'))}</textarea></label>
+                </div>
+                <button type="button" class="btn primary small" id="flow-save">${esc(t('common.save'))}</button>
+              </section>
+            `;
+          })()}
         </div>
       </div>
     `;
@@ -1657,6 +2046,23 @@
           blockDomains: $('#rl-block', root).value,
         });
         toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#flow-save', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/settings', {
+          settings: {
+            flowRouting: {
+              enabled: $('#flow-enable', root).checked,
+              interactiveTag: $('#flow-interactive', root).value,
+              bulkTag: $('#flow-bulk', root).value,
+              interactiveDomains: $('#flow-inter-domains', root).value,
+              bulkDomains: $('#flow-bulk-domains', root).value,
+            },
+          },
+        });
+        toast(t('common.success'), 'ok');
+        refreshAdvisor();
       } catch (err) { toast(err.message, 'err'); }
     });
     $('#rl-upd-sets', root)?.addEventListener('click', async () => {
@@ -1718,7 +2124,18 @@
   function renderDiagnostics() {
     const root = $('#diag-root');
     if (!root || !state.S) return;
+    const S = state.S;
     const job = state.job;
+    const lang = I18N.getLang();
+    const net = S.network || { networkKey: 'default', iface: 'default', subnet: 'local' };
+    const ispProfiles = (S.settings && S.settings.ispProfiles) || {};
+    const activeNode = (S.nodes || []).find((n) => n.id === S.selected) || (S.nodes || [])[0] || null;
+    const defDpiHost = (activeNode && activeNode.host) || '1.1.1.1';
+    const defDpiSni = (activeNode && activeNode.outbound && activeNode.outbound.tls && activeNode.outbound.tls.server_name) || 'www.cloudflare.com';
+    const throttledList = (S.nodes || [])
+      .map((n) => ({ n, r: (S.results && S.results[n.id]) || {} }))
+      .filter(({ r }) => r.throttled || (Array.isArray(r.speedCurve) && r.speedCurve.length > 0));
+
     root.innerHTML = `
       <section class="card" style="margin-bottom:16px">
         <div class="card-head-row"><h3 class="card-title">${ICONS.zap} ${esc(t('diag.title'))}</h3></div>
@@ -1750,7 +2167,145 @@
             <div class="kpi-tile"><span class="kpi-label">IPv6 Connectivity</span><strong class="kpi-val">${state.netCheck.ipv6 ? 'OK' : 'N/A'}</strong></div>
           </div>
         ` : ''}
+        ${throttledList.length ? `
+          <div class="node-list" style="margin-top:14px">
+            ${throttledList.slice(0, 5).map(({ n, r }) => `
+              <div class="node-row" style="padding:8px 12px">
+                <div>
+                  <strong>${esc(n.name)}</strong>
+                  ${r.throttled ? `<span class="badge-warn" style="margin-inline-start:6px">${esc(t('configs.throttledBadge'))} (${fmtNum(r.decayRatio || 0)}%)</span>` : ''}
+                </div>
+                <span class="caption ltr">${r.speed ? `${esc(r.speed.downMbps)} Mbps` : ''} · Decay: ${fmtNum(r.decayRatio || 0)}%</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
       </section>
+
+      <section class="card" style="margin-bottom:16px">
+        <div class="card-head-row">
+          <h3 class="card-title">${ICONS.shield} ${esc(t('diag.dpiTitle'))}</h3>
+          <span class="nav-badge ltr">${esc(net.networkKey)} · ${esc(net.iface)}</span>
+        </div>
+        <p class="caption" style="margin-top:0">${esc(t('diag.dpiSub'))}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+          <input class="input ltr" id="dpi-host" style="flex:1;min-width:180px" value="${esc(defDpiHost)}" placeholder="${esc(t('diag.dpiHostPlaceholder'))}">
+          <input class="input ltr" id="dpi-sni" style="flex:1;min-width:200px" value="${esc(defDpiSni)}" placeholder="${esc(t('diag.dpiSniPlaceholder'))}">
+          <button type="button" class="btn primary small" id="dpi-run-apply" ${state.busy.dpi ? 'disabled' : ''}>${ICONS.zap} ${esc(t('diag.dpiRun'))}</button>
+          <button type="button" class="btn ghost small" id="dpi-run-only" ${state.busy.dpi ? 'disabled' : ''}>${esc(t('diag.dpiRunOnly'))}</button>
+        </div>
+        ${state.dpiProbe ? `
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center">
+            <span class="proto-tag">DPI: ${esc(state.dpiProbe.dpiType)}</span>
+            <span class="badge-ok">${esc(t('diag.dpiBestLabel'))}: ${esc(state.dpiProbe.recommended.fragmentPreset)} (${esc(state.dpiProbe.recommended.fragmentFallbackDelay)})</span>
+            ${state.dpiProbe.recommended.recordFragment ? `<span class="nav-badge">Record Fragment</span>` : ''}
+          </div>
+          <div class="node-list" style="margin-bottom:10px">
+            ${(state.dpiProbe.strategies || []).map((st) => `
+              <div class="node-row" style="padding:7px 11px">
+                <span>${esc(lang === 'en' ? st.labelEn : st.labelFa)}</span>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <span class="caption ltr">${esc(st.stage || '')}</span>
+                  <span class="ping-badge ${st.ok ? 'is-good' : 'is-bad'} ltr">${st.ok ? `${st.elapsedMs} ms` : (st.reason || 'blocked')}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+        ${Object.keys(ispProfiles).length ? `
+          <div class="dest-chips">
+            ${Object.entries(ispProfiles).map(([k, p]) => `
+              <button type="button" class="dest-chip ltr" data-apply-dpi-prof="${esc(k)}" style="cursor:pointer">
+                ${esc(k)}: ${esc(p.fragmentPreset || 'standard')} (${esc(p.dpiType || '')})
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      </section>
+
+      ${(() => {
+        if (state.canaryHistory === null) {
+          state.canaryHistory = [];
+          api('GET', '/api/canary/history').then((r) => {
+            state.canaryHistory = r.timeline || [];
+            if (state.view === 'diagnostics') renderDiagnostics();
+          }).catch(() => {});
+        }
+        const timeline = (state.canaryHistory && state.canaryHistory.length) ? state.canaryHistory : (S.canaryLatest ? [S.canaryLatest] : []);
+        const latest = timeline.length ? timeline[timeline.length - 1] : S.canaryLatest;
+        const sla = S.operatorSlaSummary || { networkKey: net.networkKey, subs: [], nodes: [], bestNodeId: null };
+        const slaNodes = (sla.nodes || []).filter((x) => x.checks > 0).slice(0, 6);
+        const slaSubs = (sla.subs || []).filter((x) => x.checks > 0).slice(0, 4);
+
+        return `
+          <div class="grid-2" style="margin-bottom:16px">
+            <section class="card">
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.globe} ${esc(t('diag.canaryTitle'))}</h3>
+                <button type="button" class="btn primary small" id="canary-scan-btn" ${state.busy.canary ? 'disabled' : ''}>
+                  ${ICONS.refresh} ${esc(state.busy.canary ? t('diag.canaryScanning') : t('diag.canaryScan'))}
+                </button>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('diag.canarySub'))}</p>
+              ${latest ? `
+                <div class="kpi-strip" style="margin-bottom:10px">
+                  <div class="kpi-tile"><span class="kpi-label">QUIC / 443</span><strong class="kpi-val ${latest.quic443 ? 'is-good' : 'is-bad'} ltr">${latest.quic443 ? `${fmtNum(latest.quic443Ms || 0)} ms` : 'Drop'}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">DoQ / 853</span><strong class="kpi-val ${latest.doq853 ? 'is-good' : 'is-bad'} ltr">${latest.doq853 ? `${fmtNum(latest.doq853Ms || 0)} ms` : 'Drop'}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">DoH</span><strong class="kpi-val ${latest.dohOk ? 'is-good' : 'is-bad'} ltr">${latest.dohOk ? `${fmtNum(latest.dohMs || 0)} ms` : 'Fail'}</strong></div>
+                  <div class="kpi-tile"><span class="kpi-label">ECH / TLS</span><strong class="kpi-val ltr">${latest.echAvailable ? 'ECH' : 'No-ECH'} · ${latest.tls443 ? 'OK' : 'Blk'}</strong></div>
+                </div>
+              ` : ''}
+              ${timeline.length ? `
+                <div class="node-list">
+                  ${[...timeline].reverse().slice(0, 5).map((item) => `
+                    <div class="node-row" style="padding:7px 11px">
+                      <div>
+                        <span class="caption ltr">${esc(new Date(item.timestamp).toLocaleTimeString())} · ${esc(item.networkKey)}</span>
+                        ${(item.shifts && item.shifts.length) ? `<span class="badge-danger" style="margin-inline-start:6px">${esc(t('diag.canaryShift'))}: ${esc(item.shifts.join(', '))}</span>` : ''}
+                      </div>
+                      <span class="caption ltr">QUIC:${item.quic443 ? '✓' : '✕'} DoH:${item.dohOk ? '✓' : '✕'} TLS:${item.tls443 ? '✓' : '✕'}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </section>
+
+            <section class="card">
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.sliders} ${esc(t('diag.slaTitle'))}</h3>
+                <button type="button" class="btn ghost small" id="sla-switch-btn" ${!sla.bestNodeId ? 'disabled' : ''}>${ICONS.zap} ${esc(t('diag.slaSwitchBest'))}</button>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('diag.slaSub'))} · <span class="ltr">${esc(sla.networkKey)}</span></p>
+              ${(!slaNodes.length && !slaSubs.length) ? `<div class="caption">${esc(t('diag.slaEmpty'))}</div>` : `
+                ${slaSubs.length ? `
+                  <div class="dest-chips" style="margin-bottom:10px">
+                    ${slaSubs.map((s) => `<span class="dest-chip ltr">${esc(s.name)}: SLA ${fmtNum(s.score)}/100</span>`).join('')}
+                  </div>
+                ` : ''}
+                <div class="node-list">
+                  ${slaNodes.map((n) => {
+                    const cls = n.score >= 75 ? 'badge-ok' : n.score >= 45 ? 'badge-warn' : 'badge-danger';
+                    const avail = Math.round((n.successes / Math.max(1, n.checks)) * 100);
+                    return `
+                      <div class="node-row" style="padding:7px 11px">
+                        <div>
+                          <strong>${esc(n.name)}</strong>
+                          ${n.throttledCount ? `<span class="badge-warn" style="margin-inline-start:6px">${esc(t('configs.throttledBadge'))}×${fmtNum(n.throttledCount)}</span>` : ''}
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center">
+                          <span class="caption ltr">${fmtNum(avail)}%${n.avgDelayMs ? ` · ${fmtNum(n.avgDelayMs)}ms` : ''}</span>
+                          <span class="${cls} ltr">${fmtNum(n.score)}/100</span>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </section>
+          </div>
+        `;
+      })()}
+
       ${renderAdvisorCardHtml()}
     `;
     $('#dg-tcp', root)?.addEventListener('click', () => api('POST', '/api/test/tcp', {}).catch((e) => toast(e.message, 'err')));
@@ -1764,6 +2319,62 @@
     $('#dg-net', root)?.addEventListener('click', async () => {
       try {
         state.netCheck = await api('POST', '/api/network/check', {});
+        renderDiagnostics();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    const runDpiProbe = async (apply) => {
+      state.busy.dpi = true;
+      renderDiagnostics();
+      try {
+        const res = await api('POST', '/api/dpi/probe', {
+          host: ($('#dpi-host', root)?.value || '').trim() || '1.1.1.1',
+          port: 443,
+          sni: ($('#dpi-sni', root)?.value || '').trim() || 'www.cloudflare.com',
+          apply,
+        });
+        state.dpiProbe = res;
+        toast(`${res.dpiType} -> ${res.recommended.fragmentPreset}`, 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.dpi = false;
+        renderDiagnostics();
+        refreshAdvisor();
+      }
+    };
+    $('#dpi-run-apply', root)?.addEventListener('click', () => runDpiProbe(true));
+    $('#dpi-run-only', root)?.addEventListener('click', () => runDpiProbe(false));
+    $$('[data-apply-dpi-prof]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await api('POST', '/api/dpi/apply-profile', { networkKey: b.dataset.applyDpiProf });
+          toast(t('common.success'), 'ok');
+          renderDiagnostics();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+    $('#canary-scan-btn', root)?.addEventListener('click', async () => {
+      state.busy.canary = true;
+      renderDiagnostics();
+      try {
+        const res = await api('POST', '/api/canary/scan', {
+          quicHost: ($('#dpi-host', root)?.value || '').trim() || '1.1.1.1',
+          sni: ($('#dpi-sni', root)?.value || '').trim() || 'www.cloudflare.com',
+        });
+        state.canaryHistory = res.timeline || [];
+        toast(t('common.success'), 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.canary = false;
+        renderDiagnostics();
+        refreshAdvisor();
+      }
+    });
+    $('#sla-switch-btn', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/sla/switch-best', {});
+        toast(`${t('common.success')}${res.switchedTo ? `: ${res.switchedTo.name}` : ''}`, 'ok');
         renderDiagnostics();
       } catch (err) { toast(err.message, 'err'); }
     });
@@ -1879,9 +2490,94 @@
     const tor = S.tor || {};
     const torSet = (S.settings && S.settings.tor) || {};
     const lock = (S.settings && S.settings.securityLock) || {};
+    const sidecars = S.sidecars || {};
+    const psSt = sidecars.psiphon || {};
+    const dnSt = sidecars.dnstt || {};
+    const i2St = sidecars.i2p || {};
+    const icSt = sidecars.icmp || {};
+    const rlSt = sidecars.relay || {};
+    const psSet = (S.settings && S.settings.psiphon) || {};
+    const dnSet = (S.settings && S.settings.dnstt) || {};
+    const icSet = (S.settings && S.settings.icmp) || {};
+    const torPresets = S.torBridgePresets || [
+      { id: 'snowflake', nameFa: 'Snowflake (WebRTC رایگان)' },
+      { id: 'webrtc_turn', nameFa: 'WebRTC STUN/TURN چندمسیره' },
+      { id: 'meek', nameFa: 'Meek (CDN Domain Fronting)' },
+    ];
+    const lang = I18N.getLang();
+    const wb = state.workerBundle;
+    const cloudProv = state.cloudProvider || (wb && wb.provider) || 'cloudflare';
+    const fr = state.frontingResults;
+    const vg = state.vpngate;
 
     root.innerHTML = `
       <div class="grid-2">
+        <section class="card ed-span2" style="grid-column:1 / -1;border-color:rgba(45,212,191,0.34)">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.zap} ${esc(t('ext.freeHubTitle'))}</h3>
+            <span class="nav-badge">${fmtNum(S.freeFeedsCount || 3)} feeds</span>
+          </div>
+          <p class="caption" style="margin-top:0">${esc(t('ext.freeHubSub'))}</p>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+            <button type="button" class="btn primary" id="ext-magic-free" ${state.busy.magicFree ? 'disabled' : ''}>
+              ${ICONS.zap} ${esc(state.busy.magicFree ? t('dash.magicFreeWorking') : t('dash.magicFreeBtn'))}
+            </button>
+            <button type="button" class="btn ghost" id="free-harvest-btn" ${state.busy.freeHarvest ? 'disabled' : ''}>
+              ${ICONS.refresh} ${esc(state.busy.freeHarvest ? t('ext.freeHarvestBusy') : t('ext.freeHarvestBtn'))}
+            </button>
+            <button type="button" class="btn ghost" id="vpngate-fetch-btn" ${state.busy.vpngate ? 'disabled' : ''}>
+              ${ICONS.globe} ${esc(state.busy.vpngate ? t('ext.vpngateBusy') : t('ext.vpngateFetch'))}
+            </button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;padding-top:10px;border-top:1px solid var(--border-soft)">
+            <input class="input ltr" id="ssconf-url-in" style="flex:1;min-width:220px" placeholder="${esc(t('ext.ssconfPlaceholder'))}">
+            <button type="button" class="btn ghost small" id="ssconf-imp-btn">${ICONS.plus} ${esc(t('ext.ssconfBtn'))}</button>
+          </div>
+          ${Array.isArray(vg) && vg.length ? `
+            <div style="margin-bottom:14px;padding:10px;border:1px solid var(--border-soft);border-radius:10px">
+              <strong style="display:block;font-size:12px;margin-bottom:8px">${esc(t('ext.vpngateTitle'))}</strong>
+              <div class="dest-chips">
+                ${vg.slice(0, 8).map((r, idx) => `
+                  <button type="button" class="dest-chip ltr" data-dl-ovpn="${idx}" style="cursor:pointer" title="${esc(r.countryLong)}">
+                    ${esc(r.countryShort)} · ${esc(r.ip)}:${esc(r.port)} · ${esc(r.speedMbps)}Mbps${r.tcpMs != null ? ` · ${r.tcpMs}ms` : ''} · ⬇ .ovpn
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+          <div style="padding-top:12px;border-top:1px solid var(--border-soft)">
+            <strong style="display:block;font-size:13px;margin-bottom:4px">${esc(t('ext.workerTitle'))}</strong>
+            <p class="caption" style="margin:0 0 10px">${esc(t('ext.workerSub'))}</p>
+            <div class="ed-grid">
+              <label class="field">
+                <span>${esc(t('ext.cloudProvider'))}</span>
+                <select class="input" id="worker-provider">
+                  <option value="cloudflare" ${cloudProv === 'cloudflare' ? 'selected' : ''}>${esc(t('ext.cloudProviderCf'))}</option>
+                  <option value="deno" ${cloudProv === 'deno' ? 'selected' : ''}>${esc(t('ext.cloudProviderDeno'))}</option>
+                  <option value="huggingface" ${cloudProv === 'huggingface' ? 'selected' : ''}>${esc(t('ext.cloudProviderHf'))}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>${esc(t('ext.workerHost'))}</span>
+                <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'my-sayeban.yourname.workers.dev'}" value="${esc((wb && wb.workerHost) || '')}">
+              </label>
+              <label class="field ed-span2">
+                <span>${esc(t('ext.workerCleanIp'))}</span>
+                <input class="input ltr" id="worker-clean-in" placeholder="104.16.132.229" value="${esc((wb && wb.cleanIp) || '')}">
+              </label>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+              <button type="button" class="btn primary small" id="worker-gen-btn">${ICONS.plus} ${esc(t('ext.workerGenBtn'))}</button>
+              ${wb && wb.workerScript ? `<button type="button" class="btn ghost small" id="worker-copy-js">${ICONS.copy} ${esc(t('ext.workerCopyScript'))}</button>` : ''}
+              ${wb && wb.shareLink ? `<button type="button" class="btn ghost small" id="worker-copy-link">${ICONS.copy} VLESS Link</button>` : ''}
+            </div>
+            ${wb && (wb.guideFa || wb.guideEn) ? `<p class="caption" style="margin:8px 0 0">${esc(lang === 'en' ? (wb.guideEn || '') : (wb.guideFa || ''))}</p>` : ''}
+            ${wb && wb.workerScript ? `
+              <textarea class="input ltr" id="worker-js-out" rows="4" readonly style="margin-top:8px;font-size:11px">${esc(wb.workerScript)}</textarea>
+            ` : ''}
+          </div>
+        </section>
+
         <section class="card">
           <div class="card-head-row">
             <h3 class="card-title">${ICONS.shield} ${esc(t('ext.warpTitle'))}</h3>
@@ -1910,7 +2606,14 @@
             <button type="button" class="btn primary small" id="warp-reg-btn">${ICONS.plus} ${esc(t('ext.warpRegister'))}</button>
             <button type="button" class="btn ghost small" id="warp-add-node" ${!warp.registered ? 'disabled' : ''}>${ICONS.server} ${esc(t('ext.warpAddNode'))}</button>
             <button type="button" class="btn ghost small" id="warp-scan-btn">${ICONS.zap} ${esc(t('ext.warpScan'))}</button>
+            <button type="button" class="btn ghost small" id="warp-amnezia-btn" ${!warp.registered ? 'disabled' : ''}>${ICONS.shield} ${esc(t('ext.warpAmneziaBtn'))}</button>
           </div>
+          ${state.amneziaConf ? `
+            <div style="margin-top:10px">
+              <textarea class="input ltr" id="warp-amnezia-out" rows="4" readonly style="font-size:11px">${esc(state.amneziaConf)}</textarea>
+              <button type="button" class="btn ghost small" id="warp-amnezia-copy" style="margin-top:6px">${ICONS.copy} ${esc(t('common.copy'))}</button>
+            </div>
+          ` : ''}
           ${state.warpScan ? `
             <div class="dest-chips" style="margin-top:10px">
               ${state.warpScan.slice(0, 6).map((ep) => `
@@ -1937,6 +2640,12 @@
               ${(S.installer && S.installer.error && S.installer.kind === 'install-tor') ? `<div style="margin-top:6px">${esc(S.installer.error)}</div>` : ''}
             </div>` : ''}
           ${tor.bootstrapPct > 0 && tor.bootstrapPct < 100 ? `<div class="sub-progress"><div class="sub-progress-fill" style="width:${tor.bootstrapPct}%"></div></div>` : ''}
+          <div style="margin-bottom:8px">
+            <span class="caption" style="display:block;margin-bottom:6px">${esc(t('ext.torPresetsLabel'))}</span>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${torPresets.map((p) => `<button type="button" class="btn ghost small" data-tor-preset="${esc(p.id)}">${ICONS.shield} ${esc(lang === 'en' ? (p.nameEn || p.id) : (p.nameFa || p.id))}</button>`).join('')}
+            </div>
+          </div>
           <label class="check-row">
             <input type="checkbox" id="tor-use-bridges" ${torSet.useBridges ? 'checked' : ''}>
             <span>${esc(t('ext.torBridgesEnable'))}</span>
@@ -1959,6 +2668,108 @@
           </div>
         </section>
 
+        <section class="card">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.route} ${esc(t('ext.sidecarsTitle'))}</h3>
+            <span class="nav-badge ltr">P:${esc(psSt.status || 'stopped')} · D:${esc(dnSt.status || 'stopped')} · I:${esc(i2St.status || 'stopped')}</span>
+          </div>
+          <p class="caption" style="margin-top:0">${esc(t('ext.sidecarsSub'))}</p>
+          <div style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
+            <div class="ed-grid">
+              <label class="field">
+                <span>${esc(t('ext.psiphonRegion'))}</span>
+                <input class="input ltr" id="psi-region" value="${esc(psSet.region || '')}" placeholder="DE">
+              </label>
+              <div class="field" style="justify-content:flex-end">
+                ${psSt.status === 'running'
+                  ? `<button type="button" class="btn danger-ghost small" id="psi-stop">${esc(t('ext.psiphonStop'))} (:${esc(psSt.socksPort)})</button>`
+                  : `<button type="button" class="btn primary small" id="psi-start">${ICONS.power} ${esc(t('ext.psiphonStart'))}</button>`
+                }
+              </div>
+            </div>
+          </div>
+          <div class="ed-grid" style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
+            <label class="field">
+              <span>${esc(t('ext.dnsttResolver'))}</span>
+              <input class="input ltr" id="dnstt-res" value="${esc(dnSet.resolver || '1.1.1.1:53')}">
+            </label>
+            <label class="field">
+              <span>${esc(t('ext.dnsttDomain'))}</span>
+              <input class="input ltr" id="dnstt-dom" value="${esc(dnSet.domain || '')}" placeholder="t.example.com">
+            </label>
+            <label class="field ed-span2">
+              <span>${esc(t('ext.dnsttPubkey'))}</span>
+              <input class="input ltr" id="dnstt-key" value="${esc(dnSet.pubkey || '')}" placeholder="hex-pubkey">
+            </label>
+            <div class="ed-span2" style="display:flex;flex-wrap:wrap;gap:8px">
+              ${dnSt.status === 'running'
+                ? `<button type="button" class="btn danger-ghost small" id="dnstt-stop">${esc(t('ext.dnsttStop'))} (:${esc(dnSt.socksPort)})</button>`
+                : `<button type="button" class="btn primary small" id="dnstt-start">${ICONS.power} ${esc(t('ext.dnsttStart'))}</button>`
+              }
+              ${i2St.status === 'running'
+                ? `<button type="button" class="btn danger-ghost small" id="i2p-stop">${esc(t('ext.i2pStop'))} (:${esc(i2St.socksPort)})</button>`
+                : `<button type="button" class="btn ghost small" id="i2p-start">${ICONS.globe} ${esc(t('ext.i2pStart'))}</button>`
+              }
+            </div>
+          </div>
+          <div class="ed-grid" style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
+            <label class="field">
+              <span>${esc(t('ext.icmpServer'))}</span>
+              <input class="input ltr" id="icmp-srv" value="${esc(icSet.server || '')}" placeholder="ping.example.com">
+            </label>
+            <label class="field">
+              <span>${esc(t('ext.icmpPass'))}</span>
+              <input class="input ltr" id="icmp-pass" type="password" value="${esc(icSet.password || '')}">
+            </label>
+            <div class="ed-span2" style="display:flex;gap:8px">
+              ${icSt.status === 'running'
+                ? `<button type="button" class="btn danger-ghost small" id="icmp-stop">${esc(t('ext.icmpStop'))} (:${esc(icSt.socksPort)})</button>`
+                : `<button type="button" class="btn ghost small" id="icmp-start">${ICONS.zap} ${esc(t('ext.icmpStart'))}</button>`
+              }
+            </div>
+          </div>
+          <div>
+            <strong style="display:block;font-size:12px;margin-bottom:6px">${esc(t('ext.relayTitle'))}</strong>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              ${rlSt.status === 'running'
+                ? `<button type="button" class="btn danger-ghost small" id="relay-stop">${esc(t('ext.relayStop'))}</button>
+                   ${rlSt.publicUrl ? `<button type="button" class="btn ghost small ltr" id="relay-copy-url">${ICONS.copy} ${esc(rlSt.publicUrl)}</button>` : ''}`
+                : `<button type="button" class="btn ghost small" id="relay-cf-btn">${ICONS.plus} ${esc(t('ext.relayStartCf'))}</button>
+                   <button type="button" class="btn ghost small" id="relay-bore-btn">${ICONS.plus} ${esc(t('ext.relayStartBore'))}</button>`
+              }
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.globe} ${esc(t('ext.frontingTitle'))}</h3>
+          </div>
+          <p class="caption" style="margin-top:0">${esc(t('ext.frontingSub'))}</p>
+          <div class="ed-grid">
+            <label class="field">
+              <span>Target Host (WS)</span>
+              <input class="input ltr" id="front-target" placeholder="your-domain.com">
+            </label>
+            <label class="field">
+              <span>Node</span>
+              <select class="input" id="front-node">
+                <option value="">—</option>
+                ${(S.nodes || []).map((n) => `<option value="${esc(n.id)}" ${S.selected === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+            <button type="button" class="btn primary small" id="front-scan-btn" ${state.busy.fronting ? 'disabled' : ''}>${ICONS.zap} ${esc(t('ext.frontingScan'))}</button>
+            <button type="button" class="btn ghost small" id="front-apply-btn" ${state.busy.fronting ? 'disabled' : ''}>${ICONS.shield} ${esc(t('ext.frontingApplyNode'))}</button>
+          </div>
+          ${Array.isArray(fr) && fr.length ? `
+            <div class="dest-chips" style="margin-top:10px">
+              ${fr.slice(0, 5).map((r) => `<span class="dest-chip ltr">${esc(r.provider)}: ${esc(r.frontSni)} · ${r.ok ? `${r.ms}ms` : 'fail'}</span>`).join('')}
+            </div>
+          ` : ''}
+        </section>
+
         <section class="card ed-span2" style="grid-column:1 / -1">
           <div class="card-head-row">
             <h3 class="card-title">${ICONS.shield} ${esc(t('ext.lockTitle'))}</h3>
@@ -1974,6 +2785,181 @@
               <span>${esc(t('ext.lockMask'))}</span>
             </label>
           </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.qr} ${esc(t('ext.stegoTitle'))}</h3>
+          </div>
+          <p class="caption" style="margin-top:0">${esc(t('ext.stegoSub'))}</p>
+          <label class="field">
+            <span>${esc(t('ext.stegoPassword'))}</span>
+            <input type="password" class="input ltr" id="stego-pass" placeholder="••••••">
+          </label>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <button type="button" class="btn primary small" id="stego-enc-png">${esc(t('ext.stegoEncodePng'))}</button>
+            <button type="button" class="btn ghost small" id="stego-enc-json">${esc(t('ext.stegoEncodeJson'))}</button>
+            <button type="button" class="btn ghost small" id="stego-enc-text">${esc(t('ext.stegoEncodeText'))}</button>
+          </div>
+          ${state.stegoOutput ? (
+            state.stegoOutput.format === 'png'
+              ? `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:10px;border:1px solid var(--border-soft);border-radius:10px">
+                   <img src="${esc(state.stegoOutput.dataUrl)}" alt="Stego PNG" width="64" height="64" style="border-radius:8px;border:1px solid var(--border)">
+                   <a class="btn primary small" href="${esc(state.stegoOutput.dataUrl)}" download="${esc(state.stegoOutput.filename || 'sayeban-stealth.png')}">${esc(t('ext.stegoDownloadPng'))}</a>
+                 </div>`
+              : `<div style="margin-bottom:12px">
+                   <textarea class="input ltr" id="stego-out-text" rows="4" readonly>${esc(state.stegoOutput.content || '')}</textarea>
+                   <button type="button" class="btn ghost small" id="stego-copy-out" style="margin-top:6px">${ICONS.copy} ${esc(t('common.copy'))}</button>
+                 </div>`
+          ) : ''}
+          <div style="padding-top:10px;border-top:1px solid var(--border-soft)">
+            <textarea class="input" id="stego-in-text" rows="3" placeholder="${esc(t('ext.stegoInputPlaceholder'))}" style="margin-bottom:8px"></textarea>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <label class="btn ghost small" style="cursor:pointer">
+                ${ICONS.plus} ${esc(t('ext.stegoUploadPng'))}
+                <input type="file" id="stego-file" accept="image/png" hidden>
+              </label>
+              <button type="button" class="btn primary small" id="stego-dec-btn">${esc(t('ext.stegoDecodeBtn'))}</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          ${(() => {
+            if (!state.guestInfo) {
+              state.guestInfo = { loading: true, guests: S.guestUsers || [], guestPort: ((S.settings && S.settings.localPort) || 2080) + 1, ips: [] };
+              api('GET', '/api/lan/guest').then((r) => {
+                state.guestInfo = r;
+                if (state.view === 'extensions') renderExtensions();
+              }).catch(() => {});
+            }
+            const gInfo = state.guestInfo || {};
+            const guests = Array.isArray(S.guestUsers) ? S.guestUsers : (gInfo.guests || []);
+            const lanIp = (gInfo.ips && gInfo.ips[0] && gInfo.ips[0].ip) || '127.0.0.1';
+            const gPort = gInfo.guestPort || (((S.settings && S.settings.localPort) || 2080) + 1);
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.lan} ${esc(t('ext.guestTitle'))}</h3>
+                <span class="nav-badge ltr">:${fmtNum(gPort)}</span>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('ext.guestSub'))}</p>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                <input class="input" id="guest-label" style="flex:1;min-width:150px" placeholder="${esc(t('ext.guestLabel'))}">
+                <input class="input ltr" id="guest-ttl" type="number" min="5" max="1440" value="60" style="width:95px" title="${esc(t('ext.guestTtl'))}">
+                <button type="button" class="btn primary small" id="guest-create">${ICONS.plus} ${esc(t('ext.guestCreate'))}</button>
+              </div>
+              ${!guests.length ? `<div class="caption">${esc(t('ext.guestEmpty'))}</div>` : `
+                <div class="node-list">
+                  ${guests.map((g) => {
+                    const remMin = Math.max(1, Math.ceil(((g.expiresAt || Date.now()) - Date.now()) / 60000));
+                    const url = `http://${g.username}:${g.password}@${lanIp}:${gPort}`;
+                    return `
+                      <div class="node-row" style="padding:8px 11px">
+                        <div style="min-width:0">
+                          <strong>${esc(g.label)}</strong>
+                          <div class="caption ltr">${esc(g.username)}:${esc(g.password)} · ${fmtNum(remMin)}m</div>
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center">
+                          <button type="button" class="icon-btn" data-guest-copy="${esc(url)}" title="${esc(t('common.copy'))}">${ICONS.copy}</button>
+                          <button type="button" class="icon-btn is-danger" data-guest-del="${esc(g.id)}">${ICONS.trash}</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            `;
+          })()}
+        </section>
+
+        <section class="card">
+          ${(() => {
+            const chaffCfg = (S.settings && S.settings.chaff) || {};
+            const chaffSt = S.chaff || {};
+            const active = Boolean(chaffSt.running || chaffCfg.enabled);
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.zap} ${esc(t('ext.chaffTitle'))}</h3>
+                <span class="nav-badge">${esc(active ? t('active') : t('inactive'))}</span>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('ext.chaffSub'))}</p>
+              <label class="check-row">
+                <input type="checkbox" id="chaff-enable" ${active ? 'checked' : ''}>
+                <span>${esc(t('ext.chaffEnable'))}</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="chaff-human-burst" ${chaffCfg.humanBurst || chaffSt.humanBurst ? 'checked' : ''}>
+                <span>${esc(t('ext.chaffHumanBurst'))}</span>
+              </label>
+              <div class="ed-grid">
+                <label class="field">
+                  <span>${esc(t('ext.chaffIntensity'))}</span>
+                  <select class="input" id="chaff-intensity">
+                    <option value="low" ${(chaffCfg.intensity || 'low') === 'low' ? 'selected' : ''}>${esc(t('ext.chaffLow'))}</option>
+                    <option value="medium" ${chaffCfg.intensity === 'medium' ? 'selected' : ''}>${esc(t('ext.chaffMedium'))}</option>
+                    <option value="high" ${chaffCfg.intensity === 'high' ? 'selected' : ''}>${esc(t('ext.chaffHigh'))}</option>
+                  </select>
+                </label>
+                <div class="field">
+                  <span>${esc(t('ext.chaffStats'))}</span>
+                  <div class="ping-badge ltr" style="margin-top:6px">${fmtNum(chaffSt.packetsSent || 0)} pkts · ${esc(formatBytes(chaffSt.bytesGenerated || 0))}</div>
+                </div>
+              </div>
+              <label class="field">
+                <span>${esc(t('ext.chaffTargets'))}</span>
+                <textarea class="input ltr" id="chaff-targets" rows="2">${esc((chaffCfg.targets || ['www.aparat.com', 'www.digikala.com', 'www.cloudflare.com']).join('\n'))}</textarea>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn primary small" id="chaff-save-btn">${esc(t('common.apply'))}</button>
+                <button type="button" class="btn ghost small" id="chaff-burst-btn">${ICONS.zap} ${esc(t('ext.chaffBurst'))}</button>
+              </div>
+            `;
+          })()}
+        </section>
+
+        <section class="card">
+          ${(() => {
+            const p2pList = S.p2pSessions || [];
+            const offer = state.p2pOffer;
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.shield} ${esc(t('ext.p2pTitle'))}</h3>
+                <span class="nav-badge ltr">${fmtNum(p2pList.length)} active</span>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('ext.p2pSub'))}</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+                <input class="input" id="p2p-label" style="flex:1;min-width:140px" placeholder="Sayeban Peer">
+                <button type="button" class="btn primary small" id="p2p-create-btn">${ICONS.plus} ${esc(t('ext.p2pCreate'))}</button>
+              </div>
+              ${offer ? `
+                <div style="padding:10px;border:1px solid var(--border-soft);border-radius:10px;margin-bottom:10px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                    <strong style="font-size:12px">PIN: <span class="ltr" style="color:var(--teal)">${esc(offer.pin)}</span></strong>
+                    <button type="button" class="btn ghost small" id="p2p-copy-offer">${ICONS.copy} ${esc(t('common.copy'))}</button>
+                  </div>
+                  <textarea class="input ltr" id="p2p-out-token" rows="2" readonly>${esc(offer.offerToken)}</textarea>
+                </div>
+              ` : ''}
+              ${p2pList.length ? `
+                <div class="node-list" style="margin-bottom:10px">
+                  ${p2pList.map((ps) => `
+                    <div class="node-row" style="padding:7px 11px">
+                      <span class="caption ltr">${esc(ps.label)} · PIN:${esc(ps.pin)} · ${fmtNum(ps.count)} nodes</span>
+                      <button type="button" class="icon-btn is-danger" data-p2p-del="${esc(ps.id)}">${ICONS.trash}</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `<div class="caption" style="margin-bottom:10px">${esc(t('ext.p2pEmpty'))}</div>`}
+              <div style="padding-top:10px;border-top:1px solid var(--border-soft)">
+                <strong style="display:block;font-size:12px;margin-bottom:6px">${esc(t('ext.p2pAcceptTitle'))}</strong>
+                <textarea class="input ltr" id="p2p-in-token" rows="2" placeholder="${esc(t('ext.p2pOfferToken'))}" style="margin-bottom:6px"></textarea>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <input class="input ltr" id="p2p-in-pin" style="width:140px" placeholder="${esc(t('ext.p2pPin'))}">
+                  <button type="button" class="btn primary small" id="p2p-accept-btn">${esc(t('ext.p2pAcceptBtn'))}</button>
+                </div>
+              </div>
+            `;
+          })()}
         </section>
       </div>
     `;
@@ -2015,6 +3001,17 @@
         renderExtensions();
       } catch (err) { toast(err.message, 'err'); }
     });
+    $('#warp-amnezia-btn', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/warp/amnezia-conf', {
+          endpoint: $('#warp-ep', root)?.value.trim(),
+          port: Number($('#warp-port', root)?.value || 500),
+        });
+        state.amneziaConf = res.configText || '';
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#warp-amnezia-copy', root)?.addEventListener('click', () => copyText($('#warp-amnezia-out', root)?.value || ''));
     $$('[data-use-ep]', root).forEach((b) => {
       b.addEventListener('click', async () => {
         await api('POST', '/api/settings', {
@@ -2022,6 +3019,189 @@
         });
         renderExtensions();
       });
+    });
+
+    $('#ext-magic-free', root)?.addEventListener('click', async () => {
+      state.busy.magicFree = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/quick-connect', { connect: true });
+        toast((res.steps && res.steps[0]) || t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.magicFree = false; renderExtensions(); }
+    });
+    $('#free-harvest-btn', root)?.addEventListener('click', async () => {
+      state.busy.freeHarvest = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/harvest', { limit: 10 });
+        toast(`${fmtNum(res.added || 0)} ${t('subs.configsCount')}`, res.added ? 'ok' : 'info');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.freeHarvest = false; renderExtensions(); }
+    });
+    $('#vpngate-fetch-btn', root)?.addEventListener('click', async () => {
+      state.busy.vpngate = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/vpngate', { limit: 10 });
+        state.vpngate = res.relays || [];
+        toast(`${fmtNum(state.vpngate.length)} VPNGate`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.vpngate = false; renderExtensions(); }
+    });
+    $$('[data-dl-ovpn]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        const item = state.vpngate && state.vpngate[Number(b.dataset.dlOvpn)];
+        if (!item || !item.ovpnConfig) return;
+        const blob = new Blob([item.ovpnConfig], { type: 'application/x-openvpn-profile' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `vpngate-${item.countryShort}-${item.ip}.ovpn`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        toast(t('common.success'), 'ok');
+      });
+    });
+    $('#ssconf-imp-btn', root)?.addEventListener('click', async () => {
+      const url = ($('#ssconf-url-in', root)?.value || '').trim();
+      if (!url) return;
+      try {
+        await api('POST', '/api/free/ssconf', { url });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#worker-provider', root)?.addEventListener('change', (e) => {
+      state.cloudProvider = e.target.value;
+      renderExtensions();
+    });
+    $('#worker-gen-btn', root)?.addEventListener('click', async () => {
+      const provider = $('#worker-provider', root)?.value || state.cloudProvider || 'cloudflare';
+      const workerHost = ($('#worker-host-in', root)?.value || '').trim();
+      const cleanIp = ($('#worker-clean-in', root)?.value || '').trim();
+      try {
+        const res = await api('POST', '/api/free/worker-bundle', {
+          provider,
+          workerHost,
+          cleanIp,
+          importNode: Boolean(workerHost),
+        });
+        state.workerBundle = res;
+        state.cloudProvider = provider;
+        toast(res.importedNode ? t('common.success') : t('ext.workerCopyScript'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#worker-copy-js', root)?.addEventListener('click', () => copyText($('#worker-js-out', root)?.value || ''));
+    $('#worker-copy-link', root)?.addEventListener('click', () => copyText((state.workerBundle && state.workerBundle.shareLink) || ''));
+
+    $$('[data-tor-preset]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await api('POST', '/api/tor/apply-preset', { presetId: b.dataset.torPreset, start: Boolean(tor.binaryExists) });
+          toast(t('common.success'), 'ok');
+          renderExtensions();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+
+    $('#psi-start', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/psiphon/start', { region: $('#psi-region', root)?.value.trim() || '' });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#psi-stop', root)?.addEventListener('click', async () => {
+      await api('POST', '/api/sidecars/psiphon/stop', {});
+      renderExtensions();
+    });
+    $('#dnstt-start', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/dnstt/start', {
+          resolver: $('#dnstt-res', root)?.value.trim() || '1.1.1.1:53',
+          domain: $('#dnstt-dom', root)?.value.trim() || '',
+          pubkey: $('#dnstt-key', root)?.value.trim() || '',
+        });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#dnstt-stop', root)?.addEventListener('click', async () => {
+      await api('POST', '/api/sidecars/dnstt/stop', {});
+      renderExtensions();
+    });
+    $('#i2p-start', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/i2p/start', {});
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#i2p-stop', root)?.addEventListener('click', async () => {
+      await api('POST', '/api/sidecars/i2p/stop', {});
+      renderExtensions();
+    });
+    $('#icmp-start', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/icmp/start', {
+          server: $('#icmp-srv', root)?.value.trim() || '',
+          password: $('#icmp-pass', root)?.value || '',
+        });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#icmp-stop', root)?.addEventListener('click', async () => {
+      await api('POST', '/api/sidecars/icmp/stop', {});
+      renderExtensions();
+    });
+    $('#relay-cf-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/relay/start', { method: 'cloudflared' });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#relay-bore-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/sidecars/relay/start', { method: 'bore' });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#relay-stop', root)?.addEventListener('click', async () => {
+      await api('POST', '/api/sidecars/relay/stop', {});
+      renderExtensions();
+    });
+    $('#relay-copy-url', root)?.addEventListener('click', (e) => {
+      const txt = e.currentTarget.textContent.trim();
+      copyText(txt);
+    });
+
+    $('#front-scan-btn', root)?.addEventListener('click', async () => {
+      state.busy.fronting = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/tools/fronting-probe', { targetHost: $('#front-target', root)?.value.trim() || '' });
+        state.frontingResults = res.results || [];
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.fronting = false; renderExtensions(); }
+    });
+    $('#front-apply-btn', root)?.addEventListener('click', async () => {
+      const nodeId = $('#front-node', root)?.value || '';
+      if (!nodeId) return;
+      state.busy.fronting = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/tools/fronting-probe', {
+          targetHost: $('#front-target', root)?.value.trim() || '',
+          applyNodeId: nodeId,
+        });
+        state.frontingResults = res.results || [];
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.fronting = false; renderExtensions(); }
     });
 
     $('#tor-install-btn', root)?.addEventListener('click', () => runInstall('install-tor'));
@@ -2063,6 +3243,125 @@
     });
     $('#lock-mask-chk', root)?.addEventListener('change', async (e) => {
       await api('POST', '/api/lock/mask', { maskSensitive: e.target.checked });
+    });
+
+    const runStegoEncode = async (format) => {
+      try {
+        const password = ($('#stego-pass', root)?.value || '');
+        const res = await api('POST', '/api/stego/encode', { format, password });
+        state.stegoOutput = res;
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+    $('#stego-enc-png', root)?.addEventListener('click', () => runStegoEncode('png'));
+    $('#stego-enc-json', root)?.addEventListener('click', () => runStegoEncode('json'));
+    $('#stego-enc-text', root)?.addEventListener('click', () => runStegoEncode('text'));
+    $('#stego-copy-out', root)?.addEventListener('click', () => copyText($('#stego-out-text', root)?.value || ''));
+    $('#stego-dec-btn', root)?.addEventListener('click', async () => {
+      const content = ($('#stego-in-text', root)?.value || '').trim();
+      if (!content) return;
+      try {
+        const res = await api('POST', '/api/stego/decode', {
+          content,
+          password: $('#stego-pass', root)?.value || '',
+          import: true,
+        });
+        toast(`${fmtNum(res.added || res.nodesFound || 0)} ${t('subs.configsCount')}`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#stego-file', root)?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        }
+        const pngBase64 = btoa(bin);
+        const res = await api('POST', '/api/stego/decode', {
+          pngBase64,
+          password: $('#stego-pass', root)?.value || '',
+          import: true,
+        });
+        toast(`${fmtNum(res.added || res.nodesFound || 0)} ${t('subs.configsCount')}`, 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    $('#guest-create', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/lan/guest', {
+          label: ($('#guest-label', root)?.value || '').trim(),
+          ttlMinutes: Number($('#guest-ttl', root)?.value || 60),
+        });
+        state.guestInfo = { guests: (state.S && state.S.guestUsers) || [res.guest], guestPort: res.guestPort, ips: res.ips };
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $$('[data-guest-copy]', root).forEach((b) => b.addEventListener('click', () => copyText(b.dataset.guestCopy)));
+    $$('[data-guest-del]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await api('DELETE', `/api/lan/guest/${b.dataset.guestDel}`);
+          state.guestInfo = null;
+          renderExtensions();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+
+    $('#chaff-save-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/chaff/toggle', {
+          enabled: $('#chaff-enable', root)?.checked,
+          humanBurst: $('#chaff-human-burst', root)?.checked,
+          intensity: $('#chaff-intensity', root)?.value || 'low',
+          targets: ($('#chaff-targets', root)?.value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
+        });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#chaff-burst-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/chaff/burst', {});
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+
+    $('#p2p-create-btn', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/p2p/offer', {
+          label: ($('#p2p-label', root)?.value || '').trim() || 'Sayeban Peer',
+        });
+        state.p2pOffer = res;
+        toast(`PIN: ${res.pin}`, 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#p2p-copy-offer', root)?.addEventListener('click', () => copyText($('#p2p-out-token', root)?.value || ''));
+    $$('[data-p2p-del]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await api('DELETE', `/api/p2p/sessions/${b.dataset.p2pDel}`);
+          renderExtensions();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+    $('#p2p-accept-btn', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/p2p/accept', {
+          offerToken: ($('#p2p-in-token', root)?.value || '').trim(),
+          pin: ($('#p2p-in-pin', root)?.value || '').trim(),
+        });
+        toast(`${fmtNum(res.added || res.found || 0)} ${t('subs.configsCount')}`, 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
     });
   }
 
@@ -2141,9 +3440,15 @@
             </label>
           </div>
           <label class="check-row"><input type="checkbox" id="set-rec-frag" ${S.recordFragment ? 'checked' : ''}><span>${esc(t('settings.recordFragment'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-ts" ${S.trafficShaping && S.trafficShaping.enabled ? 'checked' : ''}><span>${esc(t('settings.trafficShaping'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-blackout" ${S.blackoutMode ? 'checked' : ''}><span>${esc(t('settings.blackoutMode'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-mux" ${S.muxEnabled ? 'checked' : ''}><span>${esc(t('settings.muxEnabled'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-dns-prot" ${S.dnsLeakProtection !== false ? 'checked' : ''}><span>${esc(t('settings.dnsLeakProtection'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-failover" ${S.autoFailover ? 'checked' : ''}><span>${esc(t('settings.autoFailover'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-micro-fo" ${S.microFailover !== false ? 'checked' : ''}><span>${esc(t('settings.microFailover'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-cb-en" ${S.circuitBreakerEnabled !== false ? 'checked' : ''}><span>${esc(t('settings.circuitBreaker'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-clean-rot" ${S.cleanIpAutoRotate ? 'checked' : ''}><span>${esc(t('settings.cleanIpAutoRotate'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-op-switch" ${S.operatorAutoSwitch !== false ? 'checked' : ''}><span>${esc(t('settings.operatorAutoSwitch'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-autostart" ${S.autoStart ? 'checked' : ''}><span>${esc(t('settings.autoStart'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-autoconn" ${S.autoConnect ? 'checked' : ''}><span>${esc(t('settings.autoConnect'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-notify" ${S.desktopNotifications !== false ? 'checked' : ''}><span>${esc(t('settings.desktopNotifications'))}</span></label>
@@ -2290,9 +3595,15 @@
             fragmentPreset: $('#set-frag-preset', root).value,
             fragmentFallbackDelay: $('#set-frag-delay', root).value.trim() || '200ms',
             recordFragment: $('#set-rec-frag', root).checked,
+            blackoutMode: $('#set-blackout', root).checked,
+            trafficShaping: { enabled: $('#set-ts', root).checked },
             muxEnabled: $('#set-mux', root).checked,
             dnsLeakProtection: $('#set-dns-prot', root).checked,
             autoFailover: $('#set-failover', root).checked,
+            microFailover: $('#set-micro-fo', root).checked,
+            circuitBreakerEnabled: $('#set-cb-en', root).checked,
+            cleanIpAutoRotate: $('#set-clean-rot', root).checked,
+            operatorAutoSwitch: $('#set-op-switch', root).checked,
             autoStart: $('#set-autostart', root).checked,
             autoConnect: $('#set-autoconn', root).checked,
             desktopNotifications: $('#set-notify', root).checked,
@@ -2573,6 +3884,14 @@
       try {
         await api('POST', '/api/settings', { settings: { gamingMode: !state.S.settings.gamingMode } });
         toast(`${t('gamingMode')}: ${state.S.settings.gamingMode ? t('active') : t('inactive')}`, 'ok');
+        renderActiveView();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#sidebar-blackout')?.addEventListener('click', async () => {
+      if (!state.S) return;
+      try {
+        const res = await api('POST', '/api/blackout/toggle', { enabled: !state.S.settings.blackoutMode });
+        toast(`${t('blackoutMode')}: ${res.blackoutMode ? t('active') : t('inactive')}`, 'ok');
         renderActiveView();
       } catch (err) { toast(err.message, 'err'); }
     });

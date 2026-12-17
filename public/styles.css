@@ -969,6 +969,24 @@ body.compact-sidebar .foot-controls { flex-direction: column; width: 100%; }
   color: #fbbf24;
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
+.badge-danger {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.38);
+}
+.badge-ok {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(45, 212, 191, 0.14);
+  color: var(--teal);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+}
 
 /* --------------------- Grid Views (Extensions/Settings/Rules) --------------------- */
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
