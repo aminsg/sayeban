@@ -173,3 +173,61 @@ test('generated configs pass sing-box check', { skip: !fs.existsSync(engineBinar
     fs.rmSync(runtimeDir, { recursive: true, force: true });
   }
 });
+
+const { buildWarpOutbound, generateWireGuardKeypair } = require('../src/warp');
+
+function warpFixture() {
+  const k = generateWireGuardKeypair();
+  return buildWarpOutbound({
+    privateKey: k.privateKey,
+    peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+    endpoint: 'engage.cloudflareclient.com',
+    port: 2408,
+    addressV4: '172.16.0.2/32',
+    addressV6: '2606:4700:110:8a36:df92:102a:9602:fa00/128',
+    reserved: [1, 2, 3],
+  }, 'warp');
+}
+
+test('WireGuard/WARP is emitted as an endpoint, never as a legacy outbound (sing-box >= 1.13)', () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-wg-'));
+  try {
+    const warp = warpFixture();
+    const wgNode = { id: 'wg1', name: 'WARP node', outbound: { ...warp, tag: undefined } };
+    const state = makeState();
+    state.nodes = [...state.nodes, wgNode];
+    const cfg = buildConfig(state, { ...baseOpts(runtimeDir), nodeTags: ['node-node1', 'node-wg1'], warpOutbound: warp });
+    assert.ok(!cfg.outbounds.some((o) => o.type === 'wireguard'), 'no legacy wireguard outbound');
+    const tags = (cfg.endpoints || []).map((e) => e.tag).sort();
+    assert.deepEqual(tags, ['node-wg1', 'warp']);
+    assert.equal(cfg.endpoints[0].peers[0].reserved.length, 3);
+    if (fs.existsSync(engineBinaryPath())) {
+      cfg.experimental.clash_api.external_controller = '127.0.0.1:0';
+      const file = path.join(runtimeDir, 'wg.json');
+      fs.writeFileSync(file, JSON.stringify(cfg));
+      execFileSync(engineBinaryPath(), ['check', '-c', file], { stdio: 'pipe' });
+    }
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+test('WARP-only / Tor-only configs do not create an empty urltest group', () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-wg-'));
+  try {
+    const state = makeState();
+    state.nodes = [];
+    const cfg = buildConfig(state, { ...baseOpts(runtimeDir), nodeTags: [], selectedTag: 'warp', warpOutbound: warpFixture(), torPort: 9050 });
+    assert.ok(!cfg.outbounds.some((o) => o.tag === 'auto'));
+    const sel = cfg.outbounds.find((o) => o.tag === 'proxy');
+    assert.deepEqual(sel.outbounds, ['warp', 'tor']);
+    if (fs.existsSync(engineBinaryPath())) {
+      cfg.experimental.clash_api.external_controller = '127.0.0.1:0';
+      const file = path.join(runtimeDir, 'warp-only.json');
+      fs.writeFileSync(file, JSON.stringify(cfg));
+      execFileSync(engineBinaryPath(), ['check', '-c', file], { stdio: 'pipe' });
+    }
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});

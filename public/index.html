@@ -4,52 +4,112 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>سایه‌بان — کلاینت پروکسی و تونل امن</title>
+  <title>سایه‌بان — کلاینت پروکسی و تونل هوشمند</title>
+  <meta name="description" content="سایه‌بان کلاینت دسکتاپ پروکسی و تونل امن مبتنی بر sing-box با پشتیبانی از VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، WireGuard، Cloudflare WARP و Tor داخلی.">
+  <meta property="og:title" content="سایه‌بان — کلاینت پروکسی و تونل هوشمند">
+  <meta property="og:description" content="مدیریت پیشرفته کانفیگ‌ها، اشتراک‌ها، قوانین مسیریابی، ضدسانسور Fragment و پایش زنده ترافیک.">
   <link rel="icon" type="image/svg+xml" href="/icons/logo.svg">
   <link rel="preload" href="/fonts/vazirmatn-arabic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
-    <aside class="sidebar" aria-label="ناوبری اصلی">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 40 40" role="img">
             <defs>
               <linearGradient id="brandGrad" x1="4" y1="2" x2="36" y2="38" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="#5eead4"/>
+                <stop offset="0" stop-color="#2dd4bf"/>
                 <stop offset="0.55" stop-color="#38bdf8"/>
-                <stop offset="1" stop-color="#a78bfa"/>
+                <stop offset="1" stop-color="#818cf8"/>
               </linearGradient>
             </defs>
             <path d="M20 2.8 33.6 7.6v11.1c0 8.4-5.7 14.9-13.6 18.9C12.1 33.6 6.4 27.1 6.4 18.7V7.6L20 2.8Z" fill="url(#brandGrad)"/>
-            <path d="M22.3 9.2 13.6 22h5.2l-1.4 8.4L26.6 17h-5.3l1-7.8Z" fill="#07111f"/>
+            <path d="M22.3 9.2 13.6 22h5.2l-1.4 8.4L26.6 17h-5.3l1-7.8Z" fill="#060911"/>
           </svg>
         </div>
         <div class="brand-text">
-          <strong>سایه‌بان</strong>
-          <span>پروکسی و تونل امن</span>
+          <div class="brand-title-row">
+            <strong id="brand-name">سایه‌بان</strong>
+            <span class="brand-ver" id="brand-ver">Pro</span>
+          </div>
+          <span class="brand-sub" id="brand-sub">کنسول پروکسی و تونل هوشمند</span>
         </div>
       </div>
+
       <nav class="nav" id="nav"></nav>
+
+      <div class="sidebar-features" id="sidebar-features">
+        <div class="features-head" id="features-head">ویژگی‌های امنیتی فعال</div>
+        <button type="button" class="feature-toggle-row" id="sidebar-killswitch">
+          <span class="switch-pill"><i class="switch-knob"></i></span>
+          <span class="feature-copy">
+            <strong id="lbl-killswitch">سوئیچ قطع اضطراری</strong>
+            <small id="sub-killswitch">Kill Switch</small>
+          </span>
+          <span class="feature-state" id="state-killswitch">خاموش</span>
+        </button>
+        <button type="button" class="feature-toggle-row" id="sidebar-gaming">
+          <span class="switch-pill"><i class="switch-knob"></i></span>
+          <span class="feature-copy">
+            <strong id="lbl-gaming">کاهش پینگ بازی</strong>
+            <small id="sub-gaming">Gaming Mode</small>
+          </span>
+          <span class="feature-state" id="state-gaming">خاموش</span>
+        </button>
+      </div>
+
       <div class="sidebar-foot">
-        <div class="engine-chip" id="engine-chip">
+        <div class="engine-status-box" id="engine-chip">
           <span class="dot"></span>
-          <span class="engine-chip-text">در حال بارگذاری…</span>
+          <div class="engine-status-copy">
+            <span class="engine-chip-text" id="engine-chip-text">آماده اتصال</span>
+            <span class="sidebar-tiny" id="sidebar-engine-ver">موتور <bdi class="ltr">sing-box 1.14.9</bdi></span>
+          </div>
         </div>
-        <div class="sidebar-tiny">موتور داخلی <bdi class="ltr">sing-box 1.14.9</bdi></div>
+        <div class="foot-controls">
+          <div class="lang-switch-bar" role="group" aria-label="Language">
+            <button type="button" class="lang-btn" id="lang-btn-fa">FA</button>
+            <button type="button" class="lang-btn" id="lang-btn-en">EN</button>
+          </div>
+          <button type="button" class="compact-btn" id="compact-btn" title="Compact Mode">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+            <span id="compact-btn-label">حالت فشرده</span>
+          </button>
+        </div>
       </div>
     </aside>
 
     <main class="main">
       <header class="topbar">
         <div class="page-heading">
-          <h1 id="page-title">داشبورد</h1>
-          <p id="page-sub">وضعیت اتصال و کنترل سریع</p>
+          <div class="page-title-row">
+            <h1 id="page-title">داشبورد هوشمند</h1>
+            <span class="top-live-badge" id="top-status"><i></i><span id="top-status-text">آماده اتصال</span></span>
+          </div>
+          <p id="page-sub">نمای لحظه‌ای اتصال، انتخاب سریع سرور و پایش شبکه</p>
         </div>
         <div class="top-actions">
-          <span class="status-pill is-down" id="top-status"><i></i><span>قطع</span></span>
-          <button class="btn ghost small" id="top-ip-btn" type="button">تست آی‌پی</button>
+          <button class="action-chip" id="top-dns-btn" type="button">
+            <span class="chip-dot"></span>
+            <span id="top-dns-label">بدون نشت DNS · ایمن</span>
+          </button>
+          <button class="action-chip" id="top-ping-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>
+            <span id="top-ping-label">تست پینگ پیشرفته</span>
+          </button>
+          <button class="action-chip" id="top-ip-btn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9S14.5 18.3 12 21c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z"/></svg>
+            <span id="top-ip-label">تست آی‌پی</span>
+          </button>
+          <button class="action-chip is-live" id="top-live-btn" type="button">
+            <span class="pulse-dot"></span>
+            <span id="top-live-label">پایش زنده</span>
+          </button>
+          <button class="action-chip icon-only" id="top-lock-btn" type="button" hidden title="Lock App">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </button>
         </div>
       </header>
 
@@ -66,56 +126,59 @@
           <div id="subs-root"></div>
         </section>
 
+        <section class="view" data-view="rules" id="view-rules" hidden>
+          <div id="rules-root"></div>
+        </section>
+
         <section class="view" data-view="diagnostics" id="view-diagnostics" hidden>
           <div id="diag-root"></div>
         </section>
 
         <section class="view" data-view="logs" id="view-logs" hidden>
           <div class="logs-stats" id="logs-stats"></div>
-          <div class="card" style="margin-bottom:12px">
-            <h3 class="card-title">Application Intelligence</h3>
-            <div id="app-intel" class="caption">در حال جمع‌آوری…</div>
-          </div>
+          <section class="card intel-card">
+            <div class="card-head-row">
+              <h3 class="card-title" id="app-intel-title">مصرف ترافیک برنامه‌ها</h3>
+              <span class="caption" id="app-intel-sub">بر اساس ترافیک ثبت‌شده نشست</span>
+            </div>
+            <div id="app-intel" class="intel-list">در حال جمع‌آوری…</div>
+          </section>
           <section class="card logs-card">
             <div class="logs-toolbar">
               <div class="search-box">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
                 <input id="log-search" type="search" placeholder="جست‌وجوی دامنه، برنامه، IP یا قانون…" autocomplete="off">
               </div>
-              <select id="log-app" class="input select-compact" aria-label="فیلتر برنامه"><option value="">همه برنامه‌ها</option></select>
-              <select id="log-status" class="input select-compact" aria-label="فیلتر وضعیت">
+              <select id="log-app" class="input select-compact"><option value="">همه برنامه‌ها</option></select>
+              <select id="log-status" class="input select-compact">
                 <option value="">همه وضعیت‌ها</option>
                 <option value="active">فعال</option>
                 <option value="closed">پایان‌یافته</option>
                 <option value="blocked">مسدود</option>
               </select>
-              <select id="log-route" class="input select-compact" aria-label="فیلتر مسیر">
+              <select id="log-route" class="input select-compact">
                 <option value="">همه مسیرها</option>
                 <option value="proxy">از پروکسی</option>
                 <option value="direct">مستقیم</option>
                 <option value="block">مسدود</option>
               </select>
-              <button id="log-group" class="btn ghost small" type="button">گروه‌بندی بر اساس برنامه</button>
+              <button id="log-group" class="btn ghost small" type="button">گروه‌بندی برنامه</button>
               <button id="log-pause" class="btn ghost small" type="button">توقف زنده</button>
               <button id="log-export" class="btn ghost small" type="button">خروجی CSV</button>
               <button id="log-clear" class="btn danger-ghost small" type="button">پاک کردن</button>
-            </div>
-            <div class="logs-note" id="logs-note">
-              هر ردیف یک اتصال واقعی است: نام برنامه، مقصد (دامنه/SNI)، IP مقصد، مسیر عبور، قانون و حجم داده.
-              <span class="logs-live" id="logs-live"><i></i> زنده</span>
             </div>
             <div class="table-wrap">
               <table class="log-table">
                 <thead>
                   <tr>
-                    <th>زمان</th>
-                    <th>برنامه</th>
-                    <th>مقصد درخواست</th>
-                    <th>مسیر</th>
-                    <th>قانون</th>
-                    <th>حجم</th>
-                    <th>مدت</th>
-                    <th>وضعیت</th>
+                    <th id="th-time">زمان</th>
+                    <th id="th-app">برنامه</th>
+                    <th id="th-dest">مقصد درخواست</th>
+                    <th id="th-route">مسیر</th>
+                    <th id="th-rule">قانون</th>
+                    <th id="th-vol">حجم</th>
+                    <th id="th-dur">مدت</th>
+                    <th id="th-status">وضعیت</th>
                   </tr>
                 </thead>
                 <tbody id="logs-body"></tbody>
@@ -128,8 +191,8 @@
           </section>
         </section>
 
-        <section class="view" data-view="rules" id="view-rules" hidden>
-          <div id="rules-root"></div>
+        <section class="view" data-view="extensions" id="view-extensions" hidden>
+          <div id="ext-root"></div>
         </section>
 
         <section class="view" data-view="settings" id="view-settings" hidden>
@@ -139,8 +202,24 @@
     </main>
   </div>
 
+  <div id="lock-overlay" class="lock-overlay" hidden>
+    <div class="lock-card">
+      <div class="lock-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      </div>
+      <h2 id="lock-title">سایه‌بان قفل شده است</h2>
+      <p id="lock-sub">کد پین امنیتی را برای ادامه وارد کنید</p>
+      <input type="password" id="lock-pin-input" class="input ltr lock-input" placeholder="••••" autocomplete="off">
+      <div class="lock-error" id="lock-error"></div>
+      <button type="button" class="btn primary lock-submit" id="lock-unlock-btn">باز کردن قفل</button>
+    </div>
+  </div>
+
   <div id="modal-root" hidden></div>
   <div id="toasts" class="toast-wrap" aria-live="polite"></div>
+  <script src="/i18n.js"></script>
+  <script src="/qr.js"></script>
+  <script src="/config-editor.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

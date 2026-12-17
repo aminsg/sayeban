@@ -4,8 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { URL } = require('url');
+const crypto = require('crypto');
 const { Store, randomId } = require('./store');
 const { EngineManager } = require('./engine');
+const { TorManager } = require('./tor');
+const { registerWarp, scanWarpEndpoints, scanCleanCloudflareIps, buildWarpShareLink, buildWarpOutbound } = require('./warp');
+const { buildNodeFromEditor, outboundToShareLink } = require('./serializer');
+const { PRESET_PROFILES, analyzeEnvironment, listRunningProcesses } = require('./advisor');
 const { parseLinksText, parseSubscriptionContent, decodeBase64 } = require('./parser');
 const { parseAnyContent } = require('./importer');
 const { analyzeNode, nodeKey } = require('./analyzer');
@@ -13,7 +18,22 @@ const { Tester } = require('./tester');
 const { capabilities, isAdmin } = require('./platform');
 const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
 const { engineBinaryPath, ensureDir } = require('./paths');
-const { getLatestRelease, installUpdate, CURRENT_VERSION } = require('./tools');
+const { getLatestRelease, installUpdate, installEngine, installTor, httpGetBuffer, CURRENT_VERSION } = require('./tools');
+const { REMOTE_RULESETS, findLocalRuleSet } = require('./config');
+const {
+  createBackupEnvelope,
+  parseBackupEnvelope,
+  restoreBackupIntoStore,
+  getLanInfo,
+  checkPortAvailable,
+  allowWindowsFirewallPort,
+  scanSniCandidates,
+  getElevatedTaskStatus,
+  installElevatedTask,
+  runElevatedTask,
+  removeElevatedTask,
+  runRouteBenchmark,
+} = require('./backup');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -63,10 +83,12 @@ function createApp(options = {}) {
   store.ensureDefaults();
   store.save();
 
+  const tor = new TorManager({ dataDir });
   const engine = new EngineManager({
     dataDir,
     resourcesDir,
     binaryPath: engineBinaryPath(),
+    torManager: tor,
   });
 
   const tester = new Tester({ dataDir, resourcesDir, binaryPath: engineBinaryPath(), store, engine });
@@ -109,10 +131,15 @@ function createApp(options = {}) {
     return scored[0].node;
   }
 
+  let lastFailoverCheck = 0;
   const failoverTimer = setInterval(async () => {
     if (closed || engine.status !== 'running') { failoverFailures = 0; return; }
     const st = store.get();
     if (!st.settings.autoFailover || st.selected === 'auto') { failoverFailures = 0; return; }
+    const intervalMs = Math.max(10, Number(st.settings.failoverIntervalSec) || 30) * 1000;
+    const now = Date.now();
+    if (now - lastFailoverCheck < intervalMs) return;
+    lastFailoverCheck = now;
     const node = st.nodes.find((n) => n.id === st.selected);
     if (!node) return;
     try {
@@ -130,10 +157,16 @@ function createApp(options = {}) {
           store.addEvent('failover', `تعویض خودکار از ${node.name} به ${best.name}`, { ok: true });
           store.save();
           broadcastState();
+          emitNotify({
+            kind: 'failover',
+            title: 'تعویض خودکار سرور (Failover)',
+            body: `اتصال از «${node.name}» به «${best.name}» منتقل شد.`,
+            level: 'info',
+          });
         }
       }
     } catch { /* ignore */ }
-  }, 15000);
+  }, 5000);
   if (failoverTimer.unref) failoverTimer.unref();
 
   const autoUpdateTimer = setInterval(async () => {
@@ -161,6 +194,34 @@ function createApp(options = {}) {
   }, 60000);
   if (autoUpdateTimer.unref) autoUpdateTimer.unref();
 
+  const quarantineRecoveryTimer = setInterval(async () => {
+    if (closed) return;
+    const st = store.get();
+    const quarantined = (st.nodes || []).filter((n) => n.quarantine);
+    if (!quarantined.length) return;
+    let recovered = 0;
+    for (const n of quarantined.slice(0, 5)) {
+      try {
+        const res = await tester.tcpTest(n.host, n.port, 3500);
+        if (res.ok) {
+          n.quarantine = false;
+          const r = store.getResult(n.id);
+          r.tcp = res.ms;
+          r.tcpAt = Date.now();
+          recovered += 1;
+        }
+      } catch {}
+    }
+    if (recovered > 0) {
+      store.addEvent('recovery', `${recovered} کانفیگ قرنطینه‌شده با موفقیت بازیابی شد`, { ok: true });
+      store.save();
+      broadcastState();
+    }
+  }, 5 * 60 * 1000);
+  if (quarantineRecoveryTimer.unref) quarantineRecoveryTimer.unref();
+
+  let lastDnsLeak = null;
+  let lastAdvPing = null;
   let admin = false;
   let recoveredFromCrash = false;
   let closed = false;
@@ -171,18 +232,31 @@ function createApp(options = {}) {
 
   /* ----------------------------- public state ----------------------------- */
 
+  let installer = { running: false, kind: null, message: '', error: null, finishedAt: null };
+
   function publicState() {
+    const rawSettings = store.get().settings || {};
+    const safeLock = rawSettings.securityLock || {};
+    const safeSettings = {
+      ...rawSettings,
+      securityLock: {
+        enabled: Boolean(safeLock.enabled && safeLock.pinHash),
+        maskSensitive: Boolean(safeLock.maskSensitive),
+      },
+    };
     return {
       nodes: store.get().nodes,
       subscriptions: store.get().subscriptions,
       selected: store.get().selected,
       routingMode: store.get().routingMode,
-      settings: store.get().settings,
+      settings: safeSettings,
       rules: store.get().rules,
       results: store.get().results,
       profiles: store.get().profiles || [],
       timelineCount: (store.get().timeline || []).length,
       engine: engine.statusInfo(),
+      tor: tor.statusInfo(),
+      installer,
       app: {
         name: 'Sayeban',
         version: options.version || '1.0.0',
@@ -227,7 +301,59 @@ function createApp(options = {}) {
   }
 
   function broadcastState() {
-    broadcast('state', publicState(), 60);
+    const snap = publicState();
+    broadcast('state', snap, 60);
+    if (typeof options.onStateChanged === 'function') {
+      try { options.onStateChanged(snap); } catch {}
+    }
+  }
+
+  const lastSubAlertAt = new Map();
+  function emitNotify(payload) {
+    if (!payload || closed) return;
+    const st = store.get();
+    if (st.settings && st.settings.desktopNotifications === false) return;
+    const item = { id: randomId(8), at: Date.now(), level: 'info', ...payload };
+    broadcast('notify', item, 0);
+    if (typeof options.onNotify === 'function') {
+      try { options.onNotify(item); } catch {}
+    }
+  }
+
+  function checkSubscriptionAlerts(subs = []) {
+    const now = Date.now();
+    for (const sub of subs) {
+      if (!sub || !sub.usage) continue;
+      const last = lastSubAlertAt.get(sub.id) || 0;
+      if (now - last < 6 * 60 * 60 * 1000) continue;
+      const u = sub.usage;
+      const total = Number(u.total || 0);
+      const used = Number(u.upload || 0) + Number(u.download || 0);
+      if (total > 0 && used / total >= 0.85) {
+        const pctLeft = Math.max(0, Math.round(((total - used) / total) * 100));
+        lastSubAlertAt.set(sub.id, now);
+        emitNotify({
+          kind: 'quota',
+          title: `هشدار حجم اشتراک «${sub.name}»`,
+          body: `تنها ${pctLeft}% از حجم اشتراک شما باقی مانده است.`,
+          level: 'warn',
+        });
+        continue;
+      }
+      if (u.expire && Number(u.expire) > 0) {
+        const msLeft = Number(u.expire) * 1000 - now;
+        if (msLeft > 0 && msLeft <= 3 * 24 * 60 * 60 * 1000) {
+          const days = Math.max(1, Math.ceil(msLeft / (24 * 60 * 60 * 1000)));
+          lastSubAlertAt.set(sub.id, now);
+          emitNotify({
+            kind: 'expiry',
+            title: `نزدیک به انقضای «${sub.name}»`,
+            body: `کمتر از ${days} روز تا پایان اعتبار اشتراک باقی مانده است.`,
+            level: 'warn',
+          });
+        }
+      }
+    }
   }
 
   engine.on('state', () => broadcastState());
@@ -235,6 +361,7 @@ function createApp(options = {}) {
   engine.on('traffic', (data) => broadcast('traffic', data, 40));
   engine.on('history', (item) => broadcast('history:add', item));
   engine.on('history-cleared', () => broadcast('history-cleared', {}));
+  tor.on('state', () => broadcastState());
 
   const heartbeat = setInterval(() => {
     for (const res of sseClients) {
@@ -378,24 +505,27 @@ function createApp(options = {}) {
     sub.lastStatus = 'ok';
     const newKeys = new Set(added.map((n) => n.key));
     const oldKeySet = new Set(oldSnapshot.map((n) => n.key));
-    const addedItems = added.filter((n) => !oldKeySet.has(n.key)).map((n) => ({ id: n.id, name: n.name }));
-    const removedItems = oldSnapshot.filter((n) => !newKeys.has(n.key)).map((n) => ({ name: n.name }));
     const changedItems = [];
     const usedNew = new Set();
+    const usedOld = new Set();
     for (const o of oldSnapshot) {
       if (newKeys.has(o.key)) continue;
-      const cand = added.find((n) => !usedNew.has(n.id) && !newKeys.has(o.key) && n.name === o.name && !oldKeySet.has(n.key));
+      const cand = added.find((n) => !usedNew.has(n.id) && !oldKeySet.has(n.key) && n.name === o.name);
       if (cand) {
         changedItems.push({ name: o.name, from: o.key, to: cand.key });
         usedNew.add(cand.id);
+        usedOld.add(o);
       }
     }
+    const addedItems = added.filter((n) => !oldKeySet.has(n.key) && !usedNew.has(n.id)).map((n) => ({ id: n.id, name: n.name }));
+    const removedItems = oldSnapshot.filter((o) => !newKeys.has(o.key) && !usedOld.has(o)).map((n) => ({ name: n.name }));
+    const unchangedCount = added.filter((n) => oldKeySet.has(n.key)).length;
     sub.lastDiff = {
       at: Date.now(),
       added: addedItems,
       removed: removedItems,
       changed: changedItems,
-      unchanged: added.length - addedItems.length - changedItems.length,
+      unchanged: unchangedCount,
     };
     sub.snapshot = added.map((n) => ({ name: n.name, key: n.key }));
     const usage = parseSubscriptionUsage(headers);
@@ -405,6 +535,7 @@ function createApp(options = {}) {
       tester.startJob({ type: 'tcp', ids: added.map((n) => n.id), options: {} }).catch(() => {});
     }
     store.save();
+    checkSubscriptionAlerts([sub]);
     return { sub, count: added.length, errors: parsed.errors };
   }
 
@@ -469,7 +600,8 @@ function createApp(options = {}) {
       const body = await readBody(req);
       const id = String(body.id || 'auto');
       const state = store.get();
-      if (id !== 'auto' && !state.nodes.some((n) => n.id === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      const special = id === 'auto' || id === 'warp' || id === 'tor';
+      if (!special && !state.nodes.some((n) => n.id === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
       state.selected = id;
       store.save();
       try {
@@ -540,17 +672,70 @@ function createApp(options = {}) {
       return;
     }
 
-    if (resource === 'nodes' && method === 'PUT' && rest[0]) {
+    if (resource === 'nodes' && method === 'POST' && rest.length === 0) {
+      const body = await readBody(req);
+      let built;
+      try {
+        built = buildNodeFromEditor(body);
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+      const added = store.addNode(built, {
+        detourNodeId: built.detourNodeId,
+        fragment: built.fragment,
+        mux: built.mux,
+      });
+      store.save();
+      store.addEvent('config', `کانفیگ «${added.name}» ایجاد شد`, { ok: true });
+      const warning = await restartIfRunning();
+      broadcastState();
+      sendJson(res, 200, { ok: true, node: added, state: publicState(), warning });
+      return;
+    }
+
+    if (resource === 'nodes' && method === 'PUT' && rest[0] && !rest[1]) {
       const body = await readBody(req);
       const node = store.findNode(rest[0]);
       if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
-      const name = String(body.name || '').trim().slice(0, 80);
-      if (!name) return httpError(res, 400, 'نام کانفیگ نمی‌تواند خالی باشد');
-      node.name = name;
+      const hasConfigFields = body.outbound || body.host !== undefined || body.port !== undefined || body.protocol !== undefined || body.detourNodeId !== undefined || body.fragment !== undefined || body.mux !== undefined;
+      if (hasConfigFields) {
+        let built;
+        try {
+          built = buildNodeFromEditor({
+            name: body.name !== undefined ? body.name : node.name,
+            protocol: body.protocol || node.protocol,
+            host: body.host !== undefined ? body.host : node.host,
+            port: body.port !== undefined ? body.port : node.port,
+            outbound: body.outbound || node.outbound,
+            detourNodeId: body.detourNodeId !== undefined ? body.detourNodeId : node.detourNodeId,
+            fragment: body.fragment !== undefined ? body.fragment : node.fragment,
+            mux: body.mux !== undefined ? body.mux : node.mux,
+          });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+        node.name = built.name;
+        node.protocol = built.protocol;
+        node.host = built.host;
+        node.port = built.port;
+        node.outbound = built.outbound;
+        node.raw = built.raw;
+        node.key = built.key;
+        node.detourNodeId = built.detourNodeId || '';
+        node.fragment = built.fragment;
+        node.mux = built.mux;
+        if (body.note !== undefined) node.note = String(body.note || '').slice(0, 500);
+        if (body.pinned !== undefined) node.pinned = Boolean(body.pinned);
+        if (body.favorite !== undefined) node.favorite = Boolean(body.favorite);
+      } else {
+        const name = String(body.name || '').trim().slice(0, 80);
+        if (!name) return httpError(res, 400, 'نام کانفیگ نمی‌تواند خالی باشد');
+        node.name = name;
+      }
       store.save();
       const warning = await restartIfRunning();
       broadcastState();
-      sendJson(res, 200, { ok: true, state: publicState(), warning });
+      sendJson(res, 200, { ok: true, node, state: publicState(), warning });
       return;
     }
 
@@ -706,20 +891,70 @@ function createApp(options = {}) {
       return sendJson(res, 200, { ok: true, removed, state: publicState(), warning });
     }
 
+    if (resource === 'nodes' && rest[0] === 'prune-dead' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const subId = body.subscriptionId ? String(body.subscriptionId) : null;
+      const action = body.action === 'quarantine' ? 'quarantine' : 'delete';
+      const includeQuarantined = Boolean(body.includeQuarantined);
+      const st = store.get();
+      const deadIds = [];
+      for (const n of st.nodes || []) {
+        if (subId && n.subscriptionId !== subId) continue;
+        const r = (st.results && st.results[n.id]) || {};
+        const testedTcpFail = r.tcpAt != null && r.tcp == null;
+        const testedRealFail = r.checkedAt != null && r.realDelay == null && !r.ok;
+        const isDead = r.ok === false || testedTcpFail || testedRealFail || (includeQuarantined && Boolean(n.quarantine));
+        if (isDead) deadIds.push(n.id);
+      }
+      if (!deadIds.length) {
+        return sendJson(res, 200, { ok: true, affected: 0, action, state: publicState() });
+      }
+      let affected = 0;
+      if (action === 'quarantine') {
+        const deadSet = new Set(deadIds);
+        for (const n of st.nodes) {
+          if (deadSet.has(n.id)) { n.quarantine = true; affected += 1; }
+        }
+      } else {
+        affected = store.removeNodes(deadIds);
+      }
+      store.addEvent('prune', `${affected} سرور ناموفق ${action === 'quarantine' ? 'قرنطینه' : 'حذف'} شد`, { ok: true });
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, affected, action, state: publicState(), warning });
+    }
+
     if (resource === 'nodes' && rest[0] && rest[1] === 'meta' && method === 'PUT') {
       const node = store.findNode(rest[0]);
       if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
       const body = await readBody(req);
+      let needsRestart = false;
       if (body.name !== undefined) node.name = String(body.name || '').trim().slice(0, 80) || node.name;
       if (body.note !== undefined) node.note = String(body.note || '').slice(0, 500);
       if (body.tags !== undefined && Array.isArray(body.tags)) node.tags = body.tags.map((t) => String(t).trim().slice(0, 32)).filter(Boolean).slice(0, 20);
       if (body.favorite !== undefined) node.favorite = Boolean(body.favorite);
       if (body.pinned !== undefined) node.pinned = Boolean(body.pinned);
       if (body.quarantine !== undefined) node.quarantine = Boolean(body.quarantine);
-      if (body.outbound && typeof body.outbound === 'object') node.outbound = body.outbound;
+      if (body.detourNodeId !== undefined) {
+        node.detourNodeId = String(body.detourNodeId || '').trim();
+        needsRestart = true;
+      }
+      if (body.fragment !== undefined) {
+        node.fragment = body.fragment;
+        needsRestart = true;
+      }
+      if (body.mux !== undefined) {
+        node.mux = body.mux;
+        needsRestart = true;
+      }
+      if (body.outbound && typeof body.outbound === 'object') {
+        node.outbound = body.outbound;
+        needsRestart = true;
+      }
       node.key = nodeKey(node);
       store.save();
-      const warning = await restartIfRunning();
+      const warning = needsRestart ? await restartIfRunning() : null;
       broadcastState();
       return sendJson(res, 200, { ok: true, node, state: publicState(), warning });
     }
@@ -748,10 +983,47 @@ function createApp(options = {}) {
       return sendJson(res, 200, { ok: true, content, count: nodes.length });
     }
 
+    if (resource === 'nodes' && rest[0] && rest[1] === 'apply-ip' && method === 'POST') {
+      const node = store.findNode(rest[0]);
+      if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      const body = await readBody(req).catch(() => ({}));
+      const cleanIp = String(body.ip || body.host || '').trim();
+      if (!cleanIp) return httpError(res, 400, 'آی‌پی تمیز معتبر نیست');
+      const ob = node.outbound || {};
+      const oldHost = ob.server || node.host;
+      if (ob.tls && ob.tls.enabled && !ob.tls.server_name && oldHost && !/^\d+\.\d+\.\d+\.\d+$/.test(oldHost)) {
+        ob.tls.server_name = oldHost;
+      }
+      if (ob.transport && ob.transport.type === 'ws' && (!ob.transport.headers || !ob.transport.headers.Host) && oldHost && !/^\d+\.\d+\.\d+\.\d+$/.test(oldHost)) {
+        ob.transport.headers = { ...(ob.transport.headers || {}), Host: oldHost };
+      }
+      ob.server = cleanIp;
+      node.host = cleanIp;
+      node.outbound = ob;
+      node.raw = outboundToShareLink(node);
+      node.key = nodeKey(node);
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, node, state: publicState(), warning });
+    }
+
     if (resource === 'nodes' && rest[0] && rest[1] === 'ping' && method === 'POST') {
       try {
         const results = await engine.ping(store.get(), rest[0]);
         sendJson(res, 200, { ok: true, results, engine: engine.statusInfo() });
+      } catch (err) {
+        httpError(res, 409, err.userMessage || err.message);
+      }
+      return;
+    }
+
+    if (resource === 'ping' && rest[0] === 'advanced' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const resPing = await engine.advancedPing(store.get(), body.id || null, body.rounds || 5);
+        lastAdvPing = resPing;
+        sendJson(res, 200, { ok: true, ...resPing, engine: engine.statusInfo() });
       } catch (err) {
         httpError(res, 409, err.userMessage || err.message);
       }
@@ -845,6 +1117,345 @@ function createApp(options = {}) {
       return;
     }
 
+    if (resource === 'dns-leak' && method === 'GET') {
+      const info = await engine.checkDnsLeak(store.get());
+      lastDnsLeak = info;
+      sendJson(res, 200, info);
+      return;
+    }
+
+    if (resource === 'advisor') {
+      if (rest.length === 0 && method === 'GET') {
+        const report = analyzeEnvironment(store.get(), engine.statusInfo(), { dnsLeak: lastDnsLeak, advPing: lastAdvPing });
+        return sendJson(res, 200, { ok: true, ...report });
+      }
+      if (rest[0] === 'preset' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const preset = PRESET_PROFILES.find((p) => p.id === body.id);
+        if (!preset) return httpError(res, 400, 'پروفایل پیشنهادی پیدا نشد');
+        store.update((s) => {
+          s.settings = { ...s.settings, ...preset.settings };
+          if (preset.rules) {
+            if (preset.rules.routingMode) s.routingMode = preset.rules.routingMode;
+            if (preset.rules.iranDirect !== undefined) s.rules.iranDirect = preset.rules.iranDirect;
+            if (preset.rules.adBlock !== undefined) s.rules.adBlock = preset.rules.adBlock;
+          }
+        });
+        store.addEvent('preset', `پروفایل «${preset.nameFa}» اعمال شد`, { ok: true });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, preset, state: publicState(), warning });
+      }
+      if (rest[0] === 'apply' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const action = body.action || body;
+        let warning = null;
+        if (action.type === 'node-utls' && action.nodeId) {
+          const node = store.findNode(action.nodeId);
+          if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
+          if (!node.outbound.tls) node.outbound.tls = { enabled: true };
+          node.outbound.tls.utls = { enabled: true, fingerprint: action.fingerprint || 'chrome' };
+          node.raw = outboundToShareLink(node);
+          node.key = nodeKey(node);
+          store.save();
+          warning = await restartIfRunning();
+        } else if (action.type === 'unquarantine-all') {
+          store.update((s) => {
+            for (const n of s.nodes || []) n.quarantine = false;
+          });
+          warning = await restartIfRunning();
+        } else if (action.type === 'settings' && action.patch) {
+          store.update((s) => {
+            s.settings = { ...s.settings, ...action.patch };
+          });
+          warning = await restartIfRunning();
+        } else {
+          return httpError(res, 400, 'عملیات پیشنهاد هوشمند نامعتبر است');
+        }
+        broadcastState();
+        return sendJson(res, 200, { ok: true, state: publicState(), warning });
+      }
+    }
+
+    if (resource === 'cdn' && rest[0] === 'scan' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const endpoints = await scanCleanCloudflareIps({ port: body.port || 443, hosts: body.hosts });
+      return sendJson(res, 200, { ok: true, endpoints });
+    }
+
+    if (resource === 'processes' && method === 'GET') {
+      const procs = await listRunningProcesses();
+      return sendJson(res, 200, { ok: true, ...procs });
+    }
+
+    if (resource === 'port' && rest[0] === 'check' && method === 'GET') {
+      const st = store.get().settings || {};
+      const p = Number(url.searchParams.get('port') || st.localPort || 2080);
+      const h = st.allowLan ? '0.0.0.0' : '127.0.0.1';
+      const info = await checkPortAvailable(p, h);
+      return sendJson(res, 200, { ok: true, ...info });
+    }
+
+    if (resource === 'network' && rest[0] === 'lan-info' && method === 'GET') {
+      const st = store.get().settings || {};
+      const activePort = engine.status === 'running' && engine.mixedPort ? engine.mixedPort : (st.localPort || 2080);
+      const info = getLanInfo(activePort, st.allowLan, { enabled: st.authEnabled, user: st.authUser, pass: st.authPass });
+      return sendJson(res, 200, { ok: true, ...info });
+    }
+
+    if (resource === 'network' && rest[0] === 'firewall-allow' && method === 'POST') {
+      const st = store.get().settings || {};
+      const body = await readBody(req).catch(() => ({}));
+      const p = Number(body.port || (engine.status === 'running' && engine.mixedPort) || st.localPort || 2080);
+      const result = await allowWindowsFirewallPort(p);
+      return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, ...result, error: result.ok ? undefined : result.message });
+    }
+
+    if (resource === 'tools' && rest[0] === 'sni-check' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const targetHost = String(body.host || '104.16.132.229').trim();
+      const targetPort = Number(body.port || 443);
+      const candidates = Array.isArray(body.candidates) && body.candidates.length
+        ? body.candidates.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 12)
+        : undefined;
+      const results = await scanSniCandidates({ host: targetHost, port: targetPort, candidates });
+      return sendJson(res, 200, { ok: true, results });
+    }
+
+    if (resource === 'tools' && rest[0] === 'route-benchmark' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      const activeNode = (st.nodes || []).find((n) => n.id === st.selected) || (st.nodes || []).find((n) => !n.quarantine) || null;
+      const warpSet = (st.settings && st.settings.warp) || {};
+      const warpOutbound = warpSet.enabled && warpSet.privateKey ? buildWarpOutbound(warpSet, 'warp') : null;
+      const torPort = tor.status === 'running' ? tor.socksPort : null;
+      try {
+        const result = await runRouteBenchmark({
+          url: body.url || (st.settings && st.settings.testUrl) || 'https://cp.cloudflare.com/generate_204',
+          activeNode,
+          warpOutbound,
+          torPort,
+          tester,
+        });
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'system' && rest[0] === 'elevated-task') {
+      if (method === 'GET') {
+        const status = await getElevatedTaskStatus(admin);
+        return sendJson(res, 200, { ok: true, ...status });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const action = String(body.action || 'install');
+        if (action === 'install') {
+          const result = await installElevatedTask(options.exePath || process.execPath, options.relaunchArgs || []);
+          return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, ...result, error: result.ok ? undefined : result.message });
+        }
+        if (action === 'remove') {
+          const result = await removeElevatedTask();
+          return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, ...result, error: result.ok ? undefined : result.message });
+        }
+        if (action === 'run' || action === 'relaunch') {
+          const result = await runElevatedTask();
+          if (result.ok && action === 'relaunch' && typeof options.onRelaunch === 'function') {
+            try { options.onRelaunch(); } catch {}
+          }
+          return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, ...result, error: result.ok ? undefined : result.message });
+        }
+        return httpError(res, 400, 'عملیات نامعتبر است');
+      }
+    }
+
+    if (resource === 'clipboard' && rest[0] === 'detected' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const text = String(body.text || '').trim();
+      if (!text) return sendJson(res, 200, { ok: true, count: 0 });
+      const parsed = parseAnyContent(text);
+      if (parsed.nodes && parsed.nodes.length) {
+        broadcast('clipboard-link', {
+          count: parsed.nodes.length,
+          names: parsed.nodes.slice(0, 3).map((n) => n.name),
+          text,
+        }, 0);
+      }
+      return sendJson(res, 200, { ok: true, count: parsed.nodes ? parsed.nodes.length : 0 });
+    }
+
+    if (resource === 'backup' && rest[0] === 'export' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const envelope = createBackupEnvelope(store.get(), body.password || '');
+      return sendJson(res, 200, {
+        ok: true,
+        envelope,
+        filename: `sayeban-backup-${new Date().toISOString().slice(0, 10)}.sayeban.json`,
+      });
+    }
+
+    if (resource === 'backup' && rest[0] === 'import' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const parsed = parseBackupEnvelope(body.data || body.content, body.password || '');
+        restoreBackupIntoStore(store, parsed, { merge: Boolean(body.merge) });
+        store.addEvent('backup', 'نسخه پشتیبان با موفقیت بازیابی شد', { ok: true });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, state: publicState(), warning });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'warp') {
+      if (rest[0] === 'status' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, warp: store.get().settings.warp });
+      }
+      if (rest[0] === 'register' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const cur = store.get().settings.warp || {};
+        try {
+          const w = await registerWarp({
+            licenseKey: body.licenseKey !== undefined ? body.licenseKey : cur.licenseKey,
+            endpoint: body.endpoint || cur.endpoint,
+            port: body.port || cur.port,
+          });
+          store.update((s) => {
+            s.settings.warp = { ...s.settings.warp, ...w, enabled: body.enabled !== undefined ? Boolean(body.enabled) : true };
+          });
+          store.addEvent('warp', 'حساب Cloudflare WARP با موفقیت ساخته شد', { ok: true });
+          const warning = await restartIfRunning();
+          broadcastState();
+          return sendJson(res, 200, { ok: true, warp: store.get().settings.warp, state: publicState(), warning });
+        } catch (err) {
+          return httpError(res, 400, err.message || 'ثبت نام WARP ناموفق بود');
+        }
+      }
+      if (rest[0] === 'add-node' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const warp = store.get().settings.warp || {};
+        if (!warp.privateKey || !warp.peerPublicKey) {
+          return httpError(res, 400, 'ابتدا کلیدهای WARP را ثبت یا تولید کنید');
+        }
+        const name = String(body.name || 'Cloudflare WARP').trim().slice(0, 80);
+        const outbound = buildWarpOutbound(warp);
+        delete outbound.tag;
+        const added = store.addNode({
+          name,
+          protocol: 'wireguard',
+          host: outbound.server,
+          port: outbound.server_port,
+          outbound,
+          raw: buildWarpShareLink(warp, name),
+        }, {});
+        store.save();
+        store.addEvent('warp', `کانفیگ «${added.name}» به لیست سرورها اضافه شد`, { ok: true });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, node: added, state: publicState(), warning });
+      }
+      if (rest[0] === 'scan' && method === 'POST') {
+        const endpoints = await scanWarpEndpoints();
+        return sendJson(res, 200, { ok: true, endpoints });
+      }
+    }
+
+    if (resource === 'tor') {
+      if (rest[0] === 'status' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, tor: tor.statusInfo(), settings: store.get().settings.tor });
+      }
+      if (rest[0] === 'start' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        store.update((s) => {
+          s.settings.tor = {
+            ...s.settings.tor,
+            enabled: true,
+            ...(body.useBridges !== undefined ? { useBridges: Boolean(body.useBridges) } : {}),
+            ...(body.bridges !== undefined ? { bridges: String(body.bridges || '') } : {}),
+            ...(body.exitCountries !== undefined ? { exitCountries: String(body.exitCountries || '') } : {}),
+          };
+        });
+        try {
+          const info = await tor.start(store.get().settings.tor);
+          store.addEvent('tor', `شبکه Tor روی پورت ${info.socksPort} متصل شد`, { ok: true });
+          const warning = await restartIfRunning();
+          broadcastState();
+          return sendJson(res, 200, { ok: true, tor: info, state: publicState(), warning });
+        } catch (err) {
+          store.update((s) => { s.settings.tor.enabled = false; });
+          broadcastState();
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'stop' && method === 'POST') {
+        await tor.stop();
+        store.update((s) => {
+          s.settings.tor.enabled = false;
+          if (s.selected === 'tor') s.selected = 'auto';
+        });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, tor: tor.statusInfo(), state: publicState(), warning });
+      }
+      if (rest[0] === 'newnym' && method === 'POST') {
+        try {
+          await tor.newIdentity();
+          return sendJson(res, 200, { ok: true });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+    }
+
+    if (resource === 'lock') {
+      const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
+      if (rest[0] === 'set' && method === 'POST') {
+        const body = await readBody(req);
+        const pin = String(body.pin || '').trim();
+        if (pin.length < 4 || pin.length > 16) return httpError(res, 400, 'رمز عبور باید بین ۴ تا ۱۶ کاراکتر باشد');
+        const salt = crypto.randomBytes(16).toString('hex');
+        const pinHash = hashPin(pin, salt);
+        store.update((s) => {
+          s.settings.securityLock = { enabled: true, pinHash, pinSalt: salt, maskSensitive: Boolean(body.maskSensitive) };
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, state: publicState() });
+      }
+      if (rest[0] === 'verify' && method === 'POST') {
+        const body = await readBody(req);
+        const lock = store.get().settings.securityLock || {};
+        if (!lock.enabled || !lock.pinHash) return sendJson(res, 200, { ok: true, valid: true });
+        const valid = hashPin(String(body.pin || '').trim(), lock.pinSalt) === lock.pinHash;
+        if (!valid) return httpError(res, 403, 'رمز عبور اشتباه است');
+        return sendJson(res, 200, { ok: true, valid: true });
+      }
+      if (rest[0] === 'disable' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const lock = store.get().settings.securityLock || {};
+        if (lock.enabled && lock.pinHash) {
+          if (hashPin(String(body.pin || '').trim(), lock.pinSalt) !== lock.pinHash) {
+            return httpError(res, 403, 'رمز فعلی صحیح نیست');
+          }
+        }
+        store.update((s) => {
+          s.settings.securityLock = { enabled: false, pinHash: '', pinSalt: '', maskSensitive: Boolean(s.settings.securityLock && s.settings.securityLock.maskSensitive) };
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, state: publicState() });
+      }
+      if (rest[0] === 'mask' && method === 'POST') {
+        const body = await readBody(req);
+        store.update((s) => {
+          if (!s.settings.securityLock) s.settings.securityLock = {};
+          s.settings.securityLock.maskSensitive = Boolean(body.maskSensitive);
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, state: publicState() });
+      }
+    }
+
     if (resource === 'subscriptions' && method === 'GET') {
       sendJson(res, 200, { ok: true, subscriptions: store.get().subscriptions });
       return;
@@ -856,9 +1467,10 @@ function createApp(options = {}) {
       const contentInput = String(body.content || '').trim();
       let content = contentInput;
       let title = '';
+      let fetched = null;
       if (!content) {
         try {
-          const fetched = await fetchSubscription(url);
+          fetched = await fetchSubscription(url);
           content = fetched.text;
           title = fetched.title;
         } catch (err) {
@@ -867,7 +1479,7 @@ function createApp(options = {}) {
       }
       const existing = url ? store.get().subscriptions.find((s) => s.url === url) : null;
       try {
-        const result = upsertSubscription({ existingId: existing ? existing.id : null, url, name: body.name, content, title, headers: (typeof fetched !== 'undefined' ? fetched.headers : null) });
+        const result = upsertSubscription({ existingId: existing ? existing.id : null, url, name: body.name, content, title, headers: (fetched ? fetched.headers : null) });
         const warning = await restartIfRunning();
         broadcastState();
         sendJson(res, 200, { ok: true, subscription: result.sub, added: result.count, errors: result.errors.slice(0, 8), warning, state: publicState() });
@@ -882,16 +1494,17 @@ function createApp(options = {}) {
       if (!sub) return httpError(res, 404, 'اشتراک پیدا نشد');
       const body = await readBody(req);
       let content = String(body.content || '').trim();
+      let fetched = null;
       if (!content) {
         try {
-          const fetched = await fetchSubscription(sub.url);
+          fetched = await fetchSubscription(sub.url);
           content = fetched.text;
         } catch (err) {
           return httpError(res, 400, err.message);
         }
       }
       try {
-        const result = upsertSubscription({ existingId: sub.id, url: sub.url, content, headers: (typeof fetched !== 'undefined' ? fetched.headers : null) });
+        const result = upsertSubscription({ existingId: sub.id, url: sub.url, content, headers: (fetched ? fetched.headers : null) });
         const warning = await restartIfRunning();
         broadcastState();
         sendJson(res, 200, { ok: true, subscription: result.sub, added: result.count, errors: result.errors.slice(0, 8), warning, state: publicState() });
@@ -1035,8 +1648,57 @@ function createApp(options = {}) {
         if (!['mixed', 'gvisor', 'system'].includes(patch.tunStack)) return httpError(res, 400, 'نوع پشته TUN نامعتبر است');
         next.tunStack = patch.tunStack;
       }
+      if (patch.killSwitch !== undefined) next.killSwitch = Boolean(patch.killSwitch);
+      if (patch.gamingMode !== undefined) next.gamingMode = Boolean(patch.gamingMode);
+      if (patch.compactMode !== undefined) next.compactMode = Boolean(patch.compactMode);
+      if (patch.autoStart !== undefined) next.autoStart = Boolean(patch.autoStart);
+      if (patch.autoConnect !== undefined) next.autoConnect = Boolean(patch.autoConnect);
+      if (patch.autoPortFallback !== undefined) next.autoPortFallback = Boolean(patch.autoPortFallback);
+      if (patch.desktopNotifications !== undefined) next.desktopNotifications = Boolean(patch.desktopNotifications);
+      if (patch.clipboardMonitor !== undefined) next.clipboardMonitor = Boolean(patch.clipboardMonitor);
+      if (patch.dnsLeakProtection !== undefined) next.dnsLeakProtection = Boolean(patch.dnsLeakProtection);
+      if (patch.fragmentEnabled !== undefined) next.fragmentEnabled = Boolean(patch.fragmentEnabled);
+      if (patch.fragmentPreset !== undefined) next.fragmentPreset = String(patch.fragmentPreset || 'standard').slice(0, 32);
+      if (patch.fragmentFallbackDelay !== undefined) next.fragmentFallbackDelay = String(patch.fragmentFallbackDelay || '200ms').slice(0, 16);
+      if (patch.recordFragment !== undefined) next.recordFragment = Boolean(patch.recordFragment);
+      if (patch.muxEnabled !== undefined) next.muxEnabled = Boolean(patch.muxEnabled);
+      if (patch.muxProtocol !== undefined && ['h2mux', 'smux', 'yamux'].includes(patch.muxProtocol)) next.muxProtocol = patch.muxProtocol;
+      if (patch.muxMaxConnections !== undefined) {
+        const c = Number(patch.muxMaxConnections);
+        if (Number.isInteger(c) && c >= 1 && c <= 16) next.muxMaxConnections = c;
+      }
+      if (patch.warp && typeof patch.warp === 'object') {
+        next.warp = { ...next.warp };
+        if (patch.warp.enabled !== undefined) next.warp.enabled = Boolean(patch.warp.enabled);
+        if (patch.warp.endpoint !== undefined) next.warp.endpoint = String(patch.warp.endpoint || '').trim() || 'engage.cloudflareclient.com';
+        if (patch.warp.port !== undefined) {
+          const wp = Number(patch.warp.port);
+          if (Number.isInteger(wp) && wp >= 1 && wp <= 65535) next.warp.port = wp;
+        }
+        if (patch.warp.mtu !== undefined) {
+          const wm = Number(patch.warp.mtu);
+          if (Number.isInteger(wm) && wm >= 576 && wm <= 9000) next.warp.mtu = wm;
+        }
+        if (patch.warp.licenseKey !== undefined) next.warp.licenseKey = String(patch.warp.licenseKey || '').trim().slice(0, 64);
+      }
+      if (patch.tor && typeof patch.tor === 'object') {
+        next.tor = { ...next.tor };
+        if (patch.tor.useBridges !== undefined) next.tor.useBridges = Boolean(patch.tor.useBridges);
+        if (patch.tor.bridges !== undefined) next.tor.bridges = String(patch.tor.bridges || '').slice(0, 4000);
+        if (patch.tor.exitCountries !== undefined) next.tor.exitCountries = String(patch.tor.exitCountries || '').slice(0, 64);
+        if (patch.tor.socksPort !== undefined) {
+          const sp = Number(patch.tor.socksPort);
+          if (Number.isInteger(sp) && sp >= 1024 && sp <= 65535) next.tor.socksPort = sp;
+        }
+      }
+
+      const uiOnlyKeys = new Set(['language', 'compactMode', 'autoStart', 'autoConnect', 'desktopNotifications', 'clipboardMonitor']);
+      const needsEngineRestart = Object.keys(patch).some((k) => !uiOnlyKeys.has(k));
       store.update((s) => { s.settings = next; });
-      const warning = await restartIfRunning();
+      if (typeof options.onSettingsChanged === 'function') {
+        try { options.onSettingsChanged(store.get().settings); } catch {}
+      }
+      const warning = needsEngineRestart ? await restartIfRunning() : null;
       broadcastState();
       sendJson(res, 200, { ok: true, state: publicState(), warning });
       return;
@@ -1102,6 +1764,56 @@ function createApp(options = {}) {
         return sendJson(res, 200, { ok: true, state: publicState() });
       }
       return httpError(res, 400, 'عملیات پروفایل نامعتبر است');
+    }
+
+    if (resource === 'rules' && rest[0] === 'sets-status' && method === 'GET') {
+      const runtimeDir = path.join(dataDir, 'runtime');
+      const items = Object.keys(REMOTE_RULESETS).map((tag) => {
+        const local = findLocalRuleSet(tag, runtimeDir, resourcesDir);
+        let size = 0;
+        let updatedAt = null;
+        if (local) {
+          try {
+            const st = fs.statSync(local);
+            size = st.size;
+            updatedAt = st.mtimeMs;
+          } catch {}
+        }
+        return { tag, cached: Boolean(local), path: local || null, size, updatedAt };
+      });
+      return sendJson(res, 200, { ok: true, items });
+    }
+
+    if (resource === 'rules' && rest[0] === 'update-sets' && method === 'POST') {
+      const cacheDir = ensureDir(path.join(dataDir, 'runtime', 'rules-cache'));
+      const updated = [];
+      const errors = [];
+      for (const [tag, remoteUrl] of Object.entries(REMOTE_RULESETS)) {
+        try {
+          const proxyPort = engine.status === 'running' && engine.mixedPort && !engine.auth ? engine.mixedPort : null;
+          let buf;
+          try {
+            buf = await httpGetBuffer(remoteUrl, { proxyPort, timeout: 25000 });
+          } catch (e1) {
+            if (!proxyPort) throw e1;
+            buf = await httpGetBuffer(remoteUrl, { proxyPort: null, timeout: 25000 });
+          }
+          if (buf.length < 64) throw new Error('فایل دریافتی معتبر نیست');
+          const dest = path.join(cacheDir, `${tag}.srs`);
+          fs.writeFileSync(dest, buf);
+          updated.push({ tag, size: buf.length });
+        } catch (err) {
+          errors.push({ tag, error: err.message });
+        }
+      }
+      const warning = updated.length ? await restartIfRunning() : null;
+      return sendJson(res, updated.length ? 200 : 502, {
+        ok: updated.length > 0,
+        updated,
+        errors,
+        warning,
+        error: updated.length ? undefined : (errors[0] && errors[0].error) || 'دریافت قوانین ناموفق بود',
+      });
     }
 
     if (resource === 'rules' && method === 'POST') {
@@ -1185,16 +1897,43 @@ function createApp(options = {}) {
     if (resource === 'tools' && method === 'POST') {
       const body = await readBody(req).catch(() => ({}));
       const action = body && body.action ? body.action : 'update';
-      if (action !== 'update') return httpError(res, 400, 'عملیات نامعتبر');
-      if (store.get().engine && store.get().engine.status === 'running') {
-        return httpError(res, 400, 'ابتدا اتصال را قطع کنید، سپس به‌روزرسانی را اجرا کنید.');
+      if (!['update', 'install-engine', 'install-tor'].includes(action)) return httpError(res, 400, 'عملیات نامعتبر');
+      if (installer.running) return httpError(res, 409, 'یک دانلود دیگر در حال انجام است.');
+      if ((action === 'update' || action === 'install-engine') && engine.status === 'running') {
+        return httpError(res, 400, 'ابتدا اتصال را قطع کنید، سپس عملیات را اجرا کنید.');
       }
-      try {
-        const result = await installUpdate();
+      if (action === 'install-tor' && (tor.status === 'running' || tor.status === 'bootstrapping')) {
+        return httpError(res, 400, 'ابتدا Tor را متوقف کنید.');
+      }
+      // If the VPN is already up (GitHub / torproject often blocked) tunnel the download through it.
+      const proxyPort = engine.status === 'running' && engine.mixedPort && !engine.auth ? engine.mixedPort : null;
+      installer = { running: true, kind: action, message: 'در حال شروع...', error: null, finishedAt: null };
+      broadcastState();
+      const onStatus = (message) => {
+        if (installer.message === message) return;
+        installer.message = message;
         broadcastState();
-        sendJson(res, 200, { ok: true, message: `sing-box به نسخه ${result.version} به‌روزرسانی شد.`, ...result });
+      };
+      try {
+        let result;
+        let message;
+        if (action === 'install-tor') {
+          result = await installTor({ proxyPort, onStatus });
+          message = `Tor ${result.version} نصب شد.`;
+        } else if (action === 'install-engine') {
+          result = await installEngine({ mode: 'pinned', proxyPort, onStatus });
+          message = `sing-box ${result.version} نصب شد.`;
+        } else {
+          result = await installUpdate({ proxyPort, onStatus });
+          message = `sing-box به نسخه ${result.version} به‌روزرسانی شد.`;
+        }
+        installer = { running: false, kind: action, message, error: null, finishedAt: Date.now() };
+        broadcastState();
+        sendJson(res, 200, { ok: true, message, ...result });
       } catch (err) {
-        httpError(res, 500, err.message || 'به‌روزرسانی ناموفق بود');
+        installer = { running: false, kind: action, message: '', error: err.message || 'عملیات ناموفق بود', finishedAt: Date.now() };
+        broadcastState();
+        httpError(res, 500, installer.error);
       }
       return;
     }
@@ -1286,9 +2025,10 @@ function createApp(options = {}) {
             try {
               const o = new URL(origin);
               const host = String(req.headers.host || '').toLowerCase();
+              const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase();
               const originHost = o.hostname.toLowerCase();
-              if (host && o.host.toLowerCase() === host) ok = true;
-              else if (originHost.endsWith('.freebuff.site') || originHost.endsWith('.freebuff.com')) ok = true;
+              if ((host && o.host.toLowerCase() === host) || (fwdHost && (o.host.toLowerCase() === fwdHost || originHost === fwdHost.split(':')[0]))) ok = true;
+              else if (originHost.endsWith('.freebuff.site') || originHost.endsWith('.freebuff.com') || originHost.endsWith('.run.app')) ok = true;
             } catch { /* ignore */ }
           }
           if (!ok) {
@@ -1331,6 +2071,19 @@ function createApp(options = {}) {
     });
     const addr = server.address();
     port = addr && typeof addr === 'object' ? addr.port : port;
+    const st = store.get();
+    if (recoveredFromCrash) {
+      emitNotify({
+        kind: 'recovery',
+        title: 'بازیابی ایمن شبکه پس از بسته شدن ناگهانی',
+        body: 'تنظیمات پروکسی سیستم و فایروال به‌طور خودکار به حالت عادی بازگردانده شد.',
+        level: 'info',
+      });
+    }
+    checkSubscriptionAlerts(st.subscriptions || []);
+    if (st.settings && st.settings.autoConnect && ((st.nodes && st.nodes.length) || (st.settings.warp && st.settings.warp.enabled))) {
+      engine.start(st).catch(() => {});
+    }
     return { host, port, url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}` };
   }
 
@@ -1338,6 +2091,7 @@ function createApp(options = {}) {
     closed = true;
     clearInterval(failoverTimer);
     clearInterval(autoUpdateTimer);
+    clearInterval(quarantineRecoveryTimer);
     clearInterval(heartbeat);
     for (const timer of debounceTimers.values()) clearTimeout(timer);
     debounceTimers.clear();
@@ -1354,10 +2108,15 @@ function createApp(options = {}) {
     } catch {
       // ignore
     }
+    try {
+      await tor.stop();
+    } catch {
+      // ignore
+    }
     await new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, engine, store, listen, close, publicState, get port() { return port; } };
+  return { server, engine, tor, store, listen, close, publicState, get port() { return port; } };
 }
 
 module.exports = { createApp };

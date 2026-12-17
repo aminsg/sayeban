@@ -56,6 +56,52 @@ function defaultState() {
       autoFailover: false,
       failoverThreshold: 3,
       failoverIntervalSec: 30,
+      killSwitch: false,
+      gamingMode: false,
+      compactMode: false,
+      autoStart: false,
+      autoConnect: false,
+      autoPortFallback: true,
+      desktopNotifications: true,
+      clipboardMonitor: false,
+      dnsLeakProtection: true,
+      fragmentEnabled: false,
+      fragmentPreset: 'standard',
+      fragmentFallbackDelay: '200ms',
+      recordFragment: false,
+      muxEnabled: false,
+      muxProtocol: 'h2mux',
+      muxMaxConnections: 4,
+      warp: {
+        enabled: false,
+        registered: false,
+        accountId: '',
+        privateKey: '',
+        publicKey: '',
+        peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+        endpoint: 'engage.cloudflareclient.com',
+        port: 2408,
+        addressV4: '172.16.0.2/32',
+        addressV6: '',
+        reserved: [],
+        mtu: 1280,
+        licenseKey: '',
+        warpPlus: false,
+      },
+      tor: {
+        enabled: false,
+        socksPort: 9050,
+        controlPort: 9051,
+        useBridges: false,
+        bridges: '',
+        exitCountries: '',
+      },
+      securityLock: {
+        enabled: false,
+        pinHash: '',
+        pinSalt: '',
+        maskSensitive: false,
+      },
     },
     rules: {
       iranDirect: true,
@@ -131,6 +177,7 @@ class Store {
       if (typeof node.pinned !== 'boolean') node.pinned = false;
       if (typeof node.note !== 'string') node.note = '';
       if (typeof node.quarantine !== 'boolean') node.quarantine = false;
+      if (typeof node.detourNodeId !== 'string') node.detourNodeId = '';
       if (!node.key) node.key = nodeKey(node);
     }
     for (const sub of s.subscriptions || []) {
@@ -146,7 +193,7 @@ class Store {
     for (const [k, v] of Object.entries(s.settings)) {
       if (v === undefined) delete s.settings[k];
     }
-    s.settings = { ...def.settings, ...s.settings };
+    s.settings = deepMerge(def.settings, s.settings);
     s.version = 2;
   }
 
@@ -186,6 +233,9 @@ class Store {
       tags: [],
       note: '',
       quarantine: false,
+      detourNodeId: extra.detourNodeId || '',
+      fragment: extra.fragment || null,
+      mux: extra.mux || null,
       createdAt: Date.now(),
     };
     this.state.nodes.push(node);

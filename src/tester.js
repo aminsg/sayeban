@@ -256,12 +256,13 @@ class Tester extends EventEmitter {
   async realDelayTest(node, testUrl, timeoutMs) {
     const url = testUrl || this.settings().testUrl || 'https://cp.cloudflare.com/generate_204';
     try {
-      const ms = await this._runTempEngine(node, async (port) => {
+      const res = await this._runTempEngine(node, async (port) => {
         const started = Date.now();
-        await this._proxyRequest(port, url, { method: 'GET', timeoutMs, maxBytes: 64 * 1024 });
-        return Date.now() - started;
+        const r = await this._proxyRequest(port, url, { method: 'GET', timeoutMs, maxBytes: 64 * 1024 });
+        return { ms: Date.now() - started, status: r && r.status ? r.status : 200 };
       }, timeoutMs);
-      return { ms, ok: true, status: 204, error: null };
+      const ok = res.status >= 200 && res.status < 400;
+      return { ms: res.ms, ok, status: res.status, error: ok ? null : `HTTP ${res.status}` };
     } catch (err) {
       return { ms: null, ok: false, status: null, error: err && err.message ? err.message : String(err) };
     }

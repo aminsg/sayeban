@@ -32,6 +32,10 @@ function binaryName() {
   return process.platform === 'win32' ? 'sing-box.exe' : 'sing-box';
 }
 
+function torBinaryName() {
+  return process.platform === 'win32' ? 'tor.exe' : 'tor';
+}
+
 function engineBinaryPath() {
   if (process.env.SING_BOX_BIN) return process.env.SING_BOX_BIN;
   const candidates = [
@@ -40,6 +44,28 @@ function engineBinaryPath() {
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
+}
+
+function torBinaryPath() {
+  if (process.env.TOR_BIN && fs.existsSync(process.env.TOR_BIN)) return process.env.TOR_BIN;
+  const name = torBinaryName();
+  const candidates = [
+    path.join(resourcesDir(), 'bin', platformKey(), 'tor', name),
+    path.join(resourcesDir(), 'bin', platformKey(), name),
+    path.join(resourcesDir(), 'bin', `${process.platform}-${process.arch}`, 'tor', name),
+    path.join(resourcesDir(), 'bin', `${process.platform}-${process.arch}`, name),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const p = path.join(dir, name);
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {}
   }
   return candidates[0];
 }
@@ -57,5 +83,6 @@ module.exports = {
   runtimeDir,
   platformKey,
   engineBinaryPath,
+  torBinaryPath,
   ensureDir,
 };

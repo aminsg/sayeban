@@ -65,15 +65,21 @@ for (const appDir of appPaths) {
   const resDir = path.join(appDir, 'resources');
   const destBin = path.join(resDir, 'bin', platformKey);
   fs.mkdirSync(destBin, { recursive: true });
-  for (const name of fs.readdirSync(binDir)) {
-    fs.copyFileSync(path.join(binDir, name), path.join(destBin, name));
-  }
+  fs.cpSync(binDir, destBin, { recursive: true });
   // wintun.dll must sit next to sing-box.exe; libcronet too.
   const seedSrc = path.join(root, 'resources', 'seed');
   const seedDest = path.join(resDir, 'seed');
   fs.mkdirSync(seedDest, { recursive: true });
   for (const name of fs.readdirSync(seedSrc)) {
     fs.copyFileSync(path.join(seedSrc, name), path.join(seedDest, name));
+  }
+  const rulesSrc = path.join(root, 'resources', 'rules');
+  if (fs.existsSync(rulesSrc)) {
+    const rulesDest = path.join(resDir, 'rules');
+    fs.mkdirSync(rulesDest, { recursive: true });
+    for (const name of fs.readdirSync(rulesSrc)) {
+      fs.copyFileSync(path.join(rulesSrc, name), path.join(rulesDest, name));
+    }
   }
   for (const notice of ['README.md', 'THIRD_PARTY_NOTICES.md']) {
     const src = path.join(root, notice);

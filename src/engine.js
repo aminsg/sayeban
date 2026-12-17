@@ -11,6 +11,8 @@ const { buildConfig, cleanPort } = require('./config');
 const { ensureDir } = require('./paths');
 const { ProcessLookup } = require('./process-lookup');
 const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
+const { buildWarpOutbound } = require('./warp');
+const { enableOsKillSwitch, disableOsKillSwitch, recoverOsKillSwitch } = require('./killswitch');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,12 +60,48 @@ function connKeyOf(ip, port) {
   return `${ip || ''}:${Number(port) || 0}`;
 }
 
+/**
+ * A previous Sayeban run that was killed (crash, Task Manager, power loss) can leave its sing-box
+ * process alive and still holding the TUN adapter. Opening the adapter again is then very slow
+ * ("open interface take too much time to finish!") or fails. We remember the child's PID and
+ * kill it if it is still a sing-box process.
+ */
+function isSingBoxPid(pid) {
+  return new Promise((resolve) => {
+    const done = (out) => resolve(/sing-box/i.test(String(out || '')));
+    if (process.platform === 'win32') {
+      execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => done(err ? '' : out));
+    } else {
+      execFile('ps', ['-p', String(pid), '-o', 'comm='], (err, out) => done(err ? '' : out));
+    }
+  });
+}
+
+async function killStaleEngine(pidFile) {
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch { return false; }
+  try { fs.unlinkSync(pidFile); } catch {}
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  if (!(await isSingBoxPid(pid))) return false;
+  await new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+    } else {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+      resolve();
+    }
+  });
+  await new Promise((r) => setTimeout(r, 1200)); // let the OS release the adapter
+  return true;
+}
+
 class EngineManager extends EventEmitter {
   constructor(opts) {
     super();
     this.dataDir = opts.dataDir;
     this.resourcesDir = opts.resourcesDir;
     this.binaryPath = opts.binaryPath;
+    this.torManager = opts.torManager || null;
     this.runtimeDir = ensureDir(path.join(this.dataDir, 'runtime'));
     this.backupFile = path.join(this.runtimeDir, 'system-proxy-backup.json');
     this.historyLimit = 1500;
@@ -138,12 +176,16 @@ class EngineManager extends EventEmitter {
   }
 
   async recoverFromCrash() {
+    let any = false;
     try {
       const restored = await disableSystemProxy(process.platform, this.backupFile, { force: false });
-      return Boolean(restored && restored.ok);
-    } catch {
-      return false;
-    }
+      if (restored && restored.ok) any = true;
+    } catch {}
+    try {
+      const ks = await recoverOsKillSwitch(this.runtimeDir);
+      if (ks) any = true;
+    } catch {}
+    return any;
   }
 
   _friendlyError(raw) {
@@ -156,6 +198,9 @@ class EngineManager extends EventEmitter {
         return `برای فعال‌سازی تونل کامل (TUN)، برنامه را با دسترسی مدیر اجرا کنید (روی ویندوز: Run as administrator). جزئیات: ${last.slice(0, 220)}`;
       }
       return `دسترسی کافی برای تغییر تنظیمات شبکه وجود ندارد. برنامه را با دسترسی مدیر اجرا کنید. جزئیات: ${last.slice(0, 220)}`;
+    }
+    if (this.mode === 'tun' && (/موتور در زمان مقرر آماده نشد/.test(text) || (relevant.length === 0 && /take too much time/i.test(text)))) {
+      return 'ساخت کارت شبکه TUN بیش از حد طول کشید. راه‌حل‌ها: ۱) برنامه را با Run as administrator اجرا کنید؛ ۲) VPN/TUN دیگر (v2rayN، Clash، WARP رسمی و ...) را کامل ببندید؛ ۳) آنتی‌ویروس/فایروال را برای پوشه برنامه مجاز کنید؛ ۴) در Device Manager > Network adapters کارت‌های قدیمی Sayeban/Wintun را حذف کنید؛ ۵) تا رفع مشکل از حالت «پروکسی سیستم» استفاده کنید.';
     }
     if (/address already in use/i.test(text)) {
       return 'پورت انتخاب‌شده در حال استفاده است. پورت پروکسی محلی را در تنظیمات عوض کنید.';
@@ -195,7 +240,7 @@ class EngineManager extends EventEmitter {
     }, 55);
   }
 
-  async start(state) {
+  async start(state, runOpts = {}) {
     if (this.status === 'starting' || this.status === 'running') return this.statusInfo();
     this._setStatus('starting');
     this.stopping = false;
@@ -216,22 +261,51 @@ class EngineManager extends EventEmitter {
         : null;
 
       const nodes = (state.nodes || []).filter((n) => n && n.outbound && n.outbound.server && n.outbound.server_port);
-      if (nodes.length === 0) {
-        throw new Error('هیچ کانفیگ معتبری وجود ندارد. ابتدا یک لینک کانفیگ یا اشتراک اضافه کنید.');
+      const warpOutbound = settings.warp && settings.warp.enabled && settings.warp.privateKey
+        ? buildWarpOutbound(settings.warp, 'warp')
+        : null;
+      const torPort = this.torManager && this.torManager.status === 'running' ? this.torManager.socksPort : null;
+
+      if (nodes.length === 0 && !warpOutbound && !torPort) {
+        throw new Error('هیچ کانفیگ معتبری وجود ندارد. ابتدا یک لینک کانفیگ، اشتراک، WARP یا Tor اضافه کنید.');
       }
 
       this.mixedHost = settings.allowLan ? '0.0.0.0' : '127.0.0.1';
-      this.mixedPort = cleanPort(settings.localPort, 2080, 1024, 65535);
-      const free = await checkPortFree(this.mixedPort, this.mixedHost);
-      if (!free) throw new Error(`پورت ${this.mixedPort} در حال استفاده است. پورت دیگری در تنظیمات انتخاب کنید.`);
+      const preferredPort = cleanPort(settings.localPort, 2080, 1024, 65535);
+      let activePort = preferredPort;
+      let free = await checkPortFree(activePort, this.mixedHost);
+      let portWarning = null;
+      if (!free && settings.autoPortFallback !== false) {
+        for (let offset = 1; offset <= 20; offset++) {
+          const candidate = preferredPort + offset;
+          if (candidate > 65535) break;
+          if (await checkPortFree(candidate, this.mixedHost)) {
+            activePort = candidate;
+            free = true;
+            portWarning = `پورت ${preferredPort} در حال استفاده بود؛ پروکسی به‌طور خودکار روی پورت ${activePort} راه‌اندازی شد.`;
+            break;
+          }
+        }
+      }
+      if (!free) throw new Error(`پورت ${preferredPort} در حال استفاده است. پورت دیگری در تنظیمات انتخاب کنید.`);
+      this.mixedPort = activePort;
+      if (portWarning) this.warning = portWarning;
 
       this.apiPort = await findFreePort();
       this.secret = crypto.randomBytes(16).toString('hex');
       this.nodeNames = new Map(nodes.map((n) => [`node-${n.id}`, n.name]));
+      if (warpOutbound) this.nodeNames.set('warp', 'Cloudflare WARP');
+      if (torPort) this.nodeNames.set('tor', 'Tor Network');
       this.nodeOrder = nodes.map((n) => n.id);
-      this.selectedTag = state.selected && state.selected !== 'auto' && nodes.some((n) => n.id === state.selected)
-        ? `node-${state.selected}`
-        : 'auto';
+      if (state.selected === 'warp' && warpOutbound) {
+        this.selectedTag = 'warp';
+      } else if (state.selected === 'tor' && torPort) {
+        this.selectedTag = 'tor';
+      } else if (state.selected && state.selected !== 'auto' && nodes.some((n) => n.id === state.selected)) {
+        this.selectedTag = `node-${state.selected}`;
+      } else {
+        this.selectedTag = nodes.length ? 'auto' : (warpOutbound ? 'warp' : 'tor');
+      }
       this.autoNow = null;
       this.autoNowName = null;
 
@@ -243,6 +317,9 @@ class EngineManager extends EventEmitter {
         apiSecret: this.secret,
         nodeTags: nodes.map((n) => `node-${n.id}`),
         selectedTag: this.selectedTag,
+        warpOutbound,
+        torPort,
+        skipRemoteRuleSets: Boolean(runOpts.skipRemoteRules),
       });
       const configPath = path.join(this.runtimeDir, 'config.json');
       fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
@@ -265,6 +342,8 @@ class EngineManager extends EventEmitter {
       this.engineLogs = [];
       this.tick = 0;
 
+      const pidFile = path.join(this.runtimeDir, 'engine.pid');
+      await killStaleEngine(pidFile);
       const child = spawn(this.binaryPath, ['run', '-c', configPath], {
         cwd: this.runtimeDir,
         windowsHide: true,
@@ -273,6 +352,7 @@ class EngineManager extends EventEmitter {
       });
       this.child = child;
       this.pid = child.pid || null;
+      try { if (child.pid) fs.writeFileSync(pidFile, String(child.pid)); } catch {}
 
       this._wireOutput(child);
       child.once('error', (err) => {
@@ -282,6 +362,7 @@ class EngineManager extends EventEmitter {
         }
       });
       child.once('exit', (code, signal) => {
+        try { fs.unlinkSync(pidFile); } catch {}
         this.exitInfo = { code, signal };
         if (this.stopping) return;
         if (this.status === 'starting' || this.status === 'running') {
@@ -289,7 +370,8 @@ class EngineManager extends EventEmitter {
         }
       });
 
-      await this._waitForApi(12000);
+      // Creating the TUN adapter on Windows can take 10-30s (wintun / firewall rules / antivirus).
+      await this._waitForApi(mode === 'tun' ? 60000 : 12000);
       if (!this.child || this.exitInfo) {
         throw new Error('موتور پیش از آماده شدن متوقف شد.');
       }
@@ -305,7 +387,16 @@ class EngineManager extends EventEmitter {
       if (mode === 'system') {
         const res = await enableSystemProxy(process.platform, this.mixedPort, this.backupFile);
         if (!res.ok) throw new Error(res.message);
-        this.warning = null;
+      }
+
+      if (settings.killSwitch && mode === 'tun') {
+        const ksRes = await enableOsKillSwitch(this.runtimeDir, nodes.map((n) => n.host), {
+          binaryPath: this.binaryPath,
+          tunInterface: process.platform === 'darwin' ? 'utun233' : 'Sayeban',
+        });
+        if (!ksRes.ok && ksRes.message) {
+          this.warning = `Kill Switch داخلی فعال شد (فایروال سیستم نیازمند دسترسی مدیر است: ${ksRes.message})`;
+        }
       }
 
       this.startedAt = Date.now();
@@ -314,7 +405,17 @@ class EngineManager extends EventEmitter {
       this.emit('connections');
       return this.statusInfo();
     } catch (err) {
+      const rawMsg = `${err && err.message ? err.message : ''}\n${this.engineLogs.slice(-25).join('\n')}`;
+      const ruleSetFailed = /initial rule-set|rule-set\[\d+\]/i.test(rawMsg);
       await this._cleanupFailedStart();
+      if (ruleSetFailed && !runOpts.skipRemoteRules) {
+        // Geo rule-sets could not be downloaded (blocked GitHub / proxy not ready yet): start without them.
+        this._setStatus('stopped');
+        const info = await this.start(state, { skipRemoteRules: true });
+        this.warning = 'لیست‌های جغرافیایی (geosite/geoip ایران و تبلیغات) دانلود نشدند؛ برنامه با لیست داخلی اجرا شد. بعد از اتصال، از بخش «قوانین» گزینه به‌روزرسانی لیست‌ها را بزنید.';
+        this.emit('state');
+        return info;
+      }
       const message = this._friendlyError(err && err.message ? err.message : String(err));
       this._setStatus('stopped', message);
       const error = new Error(message);
@@ -1127,11 +1228,121 @@ class EngineManager extends EventEmitter {
 
   async selectNode(state, id) {
     if (this.status !== 'running') return;
-    const target = id && id !== 'auto' && state.nodes.some((n) => n.id === id) ? `node-${id}` : 'auto';
+    let target = 'auto';
+    if (id === 'warp') target = 'warp';
+    else if (id === 'tor') target = 'tor';
+    else if (id && id !== 'auto' && state.nodes.some((n) => n.id === id)) target = `node-${id}`;
     await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
     this.selectedTag = target;
     await this._refreshProxies().catch(() => {});
     this.emit('state');
+  }
+
+  async advancedPing(state, nodeId = null, rounds = 5) {
+    if (this.status !== 'running') throw new Error('برای تست پینگ پیشرفته ابتدا اتصال را روشن کنید.');
+    const targetId = nodeId || (state.selected && state.selected !== 'auto' ? state.selected : (state.nodes[0] && state.nodes[0].id));
+    let tag = 'auto';
+    if (targetId === 'warp') tag = 'warp';
+    else if (targetId === 'tor') tag = 'tor';
+    else if (targetId && targetId !== 'auto') tag = `node-${targetId}`;
+    const url = (state.settings && state.settings.testUrl) || this.testUrl;
+    const nRounds = Math.max(3, Math.min(8, Number(rounds) || 5));
+    const samples = [];
+    for (let i = 0; i < nRounds; i++) {
+      try {
+        const data = await this._api(
+          'GET',
+          `/proxies/${encodeURIComponent(tag)}/delay?url=${encodeURIComponent(url)}&timeout=4000`,
+          null,
+          5500,
+        );
+        const delay = Number(data && data.delay);
+        samples.push(Number.isFinite(delay) && delay > 0 ? delay : null);
+      } catch {
+        samples.push(null);
+      }
+      if (i < nRounds - 1) await sleep(160);
+    }
+    const okSamples = samples.filter((x) => typeof x === 'number');
+    const loss = Math.round(((samples.length - okSamples.length) / samples.length) * 100);
+    if (!okSamples.length) {
+      return { nodeId: targetId, samples, min: null, avg: null, max: null, jitter: null, loss: 100 };
+    }
+    const min = Math.min(...okSamples);
+    const max = Math.max(...okSamples);
+    const avg = Math.round(okSamples.reduce((a, b) => a + b, 0) / okSamples.length);
+    let diffs = 0;
+    for (let i = 1; i < okSamples.length; i++) diffs += Math.abs(okSamples[i] - okSamples[i - 1]);
+    const jitter = okSamples.length > 1 ? Math.round(diffs / (okSamples.length - 1)) : 0;
+    if (targetId && targetId !== 'auto') this.delays[targetId] = avg;
+    this.emit('state');
+    return { nodeId: targetId, samples, min, avg, max, jitter, loss };
+  }
+
+  async checkDnsLeak(state) {
+    if (this.status !== 'running' || !this.mixedPort) {
+      return {
+        ok: true,
+        connected: false,
+        protected: Boolean(state && state.settings && state.settings.dnsLeakProtection !== false),
+        leakDetected: false,
+        status: 'offline',
+        message: 'اتصال برقرار نیست؛ برای آزمایش زنده DNS ابتدا متصل شوید.',
+      };
+    }
+    try {
+      const ipInfo = await this.checkIp();
+      const randSub = `${crypto.randomBytes(4).toString('hex')}.edns.ip-api.com`;
+      const dnsRes = await new Promise((resolve, reject) => {
+        const headers = { Host: randSub, 'User-Agent': 'Sayeban/1.0', Accept: 'application/json' };
+        if (this.auth && this.auth.enabled) {
+          headers['Proxy-Authorization'] = `Basic ${Buffer.from(`${this.auth.user}:${this.auth.pass}`).toString('base64')}`;
+        }
+        const req = http.request({
+          host: '127.0.0.1',
+          port: this.mixedPort,
+          method: 'GET',
+          path: `http://${randSub}/json`,
+          headers,
+          timeout: 8000,
+        }, (res) => {
+          let buf = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => { buf += c; });
+          res.on('end', () => {
+            try { resolve(JSON.parse(buf)); } catch { resolve(null); }
+          });
+        });
+        req.on('timeout', () => req.destroy(new Error('timeout')));
+        req.on('error', reject);
+        req.end();
+      }).catch(() => null);
+
+      const dnsGeo = dnsRes && dnsRes.dns && dnsRes.dns.geo ? String(dnsRes.dns.geo) : '';
+      const dnsIp = dnsRes && dnsRes.dns && dnsRes.dns.ip ? String(dnsRes.dns.ip) : '';
+      const leakDetected = Boolean(dnsGeo && /\bIran\b/i.test(dnsGeo) && ipInfo.countryCode !== 'IR');
+      return {
+        ok: true,
+        connected: true,
+        protected: !leakDetected,
+        leakDetected,
+        proxyIp: ipInfo.ip,
+        proxyCountry: ipInfo.country,
+        proxyCountryCode: ipInfo.countryCode,
+        dnsIp,
+        dnsGeo,
+        status: leakDetected ? 'leak' : 'safe',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        connected: true,
+        protected: Boolean(state && state.settings && state.settings.dnsLeakProtection !== false),
+        leakDetected: false,
+        status: 'error',
+        error: err.message,
+      };
+    }
   }
 
   checkIp() {
@@ -1220,6 +1431,7 @@ class EngineManager extends EventEmitter {
   }
 
   async stop() {
+    await disableOsKillSwitch(this.runtimeDir).catch(() => {});
     if (this.status === 'stopped' && !this.child) return this.statusInfo();
     this.stopping = true;
     this._stopTimers();

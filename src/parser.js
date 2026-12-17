@@ -438,6 +438,49 @@ function parseAnyTls(line) {
   };
 }
 
+function parseWireGuardLink(line) {
+  let url;
+  try {
+    url = new URL(line);
+  } catch {
+    throw new Error('لینک WireGuard نامعتبر است');
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const port = Number(url.port || 0);
+  const privateKey = safeDecode(url.username);
+  const params = url.searchParams;
+  const publicKey = params.get('publickey') || params.get('public_key') || params.get('public-key') || safeDecode(url.password) || '';
+  const addressRaw = params.get('address') || params.get('addresses') || params.get('ip') || '';
+  const addresses = addressRaw.split(',').map((v) => v.trim()).filter(Boolean);
+  if (!host || !port) throw new Error('آدرس یا پورت سرور در لینک WireGuard وجود ندارد');
+  if (!privateKey) throw new Error('کلید خصوصی (private key) در لینک WireGuard وجود ندارد');
+  if (!publicKey) throw new Error('کلید عمومی (public key) در لینک WireGuard وجود ندارد');
+  const out = {
+    type: 'wireguard',
+    server: host,
+    server_port: port,
+    local_address: addresses.length ? addresses : ['172.16.0.2/32'],
+    private_key: privateKey,
+    peer_public_key: publicKey,
+  };
+  const psk = params.get('presharedkey') || params.get('preshared_key') || params.get('pre-shared-key') || '';
+  if (psk) out.pre_shared_key = psk;
+  const mtu = Number(params.get('mtu'));
+  if (Number.isInteger(mtu) && mtu >= 576 && mtu <= 9000) out.mtu = mtu;
+  const reserved = params.get('reserved');
+  if (reserved) {
+    const nums = reserved.split(',').map((v) => Number(v)).filter((v) => Number.isInteger(v) && v >= 0 && v <= 255);
+    if (nums.length) out.reserved = nums;
+  }
+  return {
+    protocol: 'wireguard',
+    name: nameFrom(url, `WireGuard ${host}:${port}`),
+    host,
+    port,
+    outbound: out,
+  };
+}
+
 /**
  * Parse one share link. Returns null for empty/comment lines.
  * Throws on malformed links.
@@ -454,13 +497,14 @@ function parseShareLink(input) {
   else if (lower.startsWith('hysteria2://') || lower.startsWith('hy2://')) parsed = parseHysteria2(line);
   else if (lower.startsWith('tuic://')) parsed = parseTuic(line);
   else if (lower.startsWith('anytls://')) parsed = parseAnyTls(line);
+  else if (lower.startsWith('wireguard://') || lower.startsWith('wg://')) parsed = parseWireGuardLink(line);
   else if (/^(socks5?|socks4a?|https?|http\+tls):\/\//i.test(line)) parsed = parseUserPassProxy(line);
   else throw new Error('پروتکل لینک پشتیبانی نمی‌شود');
 
   if (!parsed.outbound || !parsed.outbound.server || !parsed.outbound.server_port) {
     throw new Error('اطلاعات سرور در لینک کامل نیست');
   }
-  if (!['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'hysteria2', 'tuic', 'anytls'].includes(parsed.outbound.type)) {
+  if (!['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'hysteria2', 'tuic', 'anytls', 'wireguard'].includes(parsed.outbound.type)) {
     throw new Error('نوع پروتکل پشتیبانی نمی‌شود');
   }
   return {

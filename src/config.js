@@ -112,6 +112,32 @@ function writeRuleSets(runtimeDir, state, resourcesDir) {
   return { iranFile, adsFile };
 }
 
+const REMOTE_RULESETS = {
+  'geosite-ir': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs',
+  'geoip-ir': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geoip-ir.srs',
+  'geosite-category-ads-all': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-category-ads-all.srs',
+};
+
+function findLocalRuleSet(tag, runtimeDir, resourcesDir) {
+  const candidates = [
+    runtimeDir ? path.join(runtimeDir, 'rules-cache', `${tag}.srs`) : null,
+    resourcesDir ? path.join(resourcesDir, 'rules', `${tag}.srs`) : null,
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.size > 64) return file;
+    } catch {}
+  }
+  return null;
+}
+
+function buildBinaryRuleSet(tag, runtimeDir, resourcesDir) {
+  const local = findLocalRuleSet(tag, runtimeDir, resourcesDir);
+  if (local) return { type: 'local', format: 'binary', tag, path: local };
+  return { type: 'remote', format: 'binary', tag, url: REMOTE_RULESETS[tag] };
+}
+
 function cleanPort(value, fallback, min = 1024, max = 65535) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < min || n > max) return fallback;
@@ -135,6 +161,36 @@ function appRuleToRoute(rule) {
   return { ...matchFields, action: 'route', outbound: action === 'direct' ? 'direct' : 'proxy' };
 }
 
+
+/**
+ * sing-box >= 1.13 removed the legacy `wireguard` outbound. WireGuard must be
+ * declared under top-level `endpoints` instead. This converts our stored
+ * (legacy-shaped) outbound into an endpoint definition.
+ */
+function wireguardToEndpoint(ob, tag) {
+  const address = Array.isArray(ob.local_address) && ob.local_address.length
+    ? ob.local_address
+    : (ob.local_address ? [ob.local_address] : ['172.16.0.2/32']);
+  const peer = {
+    address: ob.server,
+    port: Number(ob.server_port) || 2408,
+    public_key: ob.peer_public_key,
+    allowed_ips: ['0.0.0.0/0', '::/0'],
+  };
+  if (ob.pre_shared_key) peer.pre_shared_key = ob.pre_shared_key;
+  if (Array.isArray(ob.reserved) && ob.reserved.length === 3) peer.reserved = ob.reserved;
+  const ep = {
+    type: 'wireguard',
+    tag,
+    address,
+    private_key: ob.private_key,
+    peers: [peer],
+  };
+  if (ob.mtu) ep.mtu = Number(ob.mtu);
+  if (ob.detour) ep.detour = ob.detour;
+  return ep;
+}
+
 function normalizeStateForConfig(state) {
   const rules = state.rules || {};
   return {
@@ -148,12 +204,40 @@ function normalizeStateForConfig(state) {
 }
 
 function buildConfig(state, opts) {
-  const { runtimeDir, resourcesDir, mixedPort, apiPort, apiSecret, nodeTags = [], selectedTag = 'auto' } = opts;
+  const {
+    runtimeDir,
+    resourcesDir,
+    mixedPort,
+    apiPort,
+    apiSecret,
+    nodeTags = [],
+    selectedTag = 'auto',
+    warpOutbound = null,
+    torPort = null,
+    skipRemoteRuleSets = false,
+  } = opts;
   const settings = state.settings || {};
   const mode = settings.mode || 'system';
   const routingMode = ['smart', 'global', 'direct'].includes(state.routingMode) ? state.routingMode : 'smart';
   const rules = normalizeStateForConfig(state);
   const { iranFile, adsFile } = writeRuleSets(runtimeDir, state, resourcesDir);
+
+  // Binary rule-sets are either cached locally or downloaded by sing-box at startup (through the
+  // proxy). When the download cannot work yet (blocked GitHub, WireGuard still handshaking...) the
+  // whole engine refuses to start, so the caller can retry without the remote ones.
+  const binarySetAvailable = (tag) => Boolean(findLocalRuleSet(tag, runtimeDir, resourcesDir)) || !skipRemoteRuleSets;
+  const iranSetTags = ['iran-domains'];
+  if (binarySetAvailable('geosite-ir')) iranSetTags.unshift('geosite-ir');
+  if (binarySetAvailable('geoip-ir')) iranSetTags.splice(iranSetTags.indexOf('iran-domains'), 0, 'geoip-ir');
+  const adsBinaryAvailable = binarySetAvailable('geosite-category-ads-all');
+
+  const hasWarp = Boolean(warpOutbound && warpOutbound.private_key && warpOutbound.peer_public_key);
+  const hasTor = Number.isInteger(Number(torPort)) && Number(torPort) > 0;
+  const validNodeIds = new Set((state.nodes || []).filter((n) => n && n.outbound).map((n) => n.id));
+
+  const selectorOutbounds = nodeTags.length ? ['auto', ...nodeTags] : [];
+  if (hasWarp) selectorOutbounds.push('warp');
+  if (hasTor) selectorOutbounds.push('tor');
 
   const inbounds = [{
     type: 'mixed',
@@ -165,47 +249,107 @@ function buildConfig(state, opts) {
     inbounds[0].users = [{ username: String(settings.authUser), password: String(settings.authPass) }];
   }
   if (mode === 'tun') {
-    inbounds.push({
+    const tunInbound = {
       type: 'tun',
       tag: 'tun-in',
       interface_name: process.platform === 'darwin' ? 'utun233' : 'Sayeban',
       address: settings.ipv6 === false
         ? ['172.19.0.1/30']
         : ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
-      mtu: 9000,
+      mtu: settings.gamingMode ? 1400 : 9000,
       auto_route: true,
       strict_route: true,
       stack: ['system', 'gvisor', 'mixed'].includes(settings.tunStack) ? settings.tunStack : 'mixed',
-    });
+    };
+    if (settings.gamingMode) tunInbound.udp_timeout = '5m';
+    inbounds.push(tunInbound);
   }
 
   const outbounds = [
     {
       type: 'selector',
       tag: 'proxy',
-      outbounds: ['auto', ...nodeTags],
+      outbounds: selectorOutbounds,
       default: selectedTag,
     },
-    {
+  ];
+  if (nodeTags.length) {
+    outbounds.push({
       type: 'urltest',
       tag: 'auto',
       outbounds: nodeTags,
       url: settings.testUrl || 'https://cp.cloudflare.com/generate_204',
-      interval: '10m',
-      tolerance: 50,
-    },
-  ];
+      interval: settings.gamingMode ? '2m' : '10m',
+      tolerance: settings.gamingMode ? 20 : 50,
+    });
+  }
+  const endpoints = [];
+
   for (const node of (state.nodes || [])) {
     if (!node.outbound) continue;
-    outbounds.push({ ...node.outbound, tag: `node-${node.id}` });
+    const ob = JSON.parse(JSON.stringify(node.outbound));
+    ob.tag = `node-${node.id}`;
+
+    // Proxy chaining / detour
+    const detour = String(node.detourNodeId || '').trim();
+    if (detour === 'warp' && hasWarp) {
+      ob.detour = 'warp';
+    } else if (detour === 'tor' && hasTor) {
+      ob.detour = 'tor';
+    } else if (detour && detour !== node.id && validNodeIds.has(detour)) {
+      ob.detour = `node-${detour}`;
+    }
+
+    // TLS Fragment anti-censorship
+    const useFrag = (node.fragment && node.fragment.enabled) || Boolean(settings.fragmentEnabled);
+    if (useFrag && ob.tls && ob.tls.enabled) {
+      ob.tls.fragment = true;
+      ob.tls.fragment_fallback_delay = String((node.fragment && node.fragment.fallbackDelay) || settings.fragmentFallbackDelay || '200ms');
+      if ((node.fragment && node.fragment.recordFragment) || settings.recordFragment) {
+        ob.tls.record_fragment = true;
+      }
+    }
+
+    // Multiplexing (only valid on non-Vision TCP outbounds)
+    const useMux = (node.mux && node.mux.enabled) || Boolean(settings.muxEnabled);
+    if (useMux && ['vless', 'vmess', 'trojan', 'shadowsocks'].includes(ob.type) && !ob.flow) {
+      ob.multiplex = {
+        enabled: true,
+        protocol: ['h2mux', 'smux', 'yamux'].includes((node.mux && node.mux.protocol) || settings.muxProtocol)
+          ? ((node.mux && node.mux.protocol) || settings.muxProtocol)
+          : 'h2mux',
+        max_connections: Math.max(1, Math.min(16, Number((node.mux && node.mux.max_connections) || settings.muxMaxConnections || 4))),
+        min_streams: 4,
+      };
+    }
+
+    if (ob.type === 'wireguard') {
+      endpoints.push(wireguardToEndpoint(ob, ob.tag));
+    } else {
+      outbounds.push(ob);
+    }
   }
+
+  if (hasWarp) {
+    endpoints.push(wireguardToEndpoint(warpOutbound, 'warp'));
+  }
+  if (hasTor) {
+    outbounds.push({
+      type: 'socks',
+      tag: 'tor',
+      server: '127.0.0.1',
+      server_port: Number(torPort),
+      version: '5',
+    });
+  }
+
   outbounds.push({ type: 'direct', tag: 'direct' });
 
   const routeRules = [{ action: 'sniff' }];
   if (mode === 'tun') {
     routeRules.push({ protocol: 'dns', action: 'hijack-dns' });
   }
-  if (routingMode === 'smart' && rules.adBlock) {
+  if (routingMode === 'smart' && rules.adBlock && adsBinaryAvailable) {
     routeRules.push({ rule_set: 'geosite-category-ads-all', action: 'reject' });
   }
   if (rules.block.domains.length || rules.block.cidrs.length) {
@@ -216,28 +360,33 @@ function buildConfig(state, opts) {
     if (rr) routeRules.push(rr);
   }
   if (routingMode === 'smart') {
+    if (rules.adBlock) {
+      routeRules.push({ rule_set: 'ads-domains', action: 'reject' });
+    }
     if (rules.proxy.domains.length || rules.proxy.cidrs.length) {
       routeRules.push(domainRuleFields(rules.proxy.domains, rules.proxy.cidrs, { action: 'route', outbound: 'proxy' }));
     }
     if (rules.direct.domains.length || rules.direct.cidrs.length) {
       routeRules.push(domainRuleFields(rules.direct.domains, rules.direct.cidrs, { action: 'route', outbound: 'direct' }));
     }
-    if (rules.iranDirect) {
-      routeRules.push({ rule_set: ['geosite-ir', 'geoip-ir'], action: 'route', outbound: 'direct' });
+    if (rules.iranDirect && !settings.killSwitch) {
+      routeRules.push({ rule_set: iranSetTags, action: 'route', outbound: 'direct' });
     }
   }
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
 
   const remoteDns = String(settings.remoteDns || '1.1.1.1').trim() || '1.1.1.1';
   const dnsRules = [];
-  if (routingMode === 'smart') {
+  if (routingMode === 'smart' && !settings.killSwitch) {
     if (rules.direct.domains.length) {
       dnsRules.push({ domain: rules.direct.domains, domain_suffix: rules.direct.domains.map((d) => `.${d}`), action: 'route', server: 'dns-local' });
     }
     if (rules.iranDirect) {
-      dnsRules.push({ rule_set: ['geosite-ir', 'geoip-ir'], action: 'route', server: 'dns-local' });
+      dnsRules.push({ rule_set: iranSetTags, action: 'route', server: 'dns-local' });
     }
   }
+
+  const dnsStrategy = settings.ipv6 === false ? 'ipv4_only' : (settings.gamingMode ? 'ipv4_only' : 'prefer_ipv4');
 
   const config = {
     log: { level: 'debug', timestamp: true },
@@ -254,13 +403,13 @@ function buildConfig(state, opts) {
           type: 'https',
           tag: 'dns-remote',
           server: remoteDns,
-          detour: routingMode === 'direct' ? 'direct' : 'proxy',
+          detour: routingMode === 'direct' && !settings.killSwitch ? 'direct' : 'proxy',
           domain_resolver: 'dns-local',
         },
       ],
       rules: dnsRules,
-      final: routingMode === 'direct' ? 'dns-local' : 'dns-remote',
-      strategy: settings.ipv6 === false ? 'ipv4_only' : 'prefer_ipv4',
+      final: routingMode === 'direct' && !settings.killSwitch ? 'dns-local' : 'dns-remote',
+      strategy: dnsStrategy,
     },
     inbounds,
     outbounds,
@@ -270,18 +419,16 @@ function buildConfig(state, opts) {
       rule_set: [
         { type: 'local', format: 'source', tag: 'iran-domains', path: iranFile },
         { type: 'local', format: 'source', tag: 'ads-domains', path: adsFile },
-        ...(rules.iranDirect ? [
-          { type: 'remote', format: 'binary', tag: 'geosite-ir', url: 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs' },
-          { type: 'remote', format: 'binary', tag: 'geoip-ir', url: 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geoip-ir.srs' },
-        ] : []),
-        ...(rules.adBlock && routingMode === 'smart' ? [
-          { type: 'remote', format: 'binary', tag: 'geosite-category-ads-all', url: 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-category-ads-all.srs' },
+        ...(rules.iranDirect ? iranSetTags.filter((t) => t !== 'iran-domains').map((t) => buildBinaryRuleSet(t, runtimeDir, resourcesDir)) : []),
+        ...(rules.adBlock && routingMode === 'smart' && adsBinaryAvailable ? [
+          buildBinaryRuleSet('geosite-category-ads-all', runtimeDir, resourcesDir),
         ] : []),
       ],
       rules: routeRules,
-      final: routingMode === 'direct' ? 'direct' : 'proxy',
+      final: routingMode === 'direct' && !settings.killSwitch ? 'direct' : 'proxy',
     },
   };
+  if (endpoints.length) config.endpoints = endpoints;
   config.experimental = { ...(config.experimental || {}), cache_file: { enabled: true } };
 
   return config;
@@ -289,9 +436,12 @@ function buildConfig(state, opts) {
 
 module.exports = {
   buildConfig,
+  wireguardToEndpoint,
   writeRuleSets,
   normalizeDomain,
   parseDomainEntries,
   cleanPort,
   appRuleToRoute,
+  REMOTE_RULESETS,
+  findLocalRuleSet,
 };
