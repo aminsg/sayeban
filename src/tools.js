@@ -7,9 +7,11 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const { spawnSync } = require('child_process');
-const { resourcesDir, platformKey, engineBinaryPath } = require('./paths');
+const { resourcesDir, platformKey, engineBinaryPath, xrayBinaryPath, xrayBinaryName, mihomoBinaryPath, mihomoBinaryName } = require('./paths');
 
 const CURRENT_VERSION = '1.14.9';
+const XRAY_FALLBACK_VERSION = '25.1.30';
+const MIHOMO_FALLBACK_VERSION = '1.19.3';
 const WINTUN_VERSION = '0.14.1';
 const TOR_FALLBACK_VERSION = '14.5.3';
 
@@ -297,4 +299,409 @@ async function installTor({ proxyPort = null, onStatus = () => {} } = {}) {
   }
 }
 
-module.exports = { CURRENT_VERSION, getLatestRelease, installUpdate, installEngine, installTor, httpGetBuffer };
+/* ----------------------------- Free Sidecars ----------------------------- */
+
+const SIDECAR_INSTALLERS = {
+  psiphon: {
+    id: 'psiphon',
+    label: 'Psiphon Tunnel Core',
+    binBase: 'psiphon-tunnel-core',
+    repo: 'Psiphon-Labs/psiphon-tunnel-core-binaries',
+  },
+  dnstt: {
+    id: 'dnstt',
+    label: 'DNSTT DNS Tunnel Client',
+    binBase: 'dnstt-client',
+    repo: 'bugfloyd/dnstt-client-builds',
+  },
+  i2p: {
+    id: 'i2p',
+    label: 'I2Pd Anonymous Router',
+    binBase: 'i2pd',
+    repo: 'PurpleI2P/i2pd',
+  },
+  icmp: {
+    id: 'icmp',
+    label: 'ICMP Tunnel (ptunnel-ng)',
+    binBase: 'ptunnel-ng',
+    repo: 'utoni/ptunnel-ng',
+  },
+  cloudflared: {
+    id: 'cloudflared',
+    label: 'Cloudflare Quick Relay (cloudflared)',
+    binBase: 'cloudflared',
+    repo: 'cloudflare/cloudflared',
+  },
+  openvpn: {
+    id: 'openvpn',
+    label: 'OpenVPN Client (VPNGate)',
+    binBase: 'openvpn',
+    repo: 'OpenVPN/openvpn',
+  },
+  hysteria: {
+    id: 'hysteria',
+    label: 'Hysteria2 Standalone Core',
+    binBase: 'hysteria',
+    repo: 'apernet/hysteria',
+  },
+  gost: {
+    id: 'gost',
+    label: 'GoST v3 Tunnel Core',
+    binBase: 'gost',
+    repo: 'go-gost/gost',
+  },
+};
+
+function selectReleaseAsset(assets = [], patterns = []) {
+  for (const pat of patterns) {
+    const found = (assets || []).find((a) => a && a.name && pat.test(a.name));
+    if (found) return found;
+  }
+  return null;
+}
+
+function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.arch) {
+  const isWin = plat === 'win32';
+  const isMac = plat === 'darwin';
+  const isArm64 = arch === 'arm64';
+  const goArch = isArm64 ? 'arm64' : (arch === 'ia32' ? '386' : 'amd64');
+  const ext = isWin ? '.exe' : '';
+
+  if (kind === 'psiphon') {
+    const urls = isWin
+      ? [
+          `https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/windows/psiphon-tunnel-core-${isArm64 ? 'arm64' : 'x86_64'}.exe`,
+          'https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/windows/psiphon-tunnel-core-i686.exe',
+        ]
+      : isMac
+        ? ['https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/macos/psiphon-tunnel-core']
+        : [`https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/linux/psiphon-tunnel-core-${isArm64 ? 'arm64' : 'x86_64'}`];
+    return { binName: `psiphon-tunnel-core${ext}`, directUrls: urls, isArchive: false };
+  }
+
+  if (kind === 'cloudflared') {
+    const osName = isWin ? 'windows' : isMac ? 'darwin' : 'linux';
+    const file = isMac
+      ? `cloudflared-darwin-${goArch}.tgz`
+      : `cloudflared-${osName}-${goArch}${ext}`;
+    return {
+      binName: `cloudflared${ext}`,
+      directUrls: [`https://github.com/cloudflare/cloudflared/releases/latest/download/${file}`],
+      isArchive: isMac,
+    };
+  }
+
+  if (kind === 'i2p') {
+    const patterns = isWin
+      ? [isArm64 ? /i2pd.*win.*arm64.*\.zip$/i : /i2pd.*win64.*\.zip$/i, /win.*\.zip$/i]
+      : isMac
+        ? [/osx.*\.tar\.gz$/i, /darwin.*\.(tar\.gz|zip)$/i]
+        : [isArm64 ? /linux.*arm64.*\.(tar\.gz|zip)$/i : /linux.*(amd64|x86_64).*\.(tar\.gz|zip)$/i];
+    return {
+      binName: `i2pd${ext}`,
+      releaseApi: 'https://api.github.com/repos/PurpleI2P/i2pd/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+    };
+  }
+
+  if (kind === 'icmp') {
+    const patterns = isWin
+      ? [/win.*\.(zip|exe)$/i, /mingw.*\.zip$/i]
+      : isMac
+        ? [/darwin|macos/i]
+        : [isArm64 ? /linux.*(arm64|aarch64).*\.(tar\.gz|zip)$/i : /linux.*(x86_64|amd64).*\.(tar\.gz|zip)$/i];
+    return {
+      binName: `ptunnel-ng${ext}`,
+      releaseApi: 'https://api.github.com/repos/utoni/ptunnel-ng/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+    };
+  }
+
+  if (kind === 'dnstt') {
+    const osName = isWin ? 'windows' : isMac ? 'darwin' : 'linux';
+    return {
+      binName: `dnstt-client${ext}`,
+      directUrls: [
+        `https://dnstt.network/dnstt-client-${osName}-${goArch}${ext}`,
+        `https://github.com/Mygod/dnstt/releases/latest/download/dnstt-client-${osName}-${goArch}${ext}`,
+      ],
+      isArchive: false,
+    };
+  }
+
+  if (kind === 'openvpn') {
+    const patterns = isWin
+      ? [isArm64 ? /openvpn.*(arm64|aarch64).*\.(zip|tar\.gz)$/i : /openvpn.*(amd64|x86_64|win64).*\.(zip|tar\.gz)$/i, /openvpn.*win.*\.(zip)$/i]
+      : isMac
+        ? [/openvpn.*(darwin|macos).*\.(tar\.gz|tgz|zip)$/i]
+        : [isArm64 ? /openvpn.*linux.*(arm64|aarch64).*\.(tar\.gz|tgz|zip)$/i : /openvpn.*linux.*(amd64|x86_64).*\.(tar\.gz|tgz|zip)$/i];
+    const installHint = isWin
+      ? 'winget install OpenVPNTechnologies.OpenVPNConnect'
+      : isMac
+        ? 'brew install openvpn'
+        : 'sudo apt install -y openvpn';
+    return {
+      binName: `openvpn${ext}`,
+      releaseApi: 'https://api.github.com/repos/OpenVPN/openvpn/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+      installHint,
+    };
+  }
+
+  if (kind === 'hysteria' || kind === 'gost') {
+    const { buildExtraCoreDownloadSpec } = require('./v22-suite');
+    return buildExtraCoreDownloadSpec(kind, plat, arch);
+  }
+
+  throw new Error(`نوع باینری «${kind}» پشتیبانی نمی‌شود`);
+}
+
+async function installSidecar(kind, {
+  proxyPort = null,
+  onStatus = () => {},
+  downloadFn = null,
+  httpGetFn = null,
+} = {}) {
+  const meta = SIDECAR_INSTALLERS[kind];
+  if (!meta) throw new Error(`ابزار «${kind}» برای نصب خودکار شناخته شده نیست.`);
+
+  const spec = buildSidecarDownloadSpec(kind);
+  const fetcher = httpGetFn || httpGetBuffer;
+  const downloader = downloadFn || downloadAny;
+  const urls = [...(spec.directUrls || [])];
+  let version = 'latest';
+  let chosenAssetName = spec.binName;
+
+  if (spec.releaseApi) {
+    onStatus(`در حال بررسی آخرین نسخه ${meta.label}...`);
+    try {
+      const apiBuf = await fetcher(spec.releaseApi, { proxyPort, timeout: 15000 });
+      const data = JSON.parse(apiBuf.toString('utf8'));
+      if (data && data.tag_name) version = String(data.tag_name).replace(/^v/, '');
+      const asset = selectReleaseAsset(data.assets || [], spec.assetPatterns || []);
+      if (asset && asset.browser_download_url) {
+        urls.unshift(asset.browser_download_url);
+        chosenAssetName = asset.name;
+      }
+    } catch {
+      // fall through to url list check
+    }
+  }
+
+  if (!urls.length) {
+    const hintMsg = spec.installHint ? ` یا با دستور «${spec.installHint}» نصب کنید.` : '';
+    throw new Error(`آرشیو قابل استخراج آماده برای ${meta.label} روی این سیستم‌عامل (${platformKey()}) یافت نشد؛ لطفاً فایل ${spec.binName} را دستی در مسیر resources/bin/${platformKey()}/ قرار دهید${hintMsg}`);
+  }
+
+  onStatus(`در حال دانلود ${meta.label}...`);
+  const { buffer, url: downloadedUrl } = await downloader(urls, {
+    proxyPort,
+    onProgress: (got, total) => total && onStatus(`دانلود ${meta.label}: ${Math.round((got / total) * 100)}%`),
+  });
+
+  const destDir = path.join(resourcesDir(), 'bin', platformKey());
+  fs.mkdirSync(destDir, { recursive: true });
+  const targetExe = path.join(destDir, spec.binName);
+
+  const looksArchive = spec.isArchive || /\.(zip|tar\.gz|tgz)$/i.test(chosenAssetName) || /\.(zip|tar\.gz|tgz)$/i.test(downloadedUrl || '');
+  if (!looksArchive) {
+    try { if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe); } catch {}
+    fs.writeFileSync(targetExe, buffer);
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(targetExe, 0o755); } catch {}
+    }
+    return { ok: true, kind, version, target: targetExe };
+  }
+
+  const tmpRoot = tmpWorkDir(`sayeban-${kind}-`);
+  try {
+    const extArchive = /\.zip$/i.test(chosenAssetName) || /\.zip$/i.test(downloadedUrl || '') ? '.zip' : '.tar.gz';
+    const archivePath = path.join(tmpRoot, `${kind}${extArchive}`);
+    fs.writeFileSync(archivePath, buffer);
+    const extractDir = path.join(tmpRoot, 'extracted');
+    onStatus(`در حال استخراج ${meta.label}...`);
+    extractArchive(archivePath, extractDir);
+
+    const bin = findFile(extractDir, spec.binName) || findFile(extractDir, meta.binBase);
+    if (!bin) throw new Error(`فایل اجرایی ${spec.binName} داخل آرشیو دانلودشده پیدا نشد`);
+    try { if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe); } catch {}
+    fs.copyFileSync(bin, targetExe);
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(targetExe, 0o755); } catch {}
+    }
+    return { ok: true, kind, version, target: targetExe };
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+/* ------------------------------- Xray Core -------------------------------- */
+
+function buildXrayDownloadSpec(plat = process.platform, arch = process.arch) {
+  const osPart = plat === 'win32' ? 'windows' : (plat === 'darwin' ? 'macos' : 'linux');
+  let archPart = '64';
+  if (arch === 'arm64') archPart = 'arm64-v8a';
+  else if (arch === 'ia32') archPart = '32';
+  const asset = `Xray-${osPart}-${archPart}.zip`;
+  return {
+    asset,
+    binName: plat === 'win32' ? 'xray.exe' : 'xray',
+    releaseApi: 'https://api.github.com/repos/XTLS/Xray-core/releases/latest',
+    latestUrl: `https://github.com/XTLS/Xray-core/releases/latest/download/${asset}`,
+    fallbackUrl: `https://github.com/XTLS/Xray-core/releases/download/v${XRAY_FALLBACK_VERSION}/${asset}`,
+  };
+}
+
+async function installXray({ proxyPort = null, onStatus = () => {} } = {}) {
+  const spec = buildXrayDownloadSpec();
+  let version = 'latest';
+  const urls = [spec.latestUrl, spec.fallbackUrl];
+
+  onStatus('در حال بررسی آخرین نسخه Xray-core...');
+  try {
+    const apiBuf = await httpGetBuffer(spec.releaseApi, { proxyPort, timeout: 12000 });
+    const data = JSON.parse(apiBuf.toString('utf8'));
+    if (data && data.tag_name) version = String(data.tag_name).replace(/^v/, '');
+    const asset = (data.assets || []).find((a) => a && a.name === spec.asset);
+    if (asset && asset.browser_download_url) urls.unshift(asset.browser_download_url);
+  } catch {
+    // fallback to latest direct redirect
+  }
+
+  onStatus(`در حال دانلود Xray-core (${version})...`);
+  const { buffer } = await downloadAny(urls, {
+    proxyPort,
+    onProgress: (got, total) => total && onStatus(`دانلود Xray-core: ${Math.round((got / total) * 100)}%`),
+  });
+
+  const tmpRoot = tmpWorkDir('sayeban-xray-');
+  try {
+    const archivePath = path.join(tmpRoot, spec.asset);
+    fs.writeFileSync(archivePath, buffer);
+    const extractDir = path.join(tmpRoot, 'extracted');
+    onStatus('در حال استخراج Xray-core...');
+    extractArchive(archivePath, extractDir);
+
+    const bin = findFile(extractDir, xrayBinaryName());
+    if (!bin) throw new Error('فایل اجرایی xray داخل آرشیو پیدا نشد');
+
+    const target = xrayBinaryPath();
+    const targetDir = path.dirname(target);
+    fs.mkdirSync(targetDir, { recursive: true });
+    try {
+      if (fs.existsSync(target + '.bak')) fs.unlinkSync(target + '.bak');
+      if (fs.existsSync(target)) fs.renameSync(target, target + '.bak');
+    } catch {}
+    fs.copyFileSync(bin, target);
+    if (process.platform !== 'win32') { try { fs.chmodSync(target, 0o755); } catch {} }
+
+    for (const dat of ['geoip.dat', 'geosite.dat']) {
+      const foundDat = findFile(extractDir, dat);
+      if (foundDat) {
+        try { fs.copyFileSync(foundDat, path.join(targetDir, dat)); } catch {}
+      }
+    }
+    return { ok: true, version, target };
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+/* ------------------------------ Mihomo Core ------------------------------- */
+
+function buildMihomoDownloadSpec(plat = process.platform, arch = process.arch) {
+  const osPart = plat === 'win32' ? 'windows' : (plat === 'darwin' ? 'darwin' : 'linux');
+  let archPart = 'amd64';
+  if (arch === 'arm64') archPart = 'arm64';
+  else if (arch === 'ia32') archPart = '386';
+  const ext = plat === 'win32' ? 'zip' : 'gz';
+  const asset = `mihomo-${osPart}-${archPart}-v${MIHOMO_FALLBACK_VERSION}.${ext}`;
+  return {
+    osPart,
+    archPart,
+    ext,
+    asset,
+    binName: plat === 'win32' ? 'mihomo.exe' : 'mihomo',
+    releaseApi: 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest',
+    fallbackUrl: `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_FALLBACK_VERSION}/${asset}`,
+  };
+}
+
+async function installMihomo({ proxyPort = null, onStatus = () => {} } = {}) {
+  const spec = buildMihomoDownloadSpec();
+  let version = MIHOMO_FALLBACK_VERSION;
+  const urls = [spec.fallbackUrl];
+
+  onStatus('در حال بررسی آخرین نسخه Mihomo (Clash Meta)...');
+  try {
+    const apiBuf = await httpGetBuffer(spec.releaseApi, { proxyPort, timeout: 12000 });
+    const data = JSON.parse(apiBuf.toString('utf8'));
+    if (data && data.tag_name) version = String(data.tag_name).replace(/^v/, '');
+    const prefix = `mihomo-${spec.osPart}-${spec.archPart}-`;
+    const asset = (data.assets || []).find((a) => a && a.name && a.name.startsWith(prefix) && a.name.endsWith(`.${spec.ext}`) && !/compatible|go1|alpha/i.test(a.name))
+      || (data.assets || []).find((a) => a && a.name && a.name.startsWith(prefix) && a.name.endsWith(`.${spec.ext}`));
+    if (asset && asset.browser_download_url) urls.unshift(asset.browser_download_url);
+  } catch {
+    // fallback to known release URL
+  }
+
+  onStatus(`در حال دانلود Mihomo (${version})...`);
+  const { buffer, url: usedUrl } = await downloadAny(urls, {
+    proxyPort,
+    onProgress: (got, total) => total && onStatus(`دانلود Mihomo: ${Math.round((got / total) * 100)}%`),
+  });
+
+  const target = mihomoBinaryPath();
+  const targetDir = path.dirname(target);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const tmpRoot = tmpWorkDir('sayeban-mihomo-');
+  try {
+    const usedName = path.basename(String(usedUrl || spec.asset).split('?')[0]);
+    const archivePath = path.join(tmpRoot, usedName || spec.asset);
+    fs.writeFileSync(archivePath, buffer);
+    let binSrc = archivePath;
+    if (archivePath.endsWith('.gz') && !archivePath.endsWith('.tar.gz')) {
+      const zlib = require('zlib');
+      binSrc = path.join(tmpRoot, mihomoBinaryName());
+      fs.writeFileSync(binSrc, zlib.gunzipSync(buffer));
+    } else {
+      const extractDir = path.join(tmpRoot, 'extracted');
+      onStatus('در حال استخراج Mihomo...');
+      extractArchive(archivePath, extractDir);
+      const found = findFile(extractDir, mihomoBinaryName())
+        || fs.readdirSync(extractDir).map((f) => path.join(extractDir, f)).find((p) => /mihomo/i.test(path.basename(p)) && fs.statSync(p).isFile());
+      if (!found) throw new Error('فایل اجرایی mihomo داخل آرشیو پیدا نشد');
+      binSrc = found;
+    }
+    try {
+      if (fs.existsSync(target + '.bak')) fs.unlinkSync(target + '.bak');
+      if (fs.existsSync(target)) fs.renameSync(target, target + '.bak');
+    } catch {}
+    fs.copyFileSync(binSrc, target);
+    if (process.platform !== 'win32') { try { fs.chmodSync(target, 0o755); } catch {} }
+    return { ok: true, version, target };
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+module.exports = {
+  CURRENT_VERSION,
+  XRAY_FALLBACK_VERSION,
+  MIHOMO_FALLBACK_VERSION,
+  SIDECAR_INSTALLERS,
+  getLatestRelease,
+  installUpdate,
+  installEngine,
+  installXray,
+  buildXrayDownloadSpec,
+  installMihomo,
+  buildMihomoDownloadSpec,
+  installTor,
+  buildSidecarDownloadSpec,
+  installSidecar,
+  httpGetBuffer,
+};

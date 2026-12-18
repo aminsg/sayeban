@@ -8,10 +8,14 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { spawn, execFile } = require('child_process');
 const { buildConfig, cleanPort } = require('./config');
-const { ensureDir } = require('./paths');
+const { buildXrayConfig } = require('./xray-config');
+const { buildMihomoConfig } = require('./mihomo-config');
+const { ensureDir, xrayBinaryPath, mihomoBinaryPath, hysteriaBinaryPath, gostBinaryPath } = require('./paths');
+const { buildHysteriaConfigYaml, buildGostConfigJson } = require('./v22-suite');
+const { capabilities } = require('./platform');
 const { ProcessLookup } = require('./process-lookup');
 const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
-const { buildWarpOutbound } = require('./warp');
+const { buildWarpOutbound, buildWarpInWarpOutbounds } = require('./warp');
 const { enableOsKillSwitch, disableOsKillSwitch, recoverOsKillSwitch } = require('./killswitch');
 const { sendSpaKnock } = require('./circumvention-extra');
 
@@ -67,9 +71,9 @@ function connKeyOf(ip, port) {
  * ("open interface take too much time to finish!") or fails. We remember the child's PID and
  * kill it if it is still a sing-box process.
  */
-function isSingBoxPid(pid) {
+function isEnginePid(pid) {
   return new Promise((resolve) => {
-    const done = (out) => resolve(/sing-box/i.test(String(out || '')));
+    const done = (out) => resolve(/sing-box|xray|mihomo|hysteria|gost/i.test(String(out || '')));
     if (process.platform === 'win32') {
       execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => done(err ? '' : out));
     } else {
@@ -83,7 +87,7 @@ async function killStaleEngine(pidFile) {
   try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch { return false; }
   try { fs.unlinkSync(pidFile); } catch {}
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
-  if (!(await isSingBoxPid(pid))) return false;
+  if (!(await isEnginePid(pid))) return false;
   await new Promise((resolve) => {
     if (process.platform === 'win32') {
       execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
@@ -102,6 +106,10 @@ class EngineManager extends EventEmitter {
     this.dataDir = opts.dataDir;
     this.resourcesDir = opts.resourcesDir;
     this.binaryPath = opts.binaryPath;
+    this.xrayBinaryPath = opts.xrayBinaryPath || xrayBinaryPath();
+    this.mihomoBinaryPath = opts.mihomoBinaryPath || mihomoBinaryPath();
+    this.hysteriaBinaryPath = opts.hysteriaBinaryPath || hysteriaBinaryPath();
+    this.gostBinaryPath = opts.gostBinaryPath || gostBinaryPath();
     this.torManager = opts.torManager || null;
     this.sidecarManager = opts.sidecarManager || null;
     this.runtimeDir = ensureDir(path.join(this.dataDir, 'runtime'));
@@ -109,6 +117,9 @@ class EngineManager extends EventEmitter {
     this.historyLimit = 1500;
 
     this.status = 'stopped';
+    this.coreType = 'sing-box';
+    this.restarting = false;
+    this._restartPromise = null;
     this.error = null;
     this.warning = null;
     this.mode = null;
@@ -116,6 +127,7 @@ class EngineManager extends EventEmitter {
     this.pid = null;
     this.apiPort = null;
     this.mixedPort = null;
+    this.socksPort = null;
     this.secret = null;
     this.startedAt = null;
     this.selectedTag = 'auto';
@@ -228,11 +240,14 @@ class EngineManager extends EventEmitter {
   statusInfo() {
     return {
       status: this.status,
+      coreType: this.coreType,
+      restarting: this.restarting,
       error: this.error,
       warning: this.warning,
       mode: this.mode,
       startedAt: this.startedAt,
       mixedPort: this.mixedPort,
+      socksPort: this.socksPort,
       activeCount: this.active.size,
       stalledCount: this.stalledConnectionsCount(),
       circuitBreakers: this.circuitStatus(),
@@ -243,7 +258,20 @@ class EngineManager extends EventEmitter {
       autoNow: this.autoNow,
       autoNowName: this.autoNowName,
       historyCount: this.history.length,
-      engineVersion: 'sing-box 1.14.9',
+      engineVersion: this.coreType === 'xray'
+        ? 'Xray-core'
+        : this.coreType === 'mihomo'
+          ? 'Mihomo (Clash Meta)'
+          : this.coreType === 'hysteria'
+            ? 'Hysteria2 Core'
+            : this.coreType === 'gost'
+              ? 'GoST v3'
+              : 'sing-box 1.14.9',
+      xrayBinaryExists: fs.existsSync(this.xrayBinaryPath),
+      mihomoBinaryExists: fs.existsSync(this.mihomoBinaryPath),
+      hysteriaBinaryExists: fs.existsSync(this.hysteriaBinaryPath),
+      gostBinaryExists: fs.existsSync(this.gostBinaryPath),
+      singboxBinaryExists: fs.existsSync(this.binaryPath),
     };
   }
 
@@ -325,13 +353,44 @@ class EngineManager extends EventEmitter {
     this.error = null;
 
     try {
-      if (!fs.existsSync(this.binaryPath)) {
-        throw new Error(`موتور داخلی پیدا نشد: ${this.binaryPath}. دستور «npm run engine:fetch» را اجرا کنید.`);
-      }
       const settings = state.settings || {};
+      const validCores = ['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'];
+      const coreType = validCores.includes(settings.coreType) ? settings.coreType : 'sing-box';
+      this.coreType = coreType;
+      const activeBinaryPath = coreType === 'xray'
+        ? this.xrayBinaryPath
+        : coreType === 'mihomo'
+          ? this.mihomoBinaryPath
+          : coreType === 'hysteria'
+            ? this.hysteriaBinaryPath
+            : coreType === 'gost'
+              ? this.gostBinaryPath
+              : this.binaryPath;
+
+      if (!fs.existsSync(activeBinaryPath)) {
+        if (coreType === 'xray') {
+          throw new Error('هسته Xray-core نصب نیست. از بخش داشبورد یا تنظیمات دکمه «نصب Xray-core» را بزنید یا هسته را روی sing-box بگذارید.');
+        }
+        if (coreType === 'mihomo') {
+          throw new Error('هسته Mihomo (Clash Meta) نصب نیست. از بخش داشبورد یا تنظیمات دکمه «نصب Mihomo» را بزنید یا هسته دیگری انتخاب کنید.');
+        }
+        if (coreType === 'hysteria') {
+          throw new Error('هسته Hysteria2 نصب نیست. از بخش تنظیمات دکمه «نصب Hysteria2» را بزنید یا هسته دیگری انتخاب کنید.');
+        }
+        if (coreType === 'gost') {
+          throw new Error('هسته GoST v3 نصب نیست. از بخش تنظیمات دکمه «نصب GoST» را بزنید یا هسته دیگری انتخاب کنید.');
+        }
+        throw new Error(`موتور داخلی پیدا نشد: ${activeBinaryPath}. دستور «npm run engine:fetch» را اجرا کنید.`);
+      }
+
       this.circuitBreakerEnabled = settings.circuitBreakerEnabled !== false;
       this.circuitBreakerThreshold = Math.max(2, Math.min(10, Number(settings.circuitBreakerThreshold) || 3));
-      const mode = settings.mode || 'system';
+      let mode = settings.mode || 'system';
+      let xrayTunFallbackWarning = null;
+      if (['xray', 'hysteria', 'gost'].includes(coreType) && mode === 'tun') {
+        mode = capabilities().systemProxy ? 'system' : 'local';
+        xrayTunFallbackWarning = `هسته ${coreType} از حالت TUN پشتیبانی مستقیم نمی‌کند و روی پروکسی سیستم/محلی اجرا شد؛ برای TUN کامل هسته sing-box را انتخاب کنید.`;
+      }
       this.mode = mode;
       this.testUrl = settings.testUrl || 'https://cp.cloudflare.com/generate_204';
       this.auth = settings.authEnabled && settings.authUser && settings.authPass
@@ -339,9 +398,20 @@ class EngineManager extends EventEmitter {
         : null;
 
       const nodes = (state.nodes || []).filter((n) => n && n.outbound && n.outbound.server && n.outbound.server_port);
-      const warpOutbound = settings.warp && settings.warp.enabled && settings.warp.privateKey
-        ? buildWarpOutbound(settings.warp, 'warp')
+      const wiCfg = settings.warpInWarp && settings.warpInWarp.enabled && settings.warpInWarp.innerPrivateKey
+        ? settings.warpInWarp
         : null;
+      let warpOutbound = null;
+      let warp2Outbound = null;
+      if (settings.warp && settings.warp.privateKey && (settings.warp.enabled || wiCfg)) {
+        if (wiCfg) {
+          const pair = buildWarpInWarpOutbounds(settings.warp, wiCfg);
+          warpOutbound = pair.outer;
+          warp2Outbound = pair.inner;
+        } else {
+          warpOutbound = buildWarpOutbound(settings.warp, 'warp');
+        }
+      }
       const torPort = this.torManager && this.torManager.status === 'running' ? this.torManager.socksPort : null;
       const psiphonPort = this.sidecarManager && this.sidecarManager.psiphon && this.sidecarManager.psiphon.status === 'running'
         ? this.sidecarManager.psiphon.socksPort
@@ -356,7 +426,7 @@ class EngineManager extends EventEmitter {
         ? this.sidecarManager.icmp.socksPort
         : null;
 
-      if (nodes.length === 0 && !warpOutbound && !torPort && !psiphonPort && !dnsttPort && !i2pPort && !icmpPort) {
+      if (nodes.length === 0 && !warpOutbound && !warp2Outbound && !torPort && !psiphonPort && !dnsttPort && !i2pPort && !icmpPort) {
         throw new Error('هیچ کانفیگ معتبری وجود ندارد. ابتدا یک لینک کانفیگ، اشتراک، WARP، Tor یا مسیر رایگان اضافه کنید.');
       }
 
@@ -379,19 +449,25 @@ class EngineManager extends EventEmitter {
       }
       if (!free) throw new Error(`پورت ${preferredPort} در حال استفاده است. پورت دیگری در تنظیمات انتخاب کنید.`);
       this.mixedPort = activePort;
-      if (portWarning) this.warning = portWarning;
+      this.socksPort = coreType === 'xray' ? await findFreePort() : null;
+      if (portWarning || xrayTunFallbackWarning) {
+        this.warning = [xrayTunFallbackWarning, portWarning].filter(Boolean).join(' ');
+      }
 
-      this.apiPort = await findFreePort();
+      this.apiPort = (coreType === 'sing-box' || coreType === 'mihomo') ? await findFreePort() : null;
       this.secret = crypto.randomBytes(16).toString('hex');
       this.nodeNames = new Map(nodes.map((n) => [`node-${n.id}`, n.name]));
       if (warpOutbound) this.nodeNames.set('warp', 'Cloudflare WARP');
+      if (warp2Outbound) this.nodeNames.set('warp2', 'Cloudflare Warp-in-Warp (2x)');
       if (torPort) this.nodeNames.set('tor', 'Tor Network');
       if (psiphonPort) this.nodeNames.set('psiphon', 'Psiphon Network');
       if (dnsttPort) this.nodeNames.set('dnstt', 'DNSTT Tunnel');
       if (i2pPort) this.nodeNames.set('i2p', 'I2P Network');
       if (icmpPort) this.nodeNames.set('icmp', 'ICMP Ping Tunnel');
       this.nodeOrder = nodes.map((n) => n.id);
-      if (state.selected === 'warp' && warpOutbound) {
+      if (state.selected === 'warp2' && warp2Outbound) {
+        this.selectedTag = 'warp2';
+      } else if (state.selected === 'warp' && warpOutbound) {
         this.selectedTag = 'warp';
       } else if (state.selected === 'tor' && torPort) {
         this.selectedTag = 'tor';
@@ -406,7 +482,7 @@ class EngineManager extends EventEmitter {
       } else if (state.selected && state.selected !== 'auto' && nodes.some((n) => n.id === state.selected)) {
         this.selectedTag = `node-${state.selected}`;
       } else {
-        this.selectedTag = nodes.length ? 'auto' : (warpOutbound ? 'warp' : (torPort ? 'tor' : (psiphonPort ? 'psiphon' : (dnsttPort ? 'dnstt' : (i2pPort ? 'i2p' : 'icmp')))));
+        this.selectedTag = nodes.length ? 'auto' : (warp2Outbound ? 'warp2' : (warpOutbound ? 'warp' : (torPort ? 'tor' : (psiphonPort ? 'psiphon' : (dnsttPort ? 'dnstt' : (i2pPort ? 'i2p' : 'icmp'))))));
       }
       this.autoNow = null;
       this.autoNowName = null;
@@ -419,24 +495,89 @@ class EngineManager extends EventEmitter {
         }
       }
 
-      const config = buildConfig(state, {
-        runtimeDir: this.runtimeDir,
-        resourcesDir: this.resourcesDir,
-        mixedPort: this.mixedPort,
-        apiPort: this.apiPort,
-        apiSecret: this.secret,
-        nodeTags: nodes.map((n) => `node-${n.id}`),
-        selectedTag: this.selectedTag,
-        warpOutbound,
-        torPort,
-        psiphonPort,
-        dnsttPort,
-        i2pPort,
-        icmpPort,
-        skipRemoteRuleSets: Boolean(runOpts.skipRemoteRules),
-      });
-      const configPath = path.join(this.runtimeDir, 'config.json');
-      fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+      let configPath;
+      if (coreType === 'xray') {
+        const { config, proxyTargetTag, unsupportedProtocols } = buildXrayConfig(state, {
+          resourcesDir: this.resourcesDir,
+          assetDirs: [path.dirname(activeBinaryPath)],
+          mixedPort: this.mixedPort,
+          socksPort: this.socksPort,
+          selectedTag: this.selectedTag,
+          warpOutbound,
+          warp2Outbound,
+          torPort,
+          psiphonPort,
+          dnsttPort,
+          i2pPort,
+          icmpPort,
+        });
+        if (this.selectedTag === 'auto' && proxyTargetTag && proxyTargetTag !== 'direct') {
+          this.autoNow = proxyTargetTag;
+          this.autoNowName = this.nodeNames.get(proxyTargetTag) || proxyTargetTag;
+        }
+        if (unsupportedProtocols.length) {
+          const names = unsupportedProtocols.slice(0, 2).map((u) => u.name || u.protocol).join('، ');
+          const extra = `پروتکل‌های Hysteria2/TUIC در هسته Xray پشتیبانی نمی‌شوند (${names})؛ برای این موارد از sing-box استفاده کنید.`;
+          this.warning = this.warning ? `${this.warning} ${extra}` : extra;
+        }
+        configPath = path.join(this.runtimeDir, 'xray-config.json');
+        fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+      } else if (coreType === 'mihomo') {
+        const { yaml, unsupportedProtocols } = buildMihomoConfig(state, {
+          resourcesDir: this.resourcesDir,
+          mixedPort: this.mixedPort,
+          apiPort: this.apiPort,
+          apiSecret: this.secret,
+          selectedTag: this.selectedTag,
+          warpOutbound,
+          warp2Outbound,
+          torPort,
+          psiphonPort,
+          dnsttPort,
+          i2pPort,
+          icmpPort,
+        });
+        if (unsupportedProtocols.length) {
+          const names = unsupportedProtocols.slice(0, 2).map((u) => u.name || u.protocol).join('، ');
+          const extra = `برخی پروتکل‌ها در هسته Mihomo پشتیبانی نمی‌شوند (${names}).`;
+          this.warning = this.warning ? `${this.warning} ${extra}` : extra;
+        }
+        configPath = path.join(this.runtimeDir, 'mihomo-config.yaml');
+        fs.writeFileSync(configPath, yaml, 'utf8');
+      } else if (coreType === 'hysteria') {
+        const pickedNode = (state.nodes || []).find((n) => n.id === state.selected)
+          || (state.nodes || []).find((n) => String(n.protocol || '').startsWith('hysteria'))
+          || nodes[0];
+        if (!pickedNode) throw new Error('برای هسته Hysteria2 حداقل یک سرور Hysteria2 اضافه یا انتخاب کنید.');
+        const hyYaml = buildHysteriaConfigYaml(pickedNode, { ...settings, localPort: this.mixedPort });
+        configPath = path.join(this.runtimeDir, 'hysteria-config.yaml');
+        fs.writeFileSync(configPath, hyYaml, 'utf8');
+      } else if (coreType === 'gost') {
+        const pickedNode = (state.nodes || []).find((n) => n.id === state.selected) || nodes[0] || null;
+        const gostCfg = buildGostConfigJson(pickedNode, { ...settings, localPort: this.mixedPort });
+        configPath = path.join(this.runtimeDir, 'gost-config.json');
+        fs.writeFileSync(configPath, JSON.stringify(gostCfg, null, 2), 'utf8');
+      } else {
+        const config = buildConfig(state, {
+          runtimeDir: this.runtimeDir,
+          resourcesDir: this.resourcesDir,
+          mixedPort: this.mixedPort,
+          apiPort: this.apiPort,
+          apiSecret: this.secret,
+          nodeTags: nodes.map((n) => `node-${n.id}`),
+          selectedTag: this.selectedTag,
+          warpOutbound,
+          warp2Outbound,
+          torPort,
+          psiphonPort,
+          dnsttPort,
+          i2pPort,
+          icmpPort,
+          skipRemoteRuleSets: Boolean(runOpts.skipRemoteRules),
+        });
+        configPath = path.join(this.runtimeDir, 'config.json');
+        fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+      }
 
       // reset per-run counters and logs
       this.active.clear();
@@ -458,11 +599,21 @@ class EngineManager extends EventEmitter {
 
       const pidFile = path.join(this.runtimeDir, 'engine.pid');
       await killStaleEngine(pidFile);
-      const child = spawn(this.binaryPath, ['run', '-c', configPath], {
+      const spawnEnv = coreType === 'xray'
+        ? { ...process.env, XRAY_LOCATION_ASSET: path.dirname(activeBinaryPath) }
+        : { ...process.env };
+      const spawnArgs = coreType === 'mihomo'
+        ? ['-d', this.runtimeDir, '-f', configPath]
+        : coreType === 'hysteria'
+          ? ['client', '-c', configPath]
+          : coreType === 'gost'
+            ? ['-C', configPath]
+            : ['run', '-c', configPath];
+      const child = spawn(activeBinaryPath, spawnArgs, {
         cwd: this.runtimeDir,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env },
+        env: spawnEnv,
       });
       this.child = child;
       this.pid = child.pid || null;
@@ -484,28 +635,37 @@ class EngineManager extends EventEmitter {
         }
       });
 
-      // Creating the TUN adapter on Windows can take 10-30s (wintun / firewall rules / antivirus).
-      await this._waitForApi(mode === 'tun' ? 60000 : 12000);
-      if (!this.child || this.exitInfo) {
-        throw new Error('موتور پیش از آماده شدن متوقف شد.');
+      if (coreType === 'xray') {
+        await this._waitForTcpPort(this.mixedPort, '127.0.0.1', 12000);
+        if (!this.child || this.exitInfo) {
+          throw new Error('موتور Xray پیش از آماده شدن متوقف شد.');
+        }
+      } else {
+        // Creating the TUN adapter on Windows can take 10-30s (wintun / firewall rules / antivirus).
+        await this._waitForApi(mode === 'tun' ? 60000 : 12000);
+        if (!this.child || this.exitInfo) {
+          throw new Error('موتور پیش از آماده شدن متوقف شد.');
+        }
+        await this._connectEvents();
+        try {
+          await this._api('PUT', '/proxies/proxy', { name: this.selectedTag }, 3000);
+        } catch {
+          // selector default already matches; not fatal
+        }
+        await this._refreshProxies().catch(() => {});
       }
-
-      await this._connectEvents();
-      try {
-        await this._api('PUT', '/proxies/proxy', { name: this.selectedTag }, 3000);
-      } catch {
-        // selector default already matches; not fatal
-      }
-      await this._refreshProxies().catch(() => {});
 
       if (mode === 'system') {
-        const res = await enableSystemProxy(process.platform, this.mixedPort, this.backupFile);
-        if (!res.ok) throw new Error(res.message);
+        const needsRebind = !runOpts.keepExistingSystemProxy || !fs.existsSync(this.backupFile);
+        if (needsRebind) {
+          const res = await enableSystemProxy(process.platform, this.mixedPort, this.backupFile);
+          if (!res.ok) throw new Error(res.message);
+        }
       }
 
-      if (settings.killSwitch && mode === 'tun') {
+      if (coreType === 'sing-box' && settings.killSwitch && mode === 'tun') {
         const ksRes = await enableOsKillSwitch(this.runtimeDir, nodes.map((n) => n.host), {
-          binaryPath: this.binaryPath,
+          binaryPath: activeBinaryPath,
           tunInterface: process.platform === 'darwin' ? 'utun233' : 'Sayeban',
         });
         if (!ksRes.ok && ksRes.message) {
@@ -515,20 +675,23 @@ class EngineManager extends EventEmitter {
 
       this.startedAt = Date.now();
       this._setStatus('running');
-      this._startSafetyLoop();
+      if (coreType === 'sing-box' || coreType === 'mihomo') this._startSafetyLoop();
       this.emit('connections');
       return this.statusInfo();
     } catch (err) {
       const rawMsg = `${err && err.message ? err.message : ''}\n${this.engineLogs.slice(-25).join('\n')}`;
-      const ruleSetFailed = /initial rule-set|rule-set\[\d+\]/i.test(rawMsg);
-      await this._cleanupFailedStart();
+      const ruleSetFailed = this.coreType === 'sing-box' && /initial rule-set|rule-set\[\d+\]/i.test(rawMsg);
+      await this._cleanupFailedStart({ keepSystemProxy: Boolean(runOpts.keepExistingSystemProxy) });
       if (ruleSetFailed && !runOpts.skipRemoteRules) {
         // Geo rule-sets could not be downloaded (blocked GitHub / proxy not ready yet): start without them.
         this._setStatus('stopped');
-        const info = await this.start(state, { skipRemoteRules: true });
+        const info = await this.start(state, { ...runOpts, skipRemoteRules: true });
         this.warning = 'لیست‌های جغرافیایی (geosite/geoip ایران و تبلیغات) دانلود نشدند؛ برنامه با لیست داخلی اجرا شد. بعد از اتصال، از بخش «قوانین» گزینه به‌روزرسانی لیست‌ها را بزنید.';
         this.emit('state');
         return info;
+      }
+      if (runOpts.keepExistingSystemProxy && fs.existsSync(this.backupFile)) {
+        await disableSystemProxy(process.platform, this.backupFile, { force: true }).catch(() => {});
       }
       const message = this._friendlyError(err && err.message ? err.message : String(err));
       this._setStatus('stopped', message);
@@ -563,6 +726,11 @@ class EngineManager extends EventEmitter {
     line = String(line || '').replace(/\u001b\[[0-9;]*m/g, '');
     this.engineLogs.push(line.slice(0, 1200));
     if (this.engineLogs.length > 600) this.engineLogs.splice(0, this.engineLogs.length - 600);
+
+    if (this.coreType === 'xray') {
+      this._onXrayLogLine(line);
+      return;
+    }
 
     const idMatch = line.match(/\[(\d+) \d+ms\]/);
     if (!idMatch) return;
@@ -860,12 +1028,46 @@ class EngineManager extends EventEmitter {
     })();
   }
 
-  async _cleanupFailedStart() {
+  _onXrayLogLine(line) {
+    // Xray access log pattern: 2026/... from 127.0.0.1:54321 accepted tcp:host:443 [http-in -> proxyTag]
+    const m = line.match(/accepted\s+(?:(tcp|udp):)?([^\s]+)\s+\[([^\]]+?)\s*->\s*([^\]]+)\]/i);
+    if (!m) return;
+    const netType = (m[1] || 'tcp').toLowerCase();
+    const dest = parseDest(m[2]);
+    const inbound = m[3].trim();
+    const tag = m[4].trim();
+    const now = Date.now();
+    const item = {
+      id: `xray-${now}-${Math.random().toString(16).slice(2, 6)}`,
+      tracked: false,
+      host: dest.host || m[2],
+      port: dest.port || 0,
+      network: netType,
+      type: inbound,
+      process: '',
+      processPath: '',
+      upload: 0,
+      download: 0,
+      start: iso(now),
+      startMs: now,
+      end: iso(now),
+      endMs: now,
+      durationMs: 0,
+      chains: [tag],
+      rule: tag === 'block' ? 'reject' : 'xray-route',
+      route: this._routeInfo([tag]),
+      status: tag === 'block' ? 'blocked' : 'closed',
+      blocked: tag === 'block',
+    };
+    this._addHistory(item);
+  }
+
+  async _cleanupFailedStart(opts = {}) {
     this.stopping = true;
     this._stopTimers();
     this._closeWs();
     const wasSystem = this.mode === 'system';
-    if (wasSystem) {
+    if (wasSystem && !opts.keepSystemProxy) {
       try {
         await disableSystemProxy(process.platform, this.backupFile, { force: false });
       } catch {
@@ -881,9 +1083,27 @@ class EngineManager extends EventEmitter {
     this._finishActive('closed');
     this.mode = null;
     this.apiPort = null;
+    this.socksPort = null;
     this.startedAt = null;
     this.speed = { down: 0, up: 0 };
     this.stopping = false;
+  }
+
+  async _waitForTcpPort(port, host = '127.0.0.1', timeoutMs = 12000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastErr = null;
+    while (Date.now() < deadline) {
+      if (this.exitInfo) throw new Error('موتور پیش از آماده شدن متوقف شد.');
+      const ok = await new Promise((resolve) => {
+        const s = net.connect({ port, host, timeout: 600 });
+        s.once('connect', () => { s.destroy(); resolve(true); });
+        s.once('timeout', () => { s.destroy(); resolve(false); });
+        s.once('error', (err) => { lastErr = err; s.destroy(); resolve(false); });
+      });
+      if (ok) return;
+      await sleep(160);
+    }
+    throw new Error(`موتور در زمان مقرر آماده نشد (${lastErr ? lastErr.message : 'timeout'}).`);
   }
 
   async _waitForApi(timeoutMs) {
@@ -1312,6 +1532,7 @@ class EngineManager extends EventEmitter {
     const nodes = (state.nodes || []).filter((n) => n && n.outbound);
     let target = 'auto';
     if (state.selected === 'warp') target = 'warp';
+    else if (state.selected === 'warp2') target = 'warp2';
     else if (state.selected === 'tor') target = 'tor';
     else if (state.selected === 'psiphon') target = 'psiphon';
     else if (state.selected === 'dnstt') target = 'dnstt';
@@ -1325,6 +1546,10 @@ class EngineManager extends EventEmitter {
       }
     }
     if (this.status === 'running') {
+      if (this.coreType === 'xray') {
+        await this.restart(state);
+        return target;
+      }
       await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
       this.selectedTag = target;
       await this._refreshProxies().catch(() => {});
@@ -1333,10 +1558,37 @@ class EngineManager extends EventEmitter {
     return target;
   }
 
+  async _tcpProbe(host, port, timeoutMs = 4500) {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      const sock = net.connect({ host, port: Number(port) || 443, timeout: timeoutMs });
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        try { sock.destroy(); } catch {}
+        resolve(ok ? Math.max(1, Date.now() - started) : null);
+      };
+      sock.once('connect', () => finish(true));
+      sock.once('timeout', () => finish(false));
+      sock.once('error', () => finish(false));
+    });
+  }
+
   async ping(state, onlyNodeId = null) {
     if (this.status !== 'running') throw new Error('برای تست پینگ ابتدا اتصال را روشن کنید.');
     const nodes = (state.nodes || []).filter((n) => n && n.outbound && (!onlyNodeId || n.id === onlyNodeId));
     if (!nodes.length) throw new Error('کانفیگی برای تست پینگ وجود ندارد.');
+    if (this.coreType === 'xray') {
+      const results = {};
+      await Promise.all(nodes.map(async (node) => {
+        const ms = await this._tcpProbe(node.outbound.server || node.host, node.outbound.server_port || node.port, 4500);
+        results[node.id] = ms;
+        this.delays[node.id] = ms;
+      }));
+      this.emit('state');
+      return results;
+    }
     const url = (state.settings && state.settings.testUrl) || this.testUrl;
     const results = {};
     await Promise.all(nodes.map(async (node) => {
@@ -1363,6 +1615,7 @@ class EngineManager extends EventEmitter {
     if (this.status !== 'running') return;
     let target = 'auto';
     if (id === 'warp') target = 'warp';
+    else if (id === 'warp2') target = 'warp2';
     else if (id === 'tor') target = 'tor';
     else if (id === 'psiphon') target = 'psiphon';
     else if (id === 'dnstt') target = 'dnstt';
@@ -1376,6 +1629,10 @@ class EngineManager extends EventEmitter {
           await sendSpaKnock(node.spa, node.host).catch(() => {});
         }
       }
+    }
+    if (this.coreType === 'xray') {
+      await this.restart(state);
+      return;
     }
     await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
     this.selectedTag = target;
@@ -1417,25 +1674,38 @@ class EngineManager extends EventEmitter {
     const targetId = nodeId || (state.selected && state.selected !== 'auto' ? state.selected : (state.nodes[0] && state.nodes[0].id));
     let tag = 'auto';
     if (targetId === 'warp') tag = 'warp';
+    else if (targetId === 'warp2') tag = 'warp2';
     else if (targetId === 'tor') tag = 'tor';
     else if (targetId === 'psiphon') tag = 'psiphon';
     else if (targetId === 'dnstt') tag = 'dnstt';
     else if (targetId === 'i2p') tag = 'i2p';
     else if (targetId === 'icmp') tag = 'icmp';
     else if (targetId && targetId !== 'auto') tag = `node-${targetId}`;
+    const targetNode = targetId && targetId !== 'auto' && !['warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(targetId)
+      ? (state.nodes || []).find((n) => n.id === targetId)
+      : (state.nodes || [])[0];
     const url = (state.settings && state.settings.testUrl) || this.testUrl;
     const nRounds = Math.max(3, Math.min(8, Number(rounds) || 5));
     const samples = [];
     for (let i = 0; i < nRounds; i++) {
       try {
-        const data = await this._api(
-          'GET',
-          `/proxies/${encodeURIComponent(tag)}/delay?url=${encodeURIComponent(url)}&timeout=4000`,
-          null,
-          5500,
-        );
-        const delay = Number(data && data.delay);
-        samples.push(Number.isFinite(delay) && delay > 0 ? delay : null);
+        if (this.coreType === 'xray') {
+          if (targetNode) {
+            const ms = await this._tcpProbe(targetNode.outbound.server || targetNode.host, targetNode.outbound.server_port || targetNode.port, 4000);
+            samples.push(ms);
+          } else {
+            samples.push(null);
+          }
+        } else {
+          const data = await this._api(
+            'GET',
+            `/proxies/${encodeURIComponent(tag)}/delay?url=${encodeURIComponent(url)}&timeout=4000`,
+            null,
+            5500,
+          );
+          const delay = Number(data && data.delay);
+          samples.push(Number.isFinite(delay) && delay > 0 ? delay : null);
+        }
       } catch {
         samples.push(null);
       }
@@ -1608,7 +1878,8 @@ class EngineManager extends EventEmitter {
     });
   }
 
-  async stop() {
+  async stop(opts = {}) {
+    const keepSystemProxy = Boolean(opts && opts.keepSystemProxy);
     await disableOsKillSwitch(this.runtimeDir).catch(() => {});
     if (this.status === 'stopped' && !this.child) return this.statusInfo();
     this.stopping = true;
@@ -1616,7 +1887,7 @@ class EngineManager extends EventEmitter {
     this._closeWs();
     const wasSystem = this.mode === 'system';
     let warning = null;
-    if (wasSystem) {
+    if (wasSystem && !keepSystemProxy) {
       try {
         const res = await disableSystemProxy(process.platform, this.backupFile, { force: true });
         if (!res.ok) warning = res.message;
@@ -1634,19 +1905,48 @@ class EngineManager extends EventEmitter {
     this.warning = warning || null;
     this.mode = null;
     this.apiPort = null;
+    this.socksPort = null;
     this.secret = null;
     this.startedAt = null;
     this.speed = { down: 0, up: 0 };
     this.stopping = false;
-    this.emit('state');
+    if (!this.restarting) {
+      this.emit('state');
+    }
     return this.statusInfo();
   }
 
   async restart(state) {
-    if (this.status !== 'running' && this.status !== 'starting') return false;
-    await this.stop();
-    await this.start(state);
-    return true;
+    if (this._restartPromise) {
+      return this._restartPromise.then(() => {
+        if (this.status !== 'running' && this.status !== 'starting') return false;
+        return this.restart(state);
+      });
+    }
+    if (this.status !== 'running' && this.status !== 'starting' && !this.restarting) return false;
+    const targetSettings = (state && state.settings) || {};
+    const targetMode = (targetSettings.coreType === 'xray' && targetSettings.mode === 'tun')
+      ? (capabilities().systemProxy ? 'system' : 'local')
+      : (targetSettings.mode || 'system');
+    const keepSystem = this.mode === 'system' && targetMode === 'system' && fs.existsSync(this.backupFile);
+
+    const execRestart = async () => {
+      this.restarting = true;
+      this.emit('state');
+      try {
+        await this.stop({ keepSystemProxy: keepSystem });
+        await this.start(state, { keepExistingSystemProxy: keepSystem });
+        return true;
+      } finally {
+        this.restarting = false;
+        this.emit('state');
+      }
+    };
+
+    this._restartPromise = execRestart().finally(() => {
+      this._restartPromise = null;
+    });
+    return this._restartPromise;
   }
 
   clearHistory() {
@@ -1658,15 +1958,21 @@ class EngineManager extends EventEmitter {
 
   diagnostics() {
     return {
+      coreType: this.coreType,
       binaryPath: this.binaryPath,
       binaryExists: fs.existsSync(this.binaryPath),
+      xrayBinaryPath: this.xrayBinaryPath,
+      xrayBinaryExists: fs.existsSync(this.xrayBinaryPath),
+      mihomoBinaryPath: this.mihomoBinaryPath,
+      mihomoBinaryExists: fs.existsSync(this.mihomoBinaryPath),
       platform: process.platform,
       arch: process.arch,
       status: this.status,
+      restarting: this.restarting,
       error: this.error,
       engineLogs: this.engineLogs.slice(-100),
       processLookupError: this.processLookup.lastError,
-      configPath: path.join(this.runtimeDir, 'config.json'),
+      configPath: path.join(this.runtimeDir, this.coreType === 'xray' ? 'xray-config.json' : (this.coreType === 'mihomo' ? 'mihomo-config.yaml' : 'config.json')),
     };
   }
 }

@@ -179,6 +179,32 @@ try {
     }
   }
 
+  const wantAllCores = rawArgs.includes('--all-cores');
+  const wantXray = wantAllCores || rawArgs.includes('--xray');
+  const wantMihomo = wantAllCores || rawArgs.includes('--mihomo');
+
+  if (wantXray) {
+    try {
+      const { installXray } = require('../src/tools.js');
+      process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
+      console.log('Downloading optional Xray-core...');
+      await installXray({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
+    } catch (err) {
+      console.warn(`Warning: Could not download optional Xray-core (${err.message}).`);
+    }
+  }
+
+  if (wantMihomo) {
+    try {
+      const { installMihomo } = require('../src/tools.js');
+      process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
+      console.log('Downloading optional Mihomo (Clash Meta)...');
+      await installMihomo({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
+    } catch (err) {
+      console.warn(`Warning: Could not download optional Mihomo (${err.message}).`);
+    }
+  }
+
   console.log(`sing-box ${VERSION} is ready in resources/bin/${key}`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

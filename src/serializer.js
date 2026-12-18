@@ -41,12 +41,29 @@ function outboundToShareLink(node) {
       if (ob.tls.server_name) params.set('sni', ob.tls.server_name);
       if (ob.tls.insecure) params.set('allowInsecure', '1');
       if (Array.isArray(ob.tls.alpn) && ob.tls.alpn.length) params.set('alpn', ob.tls.alpn.join(','));
-      if (ob.tls.utls && ob.tls.utls.enabled && ob.tls.utls.fingerprint) {
-        params.set('fp', ob.tls.utls.fingerprint);
+      if (ob.tls.utls && ob.tls.utls.fingerprint) {
+        if (ob.tls.utls.fingerprint === 'unsafe' || ob.tls.utls.enabled) {
+          params.set('fp', ob.tls.utls.fingerprint);
+        }
+      } else if (node.pattng && node.pattng.unsafeFingerprint) {
+        params.set('fp', 'unsafe');
       }
       if (isReality) {
         if (ob.tls.reality.public_key) params.set('pbk', ob.tls.reality.public_key);
         if (ob.tls.reality.short_id) params.set('sid', ob.tls.reality.short_id);
+      }
+    }
+    if (node.pattng && typeof node.pattng === 'object') {
+      if (Array.isArray(node.pattng.cipherSuites) && node.pattng.cipherSuites.length) {
+        params.set('cs', node.pattng.cipherSuites.join(':'));
+      }
+      if (node.pattng.finalMask) {
+        params.set('fm', typeof node.pattng.finalMask === 'string'
+          ? node.pattng.finalMask
+          : JSON.stringify(node.pattng.finalMask));
+      }
+      if (node.pattng.echConfig) {
+        params.set('ech', String(node.pattng.echConfig));
       }
     }
   };
@@ -175,6 +192,7 @@ function buildNodeFromEditor(payload) {
     detourNodeId: String(payload.detourNodeId || '').trim(),
     fragment: payload.fragment && typeof payload.fragment === 'object' ? payload.fragment : null,
     mux: payload.mux && typeof payload.mux === 'object' ? payload.mux : null,
+    ...(payload.pattng && typeof payload.pattng === 'object' ? { pattng: cleanObject(payload.pattng) } : {}),
   };
   const analysis = analyzeNode(candidate);
   const fatal = analysis.issues.find((i) => i.level === 'error');

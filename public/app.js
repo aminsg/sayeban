@@ -35,29 +35,304 @@
     lan: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>',
   };
 
-  const COUNTRY_MAP = {
-    iran: 'ir', ir: 'ir', germany: 'de', de: 'de', frankfurt: 'de', france: 'fr', fr: 'fr',
-    netherlands: 'nl', nl: 'nl', amsterdam: 'nl', usa: 'us', us: 'us', unitedstates: 'us',
-    uk: 'gb', gb: 'gb', london: 'gb', canada: 'ca', ca: 'ca', turkey: 'tr', tr: 'tr',
-    russia: 'ru', ru: 'ru', japan: 'jp', jp: 'jp', singapore: 'sg', sg: 'sg',
-    hongkong: 'hk', hk: 'hk', uae: 'ae', ae: 'ae', dubai: 'ae', switzerland: 'ch', ch: 'ch',
-    sweden: 'se', se: 'se', finland: 'fi', fi: 'fi', poland: 'pl', pl: 'pl', austria: 'at', at: 'at',
+  const COUNTRY_ALIASES = {
+    // Major VPN/VPS locations & Persian + English names + cities
+    iran: 'ir', ir: 'ir', پرشیا: 'ir', ایران: 'ir', tehran: 'ir', shiraz: 'ir', isfahan: 'ir', tabriz: 'ir', mashhad: 'ir',
+    germany: 'de', de: 'de', آلمان: 'de', deutschland: 'de', frankfurt: 'de', falkenstein: 'de', nuremberg: 'de', munich: 'de', berlin: 'de', hetzner: 'de',
+    france: 'fr', fr: 'fr', فرانسه: 'fr', paris: 'fr', marseille: 'fr', strasbourg: 'fr', roubaix: 'fr', gravelines: 'fr',
+    netherlands: 'nl', nl: 'nl', holland: 'nl', هلند: 'nl', amsterdam: 'nl', rotterdam: 'nl', naaldwijk: 'nl',
+    unitedstates: 'us', usa: 'us', us: 'us', america: 'us', آمریکا: 'us', امریکا: 'us', ایالاتمتحده: 'us',
+    ashburn: 'us', newyork: 'us', nyc: 'us', losangeles: 'us', miami: 'us', dallas: 'us', chicago: 'us', seattle: 'us', sanjose: 'us', santa: 'us', atlanta: 'us', phoenix: 'us', virginia: 'us', siliconvalley: 'us', buffalo: 'us',
+    unitedkingdom: 'gb', britain: 'gb', england: 'gb', uk: 'gb', gb: 'gb', انگلیس: 'gb', بریتانیا: 'gb', لندن: 'gb', london: 'gb', manchester: 'gb', coventry: 'gb',
+    canada: 'ca', ca: 'ca', کانادا: 'ca', toronto: 'ca', montreal: 'ca', beauharnois: 'ca', vancouver: 'ca',
+    turkey: 'tr', turkiye: 'tr', tr: 'tr', ترکیه: 'tr', istanbul: 'tr', ankara: 'tr', izmir: 'tr', استانبول: 'tr',
+    russia: 'ru', ru: 'ru', روسیه: 'ru', moscow: 'ru', petersburg: 'ru', مسکو: 'ru',
+    japan: 'jp', jp: 'jp', ژاپن: 'jp', tokyo: 'jp', osaka: 'jp', توکیو: 'jp',
+    singapore: 'sg', sg: 'sg', سنگاپور: 'sg',
+    hongkong: 'hk', hk: 'hk', هنگکنگ: 'hk',
+    uae: 'ae', emirates: 'ae', ae: 'ae', امارات: 'ae', دبی: 'ae', dubai: 'ae', fujairah: 'ae', abudhabi: 'ae',
+    switzerland: 'ch', ch: 'ch', سوئیس: 'ch', سوییس: 'ch', zurich: 'ch', geneva: 'ch', bern: 'ch',
+    sweden: 'se', se: 'se', سوئد: 'se', stockholm: 'se', malmo: 'se',
+    finland: 'fi', fi: 'fi', فنلاند: 'fi', helsinki: 'fi', tuusula: 'fi',
+    poland: 'pl', pl: 'pl', لهستان: 'pl', warsaw: 'pl', krakow: 'pl', gdansk: 'pl',
+    austria: 'at', اتریش: 'at', vienna: 'at',
+    italy: 'it', ایتالیا: 'it', milan: 'it', rome: 'it', palermo: 'it',
+    spain: 'es', اسپانیا: 'es', madrid: 'es', barcelona: 'es',
+    ukraine: 'ua', اوکراین: 'ua', kyiv: 'ua', kiev: 'ua', kharkiv: 'ua',
+    romania: 'ro', رومانی: 'ro', bucharest: 'ro',
+    bulgaria: 'bg', بلغارستان: 'bg', sofia: 'bg',
+    czech: 'cz', czechia: 'cz', چک: 'cz', prague: 'cz',
+    norway: 'no', نروژ: 'no', oslo: 'no', sandefjord: 'no',
+    denmark: 'dk', دانمارک: 'dk', copenhagen: 'dk',
+    belgium: 'be', بلژیک: 'be', brussels: 'be',
+    ireland: 'ie', ایرلند: 'ie', dublin: 'ie',
+    portugal: 'pt', پرتغال: 'pt', lisbon: 'pt',
+    greece: 'gr', یونان: 'gr', athens: 'gr',
+    brazil: 'br', برزیل: 'br', saopaulo: 'br',
+    india: 'in', هند: 'in', هندوستان: 'in', mumbai: 'in', bangalore: 'in', delhi: 'in', chennai: 'in', hyderabad: 'in',
+    korea: 'kr', southkorea: 'kr', کره: 'kr', کرهجنوبی: 'kr', seoul: 'kr',
+    taiwan: 'tw', تایوان: 'tw', taipei: 'tw',
+    australia: 'au', استرالیا: 'au', sydney: 'au', melbourne: 'au', perth: 'au',
+    armenia: 'am', ارمنستان: 'am', yerevan: 'am',
+    georgia: 'ge', گرجستان: 'ge', tbilisi: 'ge',
+    kazakhstan: 'kz', قزاقستان: 'kz', almaty: 'kz', astana: 'kz',
+    azerbaijan: 'az', آذربایجان: 'az', baku: 'az',
+    uzbekistan: 'uz', ازبکستان: 'uz', tashkent: 'uz',
+    latvia: 'lv', لتونی: 'lv', riga: 'lv',
+    estonia: 'ee', استونی: 'ee', tallinn: 'ee',
+    lithuania: 'lt', لیتوانی: 'lt', vilnius: 'lt', siauliai: 'lt',
+    moldova: 'md', مولداوی: 'md', chisinau: 'md',
+    luxembourg: 'lu', لوکزامبورگ: 'lu',
+    iceland: 'is', ایسلند: 'is', reykjavik: 'is',
+    hungary: 'hu', مجارستان: 'hu', budapest: 'hu',
+    serbia: 'rs', صربستان: 'rs', belgrade: 'rs',
+    croatia: 'hr', کرواسی: 'hr', zagreb: 'hr',
+    cyprus: 'cy', قبرس: 'cy', nicosia: 'cy', limassol: 'cy',
+    malaysia: 'my', مالزی: 'my', kualalumpur: 'my',
+    thailand: 'th', تایلند: 'th', bangkok: 'th',
+    indonesia: 'id', اندونزی: 'id', jakarta: 'id',
+    vietnam: 'vn', ویتنام: 'vn', hanoi: 'vn', hochiminh: 'vn',
+    philippines: 'ph', فیلیپین: 'ph', manila: 'ph',
+    mexico: 'mx', مکزیک: 'mx',
+    southafrica: 'za', آفریقایجنوبی: 'za', johannesburg: 'za', capetown: 'za',
+    iraq: 'iq', عراق: 'iq', baghdad: 'iq', erbil: 'iq',
+    qatar: 'qa', قطر: 'qa', doha: 'qa',
+    oman: 'om', عمان: 'om', muscat: 'om',
+    kuwait: 'kw', کویت: 'kw',
+    saudi: 'sa', saudiarabia: 'sa', عربستان: 'sa', riyadh: 'sa', jeddah: 'sa',
+    egypt: 'eg', مصر: 'eg', cairo: 'eg',
+    newzealand: 'nz', نیوزیلند: 'nz', auckland: 'nz',
+    china: 'cn', چین: 'cn', beijing: 'cn', shanghai: 'cn', shenzhen: 'cn',
+    israel: 'il', telaviv: 'il',
+    pakistan: 'pk', پاکستان: 'pk', karachi: 'pk', lahore: 'pk',
+    afghanistan: 'af', افغانستان: 'af', kabul: 'af',
+    bahrain: 'bh', بحرین: 'bh',
+    jordan: 'jo', اردن: 'jo',
+    lebanon: 'lb', لبنان: 'lb',
+    yemen: 'ye', یمن: 'ye',
+    syria: 'sy', سوریه: 'sy',
+    tunisia: 'tn', تونس: 'tn',
+    morocco: 'ma', مراکش: 'ma',
+    algeria: 'dz', الجزایر: 'dz',
+    nigeria: 'ng', نیجریه: 'ng', lagos: 'ng',
+    kenya: 'ke', کنیا: 'ke', nairobi: 'ke',
+    argentina: 'ar', آرژانتین: 'ar', buenosaires: 'ar',
+    chile: 'cl', شیلی: 'cl', santiago: 'cl',
+    colombia: 'co', کلمبیا: 'co', bogota: 'co',
+    peru: 'pe', پرو: 'pe', lima: 'pe',
+    slovakia: 'sk', اسلواکی: 'sk', bratislava: 'sk',
+    slovenia: 'si', اسلوونی: 'si', ljubljana: 'si',
+    belarus: 'by', بلاروس: 'by', minsk: 'by',
+    albania: 'al', آلبانی: 'al', tirana: 'al',
+    bosnia: 'ba', بوسنی: 'ba', sarajevo: 'ba',
+    macedonia: 'mk', مقدونیه: 'mk', skopje: 'mk',
+    malta: 'mt', مالت: 'mt',
+    tajikistan: 'tj', تاجیکستان: 'tj',
+    turkmenistan: 'tm', ترکمنستان: 'tm',
+    kyrgyzstan: 'kg', قرقیزستان: 'kg',
+    bangladesh: 'bd', بنگلادش: 'bd', dhaka: 'bd',
+    srilanka: 'lk', سریلانکا: 'lk', colombo: 'lk',
+    nepal: 'np', نپال: 'np',
+    cambodia: 'kh', کامبوج: 'kh',
+    myanmar: 'mm', میانمار: 'mm',
+    laos: 'la', لائوس: 'la',
+    macau: 'mo', ماکائو: 'mo',
+    mongolia: 'mn', مغولستان: 'mn',
+    panama: 'pa', پاناما: 'pa',
+    costarica: 'cr', کاستاریکا: 'cr',
+    ecuador: 'ec', اکوادور: 'ec',
+    uruguay: 'uy', اروگوئه: 'uy',
+    venezuela: 've', ونزوئلا: 've',
+    cuba: 'cu', کوبا: 'cu',
+    jamaica: 'jm', جامائیکا: 'jm',
+    europe: 'eu', اروپا: 'eu',
   };
+
+  const VALID_ISO_CODES = new Set([
+    'ad','ae','af','ag','ai','al','am','ao','aq','ar','as','at','au','aw','ax','az',
+    'ba','bb','bd','be','bf','bg','bh','bi','bj','bl','bm','bn','bo','bq','br','bs','bt','bv','bw','by','bz',
+    'ca','cc','cd','cf','cg','ch','ci','ck','cl','cm','cn','co','cr','cu','cv','cw','cx','cy','cz',
+    'de','dj','dk','dm','do','dz','ec','ee','eg','eh','er','es','et','eu',
+    'fi','fj','fk','fm','fo','fr','ga','gb','gd','ge','gf','gg','gh','gi','gl','gm','gn','gp','gq','gr','gs','gt','gu','gw','gy',
+    'hk','hm','hn','hr','ht','hu','id','ie','il','im','in','io','iq','ir','is','it',
+    'je','jm','jo','jp','ke','kg','kh','ki','km','kn','kp','kr','kw','ky','kz',
+    'la','lb','lc','li','lk','lr','ls','lt','lu','lv','ly',
+    'ma','mc','md','me','mf','mg','mh','mk','ml','mm','mn','mo','mp','mq','mr','ms','mt','mu','mv','mw','mx','my','mz',
+    'na','nc','ne','nf','ng','ni','nl','no','np','nr','nu','nz','om',
+    'pa','pe','pf','pg','ph','pk','pl','pm','pn','pr','ps','pt','pw','py','qa',
+    're','ro','rs','ru','rw','sa','sb','sc','sd','se','sg','sh','si','sj','sk','sl','sm','sn','so','sr','ss','st','sv','sx','sy','sz',
+    'tc','td','tf','tg','th','tj','tk','tl','tm','tn','to','tr','tt','tv','tw','tz',
+    'ua','ug','um','us','uy','uz','va','vc','ve','vg','vi','vn','vu','wf','ws','xk','ye','yt','za','zm','zw',
+  ]);
+  const AMBIGUOUS_ISO = new Set(['WS', 'IO', 'AI', 'TV', 'ID', 'HD', 'OP', 'IN', 'IS', 'IT', 'ME', 'MY', 'NO', 'SO', 'TO', 'AM', 'BY', 'DO', 'AT']);
 
   function countryCodeOfNode(node) {
     if (!node) return '';
-    const hay = `${node.name || ''} ${node.host || ''}`.toLowerCase();
-    for (const [k, v] of Object.entries(COUNTRY_MAP)) {
-      const re = new RegExp(`(^|[^a-z])${k}([^a-z]|$)`, 'i');
-      if (re.test(hay)) return v;
+    const rawName = String(node.name || '');
+    const rawHost = String(node.host || '');
+    const rawCombined = `${rawName} ${rawHost}`;
+
+    // 1) Unicode regional-indicator flag emojis (🇺🇸 - 🇿🇼)
+    const cp = Array.from(rawCombined);
+    for (let i = 0; i < cp.length - 1; i++) {
+      const a = cp[i].codePointAt(0);
+      const b = cp[i + 1].codePointAt(0);
+      if (a >= 0x1F1E6 && a <= 0x1F1FF && b >= 0x1F1E6 && b <= 0x1F1FF) {
+        const iso = String.fromCharCode(65 + (a - 0x1F1E6), 65 + (b - 0x1F1E6)).toLowerCase();
+        if (VALID_ISO_CODES.has(iso)) return iso === 'uk' ? 'gb' : iso;
+      }
     }
+
+    // 2) Country / city / Persian name matching
+    const compactHay = rawCombined.toLowerCase().replace(/[\u200c\s_.-]+/g, ' ');
+    const denseHay = compactHay.replace(/\s+/g, '');
+    for (const [k, v] of Object.entries(COUNTRY_ALIASES)) {
+      if (k.length <= 2 && /^[a-z]+$/.test(k)) continue;
+      if (/^[\u0600-\u06FF]+$/.test(k)) {
+        if (compactHay.includes(k) || denseHay.includes(k)) return v;
+      } else {
+        const re = new RegExp(`(^|[^a-z])${k}([^a-z]|$)`, 'i');
+        if (re.test(compactHay) || denseHay.includes(k)) return v;
+      }
+    }
+
+    // 3) Bracketed ISO code [DE], (US), |GB|, 【NL】
+    const brMatches = rawName.match(/[\[\(\|【]([A-Z]{2})[\]\)\|】]/g) || [];
+    for (const m of brMatches) {
+      const code = m.slice(1, 3).toLowerCase();
+      if (code === 'uk') return 'gb';
+      if (VALID_ISO_CODES.has(code)) return code;
+    }
+
+    // 4) Delimited uppercase ISO token (DE-01, FR_1, US Server) excluding ambiguous common words
+    const tokRe = /(?:^|[\s\-_|./])([A-Z]{2})(?=[\s\-_|./\d]|$)/g;
+    let m;
+    while ((m = tokRe.exec(rawName)) !== null) {
+      const upper = m[1];
+      if (upper === 'UK') return 'gb';
+      if (AMBIGUOUS_ISO.has(upper)) continue;
+      const lower = upper.toLowerCase();
+      if (VALID_ISO_CODES.has(lower)) return lower;
+    }
+
+    // 5) Host ccTLD fallback (server.example.de)
+    const tldMatch = rawHost.trim().match(/\.([a-z]{2})$/i);
+    if (tldMatch) {
+      const tld = tldMatch[1].toLowerCase();
+      if (tld === 'uk') return 'gb';
+      if (VALID_ISO_CODES.has(tld) && !AMBIGUOUS_ISO.has(tld.toUpperCase())) return tld;
+    }
+
     return '';
   }
 
   function flagImg(code, size = 18) {
-    if (!code || !/^[a-z]{2}$/i.test(code)) return '';
-    const cc = code.toLowerCase();
-    return `<img src="flags/${cc}.svg" alt="${cc}" width="${size}" height="${Math.round(size * 0.72)}" style="border-radius:3px;flex:none" onerror="this.style.display='none'">`;
+    if (!code) return '';
+    const cc = String(code).toLowerCase();
+    const safeCc = (cc === 'xx' || VALID_ISO_CODES.has(cc)) ? cc : 'xx';
+    return `<img src="flags/${safeCc}.svg" alt="${safeCc}" width="${size}" height="${Math.round(size * 0.72)}" style="border-radius:3px;flex:none" onerror="this.onerror=null;this.src='flags/xx.svg'">`;
+  }
+
+  const THEME_PRESETS = [
+    { id: 'midnight-teal', labelKey: 'settings.presetMidnightTeal', labelFa: 'نیمه‌شب فیروزه‌ای', labelEn: 'Midnight Teal', bg: '#050810', side: '#0b1220', card: '#11192b', accent: '#2dd4bf', light: false, surface: 'glass', density: 'normal', bgFx: 'subtle', sidebar: 'dock', radius: 'balanced', tagFa: 'شیشه‌ای مدرن', tagEn: 'Modern Glass' },
+    { id: 'obsidian-violet', labelKey: 'settings.presetObsidianViolet', labelFa: 'ابسیدین بنفش', labelEn: 'Obsidian Violet', bg: '#070511', side: '#110d22', card: '#1b1433', accent: '#a78bfa', light: false, surface: 'glass', density: 'normal', bgFx: 'aurora', sidebar: 'floating', radius: 'balanced', tagFa: 'نئون و شفق', tagEn: 'Aurora Neon' },
+    { id: 'emerald-cyber', labelKey: 'settings.presetEmeraldCyber', labelFa: 'سایبر زمردی', labelEn: 'Emerald Cyber', bg: '#030b08', side: '#061811', card: '#0b241a', accent: '#10b981', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'dock', radius: 'sharp', tagFa: 'شبکه ترمینال', tagEn: 'Cyber Grid' },
+    { id: 'amber-carbon', labelKey: 'settings.presetAmberCarbon', labelFa: 'کربن کهربایی', labelEn: 'Amber Carbon', bg: '#0d0a07', side: '#17120d', card: '#221a12', accent: '#f59e0b', light: false, surface: 'solid', density: 'normal', bgFx: 'subtle', sidebar: 'dock', radius: 'sharp', tagFa: 'بافت کربن', tagEn: 'Carbon Weave' },
+    { id: 'daylight-crisp', labelKey: 'settings.presetDaylightCrisp', labelFa: 'روز شفاف', labelEn: 'Daylight Crisp', bg: '#f1f5f9', side: '#ffffff', card: '#ffffff', accent: '#0d9488', light: true, surface: 'solid', density: 'normal', bgFx: 'subtle', sidebar: 'dock', radius: 'balanced', tagFa: 'روشن و شفاف', tagEn: 'Crisp Light' },
+    { id: 'aero-glass', labelKey: 'settings.presetAeroGlass', labelFa: 'آئرو گلس', labelEn: 'Aero Glass', bg: '#071324', side: 'rgba(15,28,52,0.75)', card: 'rgba(255,255,255,0.14)', accent: '#38bdf8', light: false, surface: 'glass', density: 'spacious', bgFx: 'aurora', sidebar: 'floating', radius: 'soft', tagFa: 'شیشه شناور', tagEn: 'Frosted Float' },
+    { id: 'paper-editorial', labelKey: 'settings.presetPaperEditorial', labelFa: 'کاغذ چاپی', labelEn: 'Paper Editorial', bg: '#f5f1e8', side: '#eee8da', card: '#fcfaf5', accent: '#b45309', light: true, surface: 'flat', density: 'spacious', bgFx: 'none', sidebar: 'minimal', radius: 'sharp', tagFa: 'تخت چاپی', tagEn: 'Flat Print' },
+    { id: 'bento-brutal', labelKey: 'settings.presetBentoBrutal', labelFa: 'بنتو بروتال', labelEn: 'Bento Brutal', bg: '#fffdf5', side: '#fde047', card: '#ffffff', accent: '#2563eb', light: true, surface: 'bordered', density: 'normal', bgFx: 'grid', sidebar: 'dock', radius: 'sharp', tagFa: 'سایه سخت و جسور', tagEn: 'Hard Shadow' },
+    { id: 'hud-command', labelKey: 'settings.presetHudCommand', labelFa: 'فرماندهی HUD', labelEn: 'HUD Command', bg: '#04090f', side: '#050d17', card: '#081829', accent: '#22d3ee', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'minimal', radius: 'sharp', tagFa: 'اسکن‌لاین تاکتیکی', tagEn: 'Tactical HUD' },
+    { id: 'nordic-soft', labelKey: 'settings.presetNordicSoft', labelFa: 'نوردیک آرام', labelEn: 'Nordic Soft', bg: '#1e2430', side: '#232a36', card: '#2e3646', accent: '#88c0d0', light: false, surface: 'solid', density: 'spacious', bgFx: 'aurora', sidebar: 'floating', radius: 'soft', tagFa: 'آرام و اسکاندیناوی', tagEn: 'Calm Studio' },
+    { id: 'synthwave-grid', labelFa: 'سینث‌ویو نئون', labelEn: 'Synthwave Grid', bg: '#120624', side: '#15072b', card: '#2d1152', accent: '#ff2a9d', light: false, surface: 'glass', density: 'normal', bgFx: 'grid', sidebar: 'floating', radius: 'balanced', tagFa: 'افق رترو نئون', tagEn: 'Retro Neon Horizon' },
+    { id: 'matrix-mono', labelFa: 'ماتریکس ترمینال', labelEn: 'Matrix Mono', bg: '#020804', side: '#030b05', card: '#0a1c0f', accent: '#00ff66', light: false, surface: 'bordered', density: 'compact', bgFx: 'none', sidebar: 'minimal', radius: 'sharp', tagFa: 'مانیتور فسفری CRT', tagEn: 'CRT Phosphor Terminal' },
+    { id: 'swiss-bauhaus', labelFa: 'سوئیس باوهاوس', labelEn: 'Swiss Bauhaus', bg: '#f4f1e8', side: '#111111', card: '#fffdf7', accent: '#dc2626', light: true, surface: 'bordered', density: 'normal', bgFx: 'none', sidebar: 'dock', radius: 'sharp', tagFa: 'گرافیک سوئیسی سخت', tagEn: 'Bold Graphic Ink' },
+    { id: 'royal-obsidian', labelFa: 'سلطنتی طلایی', labelEn: 'Royal Obsidian', bg: '#080706', side: '#0d0b09', card: '#1c1813', accent: '#d4af37', light: false, surface: 'solid', density: 'spacious', bgFx: 'subtle', sidebar: 'floating', radius: 'balanced', tagFa: 'مشکی مات و طلا', tagEn: 'Matte Black & Gold' },
+    { id: 'oceanic-depth', labelFa: 'اعماق اقیانوس', labelEn: 'Oceanic Depth', bg: '#03131d', side: '#04151f', card: '#0b2e42', accent: '#22d3ee', light: false, surface: 'glass', density: 'spacious', bgFx: 'aurora', sidebar: 'floating', radius: 'soft', tagFa: 'شفق زیرآبی عمیق', tagEn: 'Bioluminescent Abyss' },
+    { id: 'solarized-warm', labelFa: 'سولارایزد گرم', labelEn: 'Solarized Warm', bg: '#fdf6e3', side: '#e7e0c9', card: '#eee8d5', accent: '#b58900', light: true, surface: 'flat', density: 'normal', bgFx: 'none', sidebar: 'dock', radius: 'balanced', tagFa: 'پوست‌نوشته کلاسیک', tagEn: 'Warm Parchment' },
+    { id: 'sakura-mist', labelFa: 'ساکورا پاستلی', labelEn: 'Sakura Mist', bg: '#fff5f8', side: '#fff1f7', card: '#ffffff', accent: '#db2777', light: true, surface: 'glass', density: 'spacious', bgFx: 'aurora', sidebar: 'floating', radius: 'soft', tagFa: 'شکوفه ژاپنی نرم', tagEn: 'Soft Blossom Pastel' },
+    { id: 'blueprint-cad', labelFa: 'بلوپرینت معماری', labelEn: 'Blueprint CAD', bg: '#0c3b73', side: '#092c56', card: '#0e417e', accent: '#fde047', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'minimal', radius: 'sharp', tagFa: 'نقشه فنی خط‌چین', tagEn: 'Drafting Sheet' },
+    { id: 'clay-neumorph', labelFa: 'کِلی نیومورف', labelEn: 'Clay Neumorph', bg: '#e2e8f0', side: '#dfe6ef', card: '#e6ecf3', accent: '#4f46e5', light: true, surface: 'solid', density: 'spacious', bgFx: 'none', sidebar: 'floating', radius: 'soft', tagFa: 'برجسته سه‌بعدی نرم', tagEn: 'Soft 3D Pillowed' },
+    { id: 'stealth-oled', labelFa: 'مخفی OLED', labelEn: 'Stealth OLED', bg: '#000000', side: '#000000', card: '#0f0f0f', accent: '#e5e5e5', light: false, surface: 'flat', density: 'compact', bgFx: 'none', sidebar: 'minimal', radius: 'balanced', tagFa: 'سیاه مطلق کم‌مصرف', tagEn: 'Pure Pitch Black' },
+  ];
+
+  function themeLabel(pr) {
+    if (!pr) return '';
+    const lang = I18N.getLang();
+    if (pr.labelKey) {
+      const v = t(pr.labelKey);
+      if (v && v !== pr.labelKey) return v;
+    }
+    return lang === 'en' ? (pr.labelEn || pr.name || pr.id) : (pr.labelFa || pr.name || pr.id);
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return `rgba(45, 212, 191, ${alpha})`;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function getSavedThemePrefs() {
+    try {
+      const raw = localStorage.getItem('sayeban_theme_prefs');
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return null;
+  }
+
+  function findCustomTheme(presetId) {
+    if (!String(presetId || '').startsWith('custom:')) return null;
+    const cid = String(presetId).slice(7);
+    const list = (state && state.S && state.S.settings && state.S.settings.customThemes) || [];
+    return list.find((t) => t.id === cid) || null;
+  }
+
+  function normalizeThemePrefs(input) {
+    const p = input || {};
+    const ct = findCustomTheme(p.preset);
+    const basePresetId = ct ? (ct.basePreset || 'midnight-teal') : p.preset;
+    const presetObj = THEME_PRESETS.find((x) => x.id === basePresetId) || THEME_PRESETS[0];
+    const radius = ['sharp', 'balanced', 'soft'].includes(p.radius) ? p.radius : (presetObj.radius || 'balanced');
+    const fontScale = ['compact', 'normal', 'comfortable'].includes(p.fontScale) ? p.fontScale : 'normal';
+    const surface = ['glass', 'solid', 'bordered', 'flat'].includes(p.surface) ? p.surface : (presetObj.surface || 'glass');
+    const density = ['compact', 'normal', 'spacious'].includes(p.density) ? p.density : (presetObj.density || 'normal');
+    const bgFx = ['subtle', 'grid', 'aurora', 'none'].includes(p.bgFx) ? p.bgFx : (presetObj.bgFx || 'subtle');
+    const sidebar = ['dock', 'floating', 'minimal'].includes(p.sidebar) ? p.sidebar : (presetObj.sidebar || 'dock');
+    const accent = /^#[0-9a-f]{6}$/i.test(String(p.accent || '')) ? p.accent : presetObj.accent;
+    return { preset: ct ? `custom:${ct.id}` : presetObj.id, accent, radius, fontScale, surface, density, bgFx, sidebar };
+  }
+
+  function applyThemePrefs(prefs, persistServer = false) {
+    const norm = normalizeThemePrefs(prefs);
+    const ct = findCustomTheme(norm.preset);
+    const presetObj = THEME_PRESETS.find((x) => x.id === (ct ? ct.basePreset : norm.preset)) || THEME_PRESETS[0];
+    const root = document.documentElement;
+    root.setAttribute('data-theme', presetObj.id);
+    root.setAttribute('data-radius', norm.radius);
+    root.setAttribute('data-font-scale', norm.fontScale);
+    root.setAttribute('data-surface', norm.surface);
+    root.setAttribute('data-density', norm.density);
+    root.setAttribute('data-bgfx', norm.bgFx);
+    root.setAttribute('data-sidebar', norm.sidebar);
+    root.style.setProperty('--teal', norm.accent);
+    root.style.setProperty('--accent-soft', hexToRgba(norm.accent, presetObj.light ? 0.13 : 0.16));
+    root.style.setProperty('--border-glow', hexToRgba(norm.accent, 0.48));
+    const metaTheme = $('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', presetObj.bg);
+    const metaScheme = $('meta[name="color-scheme"]');
+    if (metaScheme) metaScheme.setAttribute('content', presetObj.light ? 'light' : 'dark');
+    if (!presetObj.light) {
+      try { localStorage.setItem('sayeban_last_dark_theme', norm.preset); } catch {}
+    }
+    try { localStorage.setItem('sayeban_theme_prefs', JSON.stringify(norm)); } catch {}
+    if (state.S && state.S.settings) state.S.settings.theme = norm;
+    if (persistServer && state.S) {
+      api('POST', '/api/settings', { settings: { theme: norm } }).catch(() => {});
+    }
+    return norm;
   }
 
   const state = {
@@ -94,7 +369,11 @@
     toolsInfo: null,
     workerBundle: null,
     frontingResults: null,
-    busy: { connect: false, dns: false, advPing: false, ip: false, warp: false, warpScan: false, cdnScan: false, tor: false, ruleSets: false, sni: false, bench: false, dpi: false, stego: false, rotateIp: false, canary: false, chaff: false, p2p: false, adaptTls: false, magicFree: false, freeHarvest: false, fronting: false },
+    realityScan: null,
+    friendPack: null,
+    offlineDrop: null,
+    mobileBundle: null,
+    busy: { connect: false, coreSwitch: false, unblocker: false, dns: false, advPing: false, ip: false, warp: false, warpInWarp: false, warpScan: false, cdnScan: false, tor: false, ruleSets: false, sni: false, bench: false, dpi: false, stego: false, rotateIp: false, canary: false, chaff: false, p2p: false, adaptTls: false, magicFree: false, freeHarvest: false, freeProxy: false, freeHealth: false, fronting: false, reality: false, friendPack: false, offlineDrop: false, autopilot: false, race: false, telegramDrop: false, sidecarInstall: null },
   };
 
   function formatBytes(bytes) {
@@ -183,12 +462,23 @@
 
     if ($('#brand-name')) $('#brand-name').textContent = t('brandName');
     if ($('#brand-sub')) $('#brand-sub').textContent = t('brandSub');
-    if ($('#brand-ver')) $('#brand-ver').textContent = t('versionTag');
+    if ($('#brand-ver')) $('#brand-ver').textContent = `v${(S && S.app && S.app.version) || '2.2.0'}`;
     if ($('#features-head')) $('#features-head').textContent = t('addedFeatures');
     if ($('#lbl-killswitch')) $('#lbl-killswitch').textContent = t('killSwitch');
     if ($('#lbl-gaming')) $('#lbl-gaming').textContent = t('gamingMode');
     if ($('#lbl-blackout')) $('#lbl-blackout').textContent = t('blackoutMode');
     if ($('#compact-btn-label')) $('#compact-btn-label').textContent = t('compactMode');
+    const tipBtn = $('#tooltip-mode-btn');
+    if (tipBtn && window.SayebanTooltips) {
+      const tm = window.SayebanTooltips.getMode();
+      tipBtn.dataset.mode = tm;
+      tipBtn.textContent = tm === 'off' ? '؟×' : (tm === 'medium' ? '؟•' : '؟');
+    }
+    const notifDot = $('#top-notif-dot');
+    if (notifDot) {
+      const nList = (S && S.settings && S.settings.notifications) || [];
+      notifDot.hidden = nList.length === 0;
+    }
     if ($('#lang-btn-fa')) $('#lang-btn-fa').classList.toggle('is-active', lang === 'fa');
     if ($('#lang-btn-en')) $('#lang-btn-en').classList.toggle('is-active', lang === 'en');
 
@@ -209,10 +499,12 @@
     if ($('#sidebar-blackout')) $('#sidebar-blackout').classList.toggle('is-on', boOn);
     if ($('#state-blackout')) $('#state-blackout').textContent = boOn ? t('active') : t('inactive');
 
+    if ($('#theme-quick-btn')) $('#theme-quick-btn').title = t('themeQuickTitle');
     const eng = (S && S.engine) || {};
     const engStatus = eng.status || 'stopped';
-    const up = engStatus === 'running';
-    const busy = engStatus === 'starting';
+    const isRestarting = Boolean(eng.restarting || state.busy.coreSwitch);
+    const up = engStatus === 'running' && !isRestarting;
+    const busy = engStatus === 'starting' || isRestarting;
 
     const chip = $('#engine-chip');
     if (chip) {
@@ -220,10 +512,19 @@
       chip.classList.toggle('is-busy', busy);
     }
     if ($('#engine-chip-text')) {
-      $('#engine-chip-text').textContent = up ? t('connected') : (busy ? t('connecting') : t('ready'));
+      $('#engine-chip-text').textContent = isRestarting ? t('restarting') : (up ? t('connected') : (busy ? t('connecting') : t('ready')));
     }
     if ($('#sidebar-engine-ver')) {
-      $('#sidebar-engine-ver').innerHTML = `${esc(t('engineLabel'))} <bdi class="ltr">${esc(eng.engineVersion || 'sing-box 1.14.9')}</bdi>`;
+      const coreLabel = eng.coreType === 'mihomo'
+        ? (eng.engineVersion || 'mihomo')
+        : eng.coreType === 'xray'
+          ? (eng.engineVersion || 'xray')
+          : eng.coreType === 'hysteria'
+            ? (eng.engineVersion || 'hysteria2')
+            : eng.coreType === 'gost'
+              ? (eng.engineVersion || 'gost v3')
+              : (eng.engineVersion || 'sing-box 1.14.9');
+      $('#sidebar-engine-ver').innerHTML = `${esc(t('engineLabel'))} <bdi class="ltr">${esc(coreLabel)}</bdi>`;
     }
 
     const topSt = $('#top-status');
@@ -232,7 +533,7 @@
       topSt.classList.toggle('is-busy', busy);
     }
     if ($('#top-status-text')) {
-      $('#top-status-text').textContent = up ? t('connected') : (busy ? t('connecting') : t('ready'));
+      $('#top-status-text').textContent = isRestarting ? t('restarting') : (up ? t('connected') : (busy ? t('connecting') : t('ready')));
     }
 
     const dnsBtn = $('#top-dns-btn');
@@ -292,6 +593,9 @@
       logRoute.options[3].textContent = t('logs.routeBlock');
     }
 
+    if ($('#pwa-install-label')) $('#pwa-install-label').textContent = t('mob.installBtn');
+    if ($('#offline-banner-text')) $('#offline-banner-text').textContent = t('mob.offlineBanner');
+
     renderNav();
   }
 
@@ -328,6 +632,26 @@
     $$('[data-nav]', nav).forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.nav));
     });
+
+    const mobNav = $('#mobile-bottom-nav');
+    if (mobNav) {
+      const mobItems = [
+        { id: 'dashboard', icon: 'dashboard', label: t('mob.navDash') },
+        { id: 'configs', icon: 'server', label: t('mob.navConfigs') },
+        { id: 'extensions', icon: 'extensions', label: t('mob.navFree') },
+        { id: 'logs', icon: 'connections', label: t('mob.navLogs') },
+        { id: 'settings', icon: 'sliders', label: t('mob.navMore') },
+      ];
+      mobNav.innerHTML = mobItems.map((it) => `
+        <button type="button" class="mob-nav-btn ${state.view === it.id ? 'is-active' : ''}" data-mob-nav="${it.id}">
+          ${ICONS[it.icon] || ''}
+          <span>${esc(it.label)}</span>
+        </button>
+      `).join('');
+      $$('[data-mob-nav]', mobNav).forEach((btn) => {
+        btn.addEventListener('click', () => switchView(btn.dataset.mobNav));
+      });
+    }
   }
 
   function switchView(view) {
@@ -342,6 +666,7 @@
     if (!S) return { label: t('dash.autoServer'), proto: 'AUTO', code: '', ping: null };
     const sel = S.selected || 'auto';
     if (sel === 'warp') return { label: t('dash.warpServer'), proto: 'WireGuard · WARP', code: '', ping: null };
+    if (sel === 'warp2') return { label: t('dash.warp2Server'), proto: 'WireGuard 2x · Warp-in-Warp', code: '', ping: null };
     if (sel === 'tor') return { label: t('dash.torServer'), proto: 'SOCKS5 · Tor Onion', code: '', ping: null };
     if (sel === 'psiphon') return { label: t('dash.psiphonServer'), proto: 'SOCKS5 · Psiphon', code: '', ping: null };
     if (sel === 'dnstt') return { label: t('dash.dnsttServer'), proto: 'DNS Tunnel · DNSTT', code: '', ping: null };
@@ -392,11 +717,14 @@
     const mode = settings.mode || 'system';
     const routingMode = S.routingMode || 'smart';
     const status = eng.status || 'stopped';
-    const isUp = status === 'running';
-    const isBusy = status === 'starting' || state.busy.connect;
+    const isRestarting = Boolean(eng.restarting || state.busy.coreSwitch);
+    const isUp = status === 'running' && !isRestarting;
+    const isBusy = status === 'starting' || isRestarting || state.busy.connect;
+    const coreType = ['xray', 'mihomo', 'hysteria', 'gost'].includes(settings.coreType) ? settings.coreType : 'sing-box';
     const activeInfo = getActiveNodeInfo();
     const nodes = sortedNodes(S.nodes || []);
     const hasWarp = Boolean(settings.warp && settings.warp.enabled && settings.warp.privateKey);
+    const hasWarp2 = Boolean(settings.warpInWarp && settings.warpInWarp.enabled && settings.warpInWarp.innerPrivateKey);
     const hasTor = Boolean(S.tor && S.tor.status === 'running');
     const sidecars = S.sidecars || {};
     const hasPsiphon = Boolean(sidecars.psiphon && sidecars.psiphon.status === 'running');
@@ -469,19 +797,71 @@
               </div>
               <div class="hero-summary">
                 <div class="hero-headline">
-                  <h2>${esc(isUp ? t('connected') : (isBusy ? t('connecting') : t('ready')))}</h2>
+                  <h2>${esc(isRestarting ? t('restarting') : (isUp ? t('connected') : (isBusy ? t('connecting') : t('ready'))))}</h2>
                   <p>${esc(isUp ? t('connectedHint') : t('readyHint'))}</p>
                 </div>
                 ${eng.error ? `<div class="hero-error">${esc(eng.error)}</div>` : ''}
-                ${eng.warning ? `<div class="hero-error" style="border-color:rgba(245,158,11,0.45);color:#fde68a;background:rgba(245,158,11,0.12)">${esc(eng.warning)}</div>` : ''}
-                ${eng.binaryExists === false ? `
+                ${eng.warning ? `<div class="hero-error" style="border-color:rgba(245,158,11,0.45);color:var(--warn-text);background:rgba(245,158,11,0.12)">${esc(eng.warning)}</div>` : ''}
+                ${coreType === 'sing-box' && eng.singboxBinaryExists === false ? `
                   <div class="hero-error">
                     <div>${esc(t('dash.engineMissing'))}</div>
                     <button type="button" class="btn primary small" id="dash-install-engine" style="margin-top:8px" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
-                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind !== 'install-tor') ? (S.installer.message || '...') : t('dash.engineInstall'))}
+                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-engine') ? (S.installer.message || '...') : t('dash.engineInstall'))}
                     </button>
                     ${(S.installer && S.installer.error && S.installer.kind === 'install-engine') ? `<div style="margin-top:6px">${esc(S.installer.error)}</div>` : ''}
                   </div>` : ''}
+                ${coreType === 'xray' && eng.xrayBinaryExists === false ? `
+                  <div class="hero-error">
+                    <div>${esc(t('dash.xrayMissing'))}</div>
+                    <button type="button" class="btn primary small" id="dash-install-xray" style="margin-top:8px" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-xray') ? (S.installer.message || '...') : t('dash.xrayInstall'))}
+                    </button>
+                    ${(S.installer && S.installer.error && S.installer.kind === 'install-xray') ? `<div style="margin-top:6px">${esc(S.installer.error)}</div>` : ''}
+                  </div>` : ''}
+                ${coreType === 'mihomo' && eng.mihomoBinaryExists === false ? `
+                  <div class="hero-error">
+                    <div>${esc(t('dash.mihomoMissing'))}</div>
+                    <button type="button" class="btn primary small" id="dash-install-mihomo" style="margin-top:8px" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-mihomo') ? (S.installer.message || '...') : t('dash.mihomoInstall'))}
+                    </button>
+                    ${(S.installer && S.installer.error && S.installer.kind === 'install-mihomo') ? `<div style="margin-top:6px">${esc(S.installer.error)}</div>` : ''}
+                  </div>` : ''}
+                ${coreType === 'hysteria' && eng.hysteriaBinaryExists === false ? `
+                  <div class="hero-error">
+                    <div>${esc(I18N.getLang() === 'en' ? 'Hysteria2 standalone binary is not installed yet.' : 'باینری هسته مستقل Hysteria2 نصب نیست.')}</div>
+                    <button type="button" class="btn primary small" id="dash-install-hysteria" style="margin-top:8px" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-hysteria') ? (S.installer.message || '...') : (I18N.getLang() === 'en' ? 'Install Hysteria2' : 'نصب Hysteria2'))}
+                    </button>
+                  </div>` : ''}
+                ${coreType === 'gost' && eng.gostBinaryExists === false ? `
+                  <div class="hero-error">
+                    <div>${esc(I18N.getLang() === 'en' ? 'GoST v3 binary is not installed yet.' : 'باینری هسته GoST v3 نصب نیست.')}</div>
+                    <button type="button" class="btn primary small" id="dash-install-gost" style="margin-top:8px" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                      ${ICONS.refresh} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-gost') ? (S.installer.message || '...') : (I18N.getLang() === 'en' ? 'Install GoST v3' : 'نصب GoST v3'))}
+                    </button>
+                  </div>` : ''}
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="caption">${esc(t('dash.coreActiveLabel'))}:</span>
+                    <div class="core-switch-bar" role="group" aria-label="Core Engine">
+                      <button type="button" class="core-switch-btn ltr ${coreType === 'sing-box' ? 'is-active' : ''}" data-core-switch="sing-box" ${state.busy.coreSwitch ? 'disabled' : ''}>sing-box</button>
+                      <button type="button" class="core-switch-btn ltr ${coreType === 'xray' ? 'is-active' : ''}" data-core-switch="xray" ${state.busy.coreSwitch ? 'disabled' : ''}>Xray-core</button>
+                      <button type="button" class="core-switch-btn ltr ${coreType === 'mihomo' ? 'is-active' : ''}" data-core-switch="mihomo" ${state.busy.coreSwitch ? 'disabled' : ''}>Mihomo</button>
+                      <button type="button" class="core-switch-btn ltr ${coreType === 'hysteria' ? 'is-active' : ''}" data-core-switch="hysteria" ${state.busy.coreSwitch ? 'disabled' : ''}>Hysteria2</button>
+                      <button type="button" class="core-switch-btn ltr ${coreType === 'gost' ? 'is-active' : ''}" data-core-switch="gost" ${state.busy.coreSwitch ? 'disabled' : ''}>GoST</button>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    ${eng.xrayBinaryExists === false && coreType !== 'xray' ? `
+                      <button type="button" class="btn ghost small" id="hero-install-xray" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                        ${ICONS.plus} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-xray') ? (S.installer.message || '...') : t('dash.xrayInstall'))}
+                      </button>` : ''}
+                    ${eng.mihomoBinaryExists === false && coreType !== 'mihomo' ? `
+                      <button type="button" class="btn ghost small" id="hero-install-mihomo" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
+                        ${ICONS.plus} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-mihomo') ? (S.installer.message || '...') : t('dash.mihomoInstall'))}
+                      </button>` : ''}
+                  </div>
+                </div>
                 <div class="server-switcher-box">
                   <div class="server-sw-info">
                     ${flagImg(activeInfo.code, 22) || `<span class="proto-tag">${esc((activeInfo.proto || 'AUTO').split(' ')[0])}</span>`}
@@ -489,6 +869,7 @@
                       <select class="server-sw-select" id="hero-server-select" aria-label="Active Server">
                         <option value="auto" ${S.selected === 'auto' ? 'selected' : ''}>⚡ ${esc(t('dash.autoServer'))}</option>
                         ${hasWarp ? `<option value="warp" ${S.selected === 'warp' ? 'selected' : ''}>☁ ${esc(t('dash.warpServer'))}</option>` : ''}
+                        ${hasWarp2 ? `<option value="warp2" ${S.selected === 'warp2' ? 'selected' : ''}>🛡 ${esc(t('dash.warp2Server'))}</option>` : ''}
                         ${hasTor ? `<option value="tor" ${S.selected === 'tor' ? 'selected' : ''}>🧅 ${esc(t('dash.torServer'))}</option>` : ''}
                         ${hasPsiphon ? `<option value="psiphon" ${S.selected === 'psiphon' ? 'selected' : ''}>🌐 ${esc(t('dash.psiphonServer'))}</option>` : ''}
                         ${hasDnstt ? `<option value="dnstt" ${S.selected === 'dnstt' ? 'selected' : ''}>🛰 ${esc(t('dash.dnsttServer'))}</option>` : ''}
@@ -510,7 +891,7 @@
                   </div>
                   <div class="server-sw-metrics">
                     <svg class="spark-ping" viewBox="0 0 60 22" aria-hidden="true">
-                      <polyline fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" points="2,16 12,13 22,17 34,8 46,11 58,5"/>
+                      <polyline fill="none" stroke="var(--teal)" stroke-width="1.8" stroke-linecap="round" points="2,16 12,13 22,17 34,8 46,11 58,5"/>
                     </svg>
                     <span class="ping-pill ltr">${esc(pingText)}</span>
                     <button type="button" class="icon-btn" id="hero-ping-one" title="${esc(t('dash.switchServer'))}">${ICONS.refresh}</button>
@@ -564,9 +945,14 @@
               <button type="button" class="btn primary" id="dash-magic-free" ${state.busy.magicFree ? 'disabled' : ''}>
                 ${ICONS.zap} ${esc(state.busy.magicFree ? t('dash.magicFreeWorking') : t('dash.magicFreeBtn'))}
               </button>
+              <button type="button" class="btn ghost" id="dash-race-btn" ${state.busy.race ? 'disabled' : ''} title="${esc(t('dash.raceHint'))}">
+                ${ICONS.route} ${esc(state.busy.race ? t('dash.raceBusy') : t('dash.raceBtn'))}
+              </button>
               <span class="caption">${fmtNum(S.freeFeedsCount || 3)} ${esc(I18N.getLang() === 'en' ? 'curated free feeds + WARP + Fragment' : 'منبع رایگان معتبر + WARP + ضدسانسور خودکار')}</span>
             </div>
           </section>
+
+          ${renderUnblockerCardHtml('dash')}
 
           <section class="card">
             <div class="card-head-row">
@@ -587,25 +973,153 @@
                   <span>${esc(t('dash.activeProtoLabel'))}: <strong class="ltr">${esc(activeInfo.proto)}</strong></span>
                 </div>
               </div>
-              <div class="radar-wrap" aria-hidden="true">
-                <svg class="radar-svg" viewBox="0 0 160 160">
-                  <defs>
-                    <radialGradient id="radarBg" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stop-color="rgba(45,212,191,0.22)"/>
-                      <stop offset="100%" stop-color="rgba(15,23,42,0.05)"/>
-                    </radialGradient>
-                  </defs>
-                  <circle cx="80" cy="80" r="68" fill="url(#radarBg)" stroke="rgba(56,189,248,0.28)" stroke-width="1"/>
-                  <circle cx="80" cy="80" r="46" fill="none" stroke="rgba(56,189,248,0.18)" stroke-dasharray="3 3"/>
-                  <circle cx="80" cy="80" r="24" fill="none" stroke="rgba(45,212,191,0.28)"/>
-                  <line x1="12" y1="80" x2="148" y2="80" stroke="rgba(56,189,248,0.14)"/>
-                  <line x1="80" y1="12" x2="80" y2="148" stroke="rgba(56,189,248,0.14)"/>
-                  <path class="radar-sweep" d="M80,80 L80,12 A68,68 0 0,1 136,44 Z" fill="rgba(45,212,191,0.22)"/>
-                  <circle cx="80" cy="80" r="4" fill="#2dd4bf"/>
-                  <circle cx="106" cy="54" r="3" fill="#38bdf8"/>
-                  <circle cx="54" cy="98" r="2.5" fill="#818cf8"/>
-                </svg>
+              <div class="radar-wrap ${isUp ? 'is-live' : 'is-idle'}" style="--radar-dur:${isUp ? Math.max(1.8, Math.min(5.5, 4.8 - ((Number(eng.speed?.down || 0) + Number(eng.speed?.up || 0)) / 500000))).toFixed(2) : '5'}s">
+                ${(() => {
+                  const combined = [...state.logs.active, ...state.logs.history.slice(0, 80)];
+                  const seenHost = new Map();
+                  let cntProxy = 0; let cntDirect = 0; let cntBlock = 0;
+                  for (const it of combined) {
+                    const rt = String((it && it.route && it.route.type) || (it && it.status === 'blocked' ? 'block' : '') || '').toLowerCase();
+                    if (rt === 'block' || it.status === 'blocked') cntBlock++;
+                    else if (rt === 'direct') cntDirect++;
+                    else cntProxy++;
+                    const host = (it && it.host) || '';
+                    if (!host || host === 'نامشخص') continue;
+                    const prev = seenHost.get(host);
+                    const bytes = Number((it.download || 0) + (it.upload || 0));
+                    if (!prev) seenHost.set(host, { item: it, host, bytes, route: rt || 'proxy', active: it.status === 'active' });
+                    else { prev.bytes += bytes; if (it.status === 'active') prev.active = true; }
+                  }
+                  const entries = Array.from(seenHost.values()).slice(0, 14);
+                  const blips = entries.map((e) => {
+                    let hash = 0;
+                    for (let i = 0; i < e.host.length; i++) hash = ((hash << 5) - hash + e.host.charCodeAt(i)) | 0;
+                    const angle = (Math.abs(hash) % 360) * (Math.PI / 180);
+                    const dist = e.active ? 22 + (Math.abs(hash >> 3) % 18) : (e.route === 'block' ? 54 + (Math.abs(hash >> 5) % 10) : 38 + (Math.abs(hash >> 4) % 20));
+                    const cx = (80 + Math.cos(angle) * dist).toFixed(1);
+                    const cy = (80 + Math.sin(angle) * dist).toFixed(1);
+                    const color = e.route === 'block' ? '#f43f5e' : (e.route === 'direct' ? '#38bdf8' : '#2dd4bf');
+                    const r = Math.max(2.6, Math.min(6, 2.6 + Math.log10(Math.max(1, e.bytes / 1024))));
+                    const tip = `${e.host} · ${e.item.process || 'system'} · ${e.route.toUpperCase()} · ${formatBytes(e.bytes)}${e.active ? ' (LIVE)' : ''}`;
+                    return `<circle class="radar-blip" cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" style="color:${color}" opacity="${e.active ? '1' : '0.78'}" data-tip="${esc(tip)}"/>`;
+                  }).join('');
+                  const totalShown = state.logs.active.length;
+                  const statusLabel = isUp
+                    ? (totalShown > 0 ? `${fmtNum(totalShown)} فعال` : (I18N.getLang() === 'en' ? 'Monitoring' : 'در حال پایش'))
+                    : (I18N.getLang() === 'en' ? 'Idle' : 'متوقف');
+                  return `
+                    <svg class="radar-svg" viewBox="0 0 160 160" role="img" aria-label="Traffic Radar">
+                      <defs>
+                        <radialGradient id="radarBg" cx="50%" cy="50%" r="50%">
+                          <stop offset="0%" stop-color="${isUp ? 'rgba(45,212,191,0.20)' : 'rgba(148,163,184,0.08)'}"/>
+                          <stop offset="100%" stop-color="rgba(15,23,42,0.04)"/>
+                        </radialGradient>
+                      </defs>
+                      <circle cx="80" cy="80" r="68" fill="url(#radarBg)" stroke="${isUp ? 'rgba(56,189,248,0.34)' : 'rgba(148,163,184,0.22)'}" stroke-width="1"/>
+                      <circle cx="80" cy="80" r="46" fill="none" stroke="rgba(56,189,248,0.18)" stroke-dasharray="3 3"/>
+                      <circle cx="80" cy="80" r="24" fill="none" stroke="${isUp ? 'rgba(45,212,191,0.32)' : 'rgba(148,163,184,0.18)'}"/>
+                      <line x1="12" y1="80" x2="148" y2="80" stroke="rgba(56,189,248,0.14)"/>
+                      <line x1="80" y1="12" x2="80" y2="148" stroke="rgba(56,189,248,0.14)"/>
+                      <path class="radar-sweep" d="M80,80 L80,12 A68,68 0 0,1 136,44 Z" fill="rgba(45,212,191,0.24)"/>
+                      <circle cx="80" cy="80" r="4" fill="${isUp ? '#2dd4bf' : '#64748b'}" data-tip="${esc(I18N.getLang() === 'en' ? `Core: ${statusLabel} · Proxy ${cntProxy} / Direct ${cntDirect} / Block ${cntBlock}` : `وضعیت: ${statusLabel} · پروکسی ${fmtNum(cntProxy)} / مستقیم ${fmtNum(cntDirect)} / مسدود ${fmtNum(cntBlock)}`)}"/>
+                      ${blips}
+                    </svg>
+                    <span class="radar-status-tag">${esc(statusLabel)}</span>
+                  `;
+                })()}
               </div>
+            </div>
+            <div class="radar-legend">
+              ${(() => {
+                const allLogs = [...state.logs.active, ...state.logs.history.slice(0, 80)];
+                let p = 0; let d = 0; let b = 0;
+                for (const it of allLogs) {
+                  const rt = String((it && it.route && it.route.type) || '').toLowerCase();
+                  if (rt === 'block' || it.status === 'blocked') b++;
+                  else if (rt === 'direct') d++;
+                  else p++;
+                }
+                return `
+                  <span><i style="background:#2dd4bf"></i>${esc(I18N.getLang() === 'en' ? 'Proxy' : 'پروکسی')}: <strong class="ltr">${fmtNum(p)}</strong></span>
+                  <span><i style="background:#38bdf8"></i>${esc(I18N.getLang() === 'en' ? 'Direct' : 'مستقیم')}: <strong class="ltr">${fmtNum(d)}</strong></span>
+                  <span><i style="background:#f43f5e"></i>${esc(I18N.getLang() === 'en' ? 'Blocked' : 'مسدود')}: <strong class="ltr">${fmtNum(b)}</strong></span>
+                  <span><i style="background:#a78bfa"></i>${esc(I18N.getLang() === 'en' ? 'Active' : 'فعال')}: <strong class="ltr">${fmtNum(activeConns)}</strong></span>
+                `;
+              })()}
+            </div>
+            <div class="flow-graph-wrap">
+              ${(() => {
+                const lang = I18N.getLang();
+                const allLogs = [...state.logs.active, ...state.logs.history.slice(0, 60)];
+                const appBytes = new Map();
+                const routeBytes = { proxy: 0, direct: 0, block: 0 };
+                const destBytes = new Map();
+                for (const it of allLogs) {
+                  const vol = Math.max(1, Number((it && it.download) || 0) + Number((it && it.upload) || 0));
+                  const appName = String((it && (it.process || it.app)) || 'System').slice(0, 14);
+                  appBytes.set(appName, (appBytes.get(appName) || 0) + vol);
+                  const rt = String((it && it.route && it.route.type) || (it && it.status === 'blocked' ? 'block' : '') || 'proxy').toLowerCase();
+                  if (rt === 'block') routeBytes.block += vol;
+                  else if (rt === 'direct') routeBytes.direct += vol;
+                  else routeBytes.proxy += vol;
+                  const host = String((it && it.host) || '').trim();
+                  if (host && host !== 'نامشخص') destBytes.set(host.slice(0, 18), (destBytes.get(host.slice(0, 18)) || 0) + vol);
+                }
+                const topApps = Array.from(appBytes.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+                const topDests = Array.from(destBytes.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+                const coreLabel = String(settings.coreType || 'sing-box').toUpperCase();
+                const srvLabel = String(activeInfo.name || 'Proxy').slice(0, 15);
+                const totalVol = Math.max(1, routeBytes.proxy + routeBytes.direct + routeBytes.block);
+                const strokeW = (v) => Math.max(1.2, Math.min(4.8, 1.2 + (v / totalVol) * 3.8)).toFixed(2);
+                const appYs = [30, 74, 118];
+                const rtMeta = [
+                  { id: 'proxy', label: srvLabel, color: '#2dd4bf', y: 30, vol: routeBytes.proxy },
+                  { id: 'direct', label: lang === 'en' ? 'Direct' : 'مستقیم', color: '#38bdf8', y: 74, vol: routeBytes.direct },
+                  { id: 'block', label: lang === 'en' ? 'Blocked' : 'مسدود', color: '#f43f5e', y: 118, vol: routeBytes.block },
+                ];
+                return `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                    <strong style="font-size:11.5px">${esc(lang === 'en' ? 'Live Traffic Flow Path' : 'نمودار جریان زنده ترافیک')}</strong>
+                    <span class="caption ltr" style="margin:0">${allLogs.length ? `${esc(coreLabel)} · ${fmtNum(allLogs.length)} flows` : (lang === 'en' ? 'Waiting for live traffic…' : 'در انتظار ترافیک زنده…')}</span>
+                  </div>
+                  ${allLogs.length === 0 ? `<div class="caption" style="margin:6px 0;text-align:center">${esc(lang === 'en' ? 'No recorded flows yet. Connect and browse to visualize real paths.' : 'هنوز مسیری ثبت نشده است؛ پس از اتصال و مرور، مسیر واقعی ترافیک اینجا ترسیم می‌شود.')}</div>` : `
+                    <svg class="flow-svg" viewBox="0 0 640 148" role="img" aria-label="Traffic Flow Graph">
+                      ${topApps.map(([name, vol], idx) => {
+                        const y = appYs[idx];
+                        return `
+                          <path d="M126,${y} C185,${y} 185,74 238,74" fill="none" stroke="#818cf8" stroke-opacity="0.62" stroke-width="${strokeW(vol)}" class="${isUp ? 'flow-edge-anim' : ''}" data-tip="${esc(`${name} → ${coreLabel} · ${formatBytes(vol)}`)}"/>
+                          <g class="flow-node" data-tip="${esc(`${name} · ${formatBytes(vol)}`)}">
+                            <rect x="8" y="${y - 14}" width="118" height="28" rx="7" fill="var(--surface-2)" stroke="rgba(129,140,248,0.45)"/>
+                            <text x="67" y="${y + 4}" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="600">${esc(name)}</text>
+                          </g>
+                        `;
+                      }).join('')}
+                      <g class="flow-node" data-tip="${esc(`${coreLabel} · ${isUp ? 'ONLINE' : 'IDLE'}`)}">
+                        <rect x="238" y="54" width="98" height="40" rx="9" fill="var(--accent-soft)" stroke="var(--teal)" stroke-width="1.5"/>
+                        <text x="287" y="71" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="800">${esc(coreLabel)}</text>
+                        <text x="287" y="85" text-anchor="middle" fill="var(--teal)" font-size="9">${isUp ? 'ACTIVE' : 'IDLE'}</text>
+                      </g>
+                      ${rtMeta.map((rm) => `
+                        <path d="M336,74 C382,74 382,${rm.y} 420,${rm.y}" fill="none" stroke="${rm.color}" stroke-opacity="${rm.vol ? '0.78' : '0.2'}" stroke-width="${rm.vol ? strokeW(rm.vol) : '1'}" class="${isUp && rm.vol ? 'flow-edge-anim' : ''}" data-tip="${esc(`${rm.label} · ${formatBytes(rm.vol)}`)}"/>
+                        <g class="flow-node" data-tip="${esc(`${rm.label} · ${formatBytes(rm.vol)}`)}">
+                          <rect x="420" y="${rm.y - 14}" width="92" height="28" rx="7" fill="var(--surface-2)" stroke="${rm.color}" stroke-opacity="${rm.vol ? '0.7' : '0.25'}"/>
+                          <text x="466" y="${rm.y + 4}" text-anchor="middle" fill="var(--text)" font-size="10" font-weight="700">${esc(rm.label)}</text>
+                        </g>
+                      `).join('')}
+                      ${topDests.map(([host, vol], idx) => {
+                        const y = appYs[idx];
+                        return `
+                          <path d="M512,30 C530,30 530,${y} 546,${y}" fill="none" stroke="#2dd4bf" stroke-opacity="0.45" stroke-width="${strokeW(vol)}"/>
+                          <g class="flow-node" data-tip="${esc(`${host} · ${formatBytes(vol)}`)}">
+                            <rect x="546" y="${y - 13}" width="88" height="26" rx="6" fill="var(--surface)" stroke="rgba(45,212,191,0.35)"/>
+                            <text x="590" y="${y + 4}" text-anchor="middle" fill="var(--text-dim)" font-size="9.5">${esc(host)}</text>
+                          </g>
+                        `;
+                      }).join('')}
+                    </svg>
+                  `}
+                `;
+              })()}
             </div>
           </section>
 
@@ -679,6 +1193,27 @@
 
     $('#hero-power-btn', root)?.addEventListener('click', toggleConnection);
     $('#dash-install-engine', root)?.addEventListener('click', () => runInstall('install-engine'));
+    $('#dash-install-xray', root)?.addEventListener('click', () => runInstall('install-xray'));
+    $('#hero-install-xray', root)?.addEventListener('click', () => runInstall('install-xray'));
+    $('#dash-install-mihomo', root)?.addEventListener('click', () => runInstall('install-mihomo'));
+    $('#hero-install-mihomo', root)?.addEventListener('click', () => runInstall('install-mihomo'));
+    $('#dash-install-hysteria', root)?.addEventListener('click', () => runInstall('install-hysteria'));
+    $('#dash-install-gost', root)?.addEventListener('click', () => runInstall('install-gost'));
+    $$('[data-core-switch]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        const nextCore = b.dataset.coreSwitch;
+        if (!nextCore || nextCore === coreType) return;
+        state.busy.coreSwitch = true;
+        syncChrome();
+        renderDashboard();
+        try {
+          await api('POST', '/api/settings', { settings: { coreType: nextCore } });
+          toast(`${t('settings.coreType')}: ${nextCore}`, 'ok');
+        } catch (err) { toast(err.message, 'err'); }
+        finally { state.busy.coreSwitch = false; syncChrome(); renderDashboard(); }
+      });
+    });
+    bindUnblockerCard(root, 'dash', renderDashboard);
     $('#hero-server-select', root)?.addEventListener('change', async (e) => {
       try {
         await api('POST', '/api/select', { id: e.target.value });
@@ -699,6 +1234,20 @@
         toast(err.message, 'err');
       } finally {
         state.busy.magicFree = false;
+        renderDashboard();
+      }
+    });
+    $('#dash-race-btn', root)?.addEventListener('click', async () => {
+      state.busy.race = true;
+      renderDashboard();
+      try {
+        const res = await api('POST', '/api/connect/race', { connect: true });
+        const win = res.winner ? `${res.winner.label}${res.winner.ms != null ? ` (${res.winner.ms}ms)` : ''}` : t('common.success');
+        toast(win, 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.race = false;
         renderDashboard();
       }
     });
@@ -812,6 +1361,7 @@
                 nodes: state.S.nodes || [],
                 hasWarp: Boolean(state.S.settings && state.S.settings.warp && state.S.settings.warp.enabled),
                 hasTor: Boolean(state.S.tor && state.S.tor.status === 'running'),
+                hasPsiphon: Boolean(state.S.sidecars && state.S.sidecars.psiphon && state.S.sidecars.psiphon.status === 'running'),
                 onSave: async (payload, nodeId) => {
                   await api('PUT', `/api/nodes/${nodeId}`, payload);
                   toast(t('common.success'), 'ok');
@@ -972,6 +1522,7 @@
     const engDelays = (S.engine && S.engine.delays) || {};
     const hasWarp = Boolean(S.settings && S.settings.warp && S.settings.warp.enabled && S.settings.warp.privateKey);
     const hasTor = Boolean(S.tor && S.tor.status === 'running');
+    const hasPsiphon = Boolean(S.sidecars && S.sidecars.psiphon && S.sidecars.psiphon.status === 'running');
     const q = state.configFilter.query.trim().toLowerCase();
 
     const filtered = allNodes.filter((n) => {
@@ -1005,23 +1556,25 @@
     const selCount = state.selectedNodes.size;
 
     const circuitBreakers = (S.engine && S.engine.circuitBreakers) || {};
+    const warpDetourId = (S.settings && S.settings.warp && S.settings.warp.detourNodeId) || '';
 
     const nodeCardHtml = (n) => {
       const r = results[n.id] || {};
       const ms = engDelays[n.id] || r.realDelay || r.tcp || null;
       const isSelected = S.selected === n.id;
       const isChecked = state.selectedNodes.has(n.id);
+      const isWarpHost = warpDetourId === n.id;
       const cb = circuitBreakers[n.id];
       const pingClass = ms == null ? '' : (ms < 220 ? 'is-good' : ms < 550 ? 'is-mid' : 'is-bad');
       const detourName = n.detourNodeId
-        ? (n.detourNodeId === 'warp' ? 'WARP' : n.detourNodeId === 'tor' ? 'Tor' : ((allNodes.find((x) => x.id === n.detourNodeId) || {}).name || n.detourNodeId))
+        ? ({ warp: 'WARP', warp2: 'WARP 2x', tor: 'Tor', psiphon: 'Psiphon', dnstt: 'DNSTT', i2p: 'I2P', icmp: 'ICMP' }[n.detourNodeId] || ((allNodes.find((x) => x.id === n.detourNodeId) || {}).name || n.detourNodeId))
         : '';
 
       return `
         <div class="node-row ${isSelected ? 'is-selected' : ''} ${n.pinned ? 'is-pinned' : ''}" data-node-id="${esc(n.id)}">
           <div class="node-main">
             <input type="checkbox" class="node-chk" data-chk="${esc(n.id)}" ${isChecked ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--teal)">
-            ${flagImg(countryCodeOfNode(n), 20)}
+            ${flagImg(countryCodeOfNode(n) || 'xx', 20)}
             <span class="proto-tag">${esc(n.protocol)}</span>
             <div class="node-meta">
               <div class="node-title">
@@ -1029,12 +1582,34 @@
                 ${n.quarantine ? `<span class="badge-warn">${esc(t('configs.quarantinedBadge'))}</span>` : ''}
                 ${cb && cb.open ? `<span class="badge-danger" title="${esc(cb.reason || '')}">${esc(t('configs.circuitOpenBadge'))}</span>` : ''}
                 ${r.throttled ? `<span class="badge-warn">${esc(t('configs.throttledBadge'))}${r.decayRatio ? ` (${r.decayRatio}%)` : ''}</span>` : ''}
+                ${r.googleCheck ? (() => {
+                  const gc = r.googleCheck;
+                  const cls = gc.verdict === 'ok' ? 'ok' : (gc.verdict === 'partial' ? 'warn' : 'bad');
+                  const lbl = gc.verdict === 'ok' ? 'Gemini ✓' : (gc.verdict === 'blocked_403' ? '403' : (gc.verdict === 'geo_blocked' ? 'Geo' : (gc.verdict === 'captcha' ? 'Captcha' : `${gc.okCount}/${gc.total}`)));
+                  return `<span class="google-badge ${cls} ltr" title="${esc(gc.summaryFa || '')}">${esc(lbl)}</span>`;
+                })() : ''}
+                ${isWarpHost ? `<span class="badge-ok">☁ ${esc(t('ext.warpChainActive'))}</span>` : ''}
                 ${detourName ? `<span class="nav-badge" style="font-size:10px">${esc(t('configs.chainTag'))} ${esc(detourName)}</span>` : ''}
               </div>
               <div class="node-sub">
                 <span class="ltr">${esc(maskHost(n.host))}:${esc(n.port)}</span>
                 ${n.outbound && n.outbound.transport ? `<span class="ltr">${esc(n.outbound.transport.type.toUpperCase())}</span>` : ''}
                 ${n.outbound && n.outbound.tls && n.outbound.tls.enabled ? `<span class="ltr">${n.outbound.tls.reality ? 'REALITY' : 'TLS'}</span>` : ''}
+                ${(() => {
+                  const hist = (state.S && state.S.settings && state.S.settings.nodeHistory && state.S.settings.nodeHistory[n.id]) || [];
+                  if (!hist.length) return '';
+                  const okCount = hist.filter((x) => x && x.ok).length;
+                  const score = Math.round((okCount / hist.length) * 100);
+                  const pts = hist.slice(-16);
+                  const maxMs = Math.max(120, ...pts.map((x) => Number(x && x.ms) || 0));
+                  const poly = pts.map((x, i) => {
+                    const px = pts.length === 1 ? 28 : Math.round((i / (pts.length - 1)) * 56);
+                    const py = (x && x.ok && x.ms) ? Math.max(2, Math.min(16, 16 - Math.round((x.ms / maxMs) * 13))) : 16;
+                    return `${px},${py}`;
+                  }).join(' ');
+                  const col = score >= 80 ? 'var(--green)' : (score >= 50 ? 'var(--amber)' : 'var(--red)');
+                  return `<span class="stability-spark ltr" title="24h stability: ${score}% (${hist.length} samples)"><svg class="spark-svg" viewBox="0 0 58 18" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="1.6" stroke-linecap="round" points="${poly}"/></svg>${score}%</span>`;
+                })()}
               </div>
             </div>
           </div>
@@ -1045,7 +1620,11 @@
             <button type="button" class="btn small ${isSelected ? 'primary' : 'ghost'}" data-act="select" data-id="${esc(n.id)}">
               ${esc(isSelected ? t('configs.selectedNode') : t('configs.connectNode'))}
             </button>
+            <button type="button" class="btn small ${isWarpHost ? 'primary' : 'ghost'}" data-act="warp-over" data-id="${esc(n.id)}" title="${esc(t('ext.warpChainHint'))}">
+              ☁ ${esc(t('ext.warpChainBtn'))}
+            </button>
             <button type="button" class="icon-btn ${n.pinned ? 'is-pinned' : ''}" data-act="pin" data-id="${esc(n.id)}" title="${esc(n.pinned ? t('configs.unpin') : t('configs.pin'))}">${ICONS.pin}</button>
+            <button type="button" class="icon-btn" data-act="check-google" data-id="${esc(n.id)}" title="${esc(I18N.getLang() === 'en' ? 'Check Google / Gemini 403' : 'تست دسترسی گوگل و جمینای (403)')}">G</button>
             <button type="button" class="icon-btn" data-act="fp-audit" data-id="${esc(n.id)}" title="Fingerprint Drift Guard">${ICONS.shield}</button>
             <button type="button" class="icon-btn" data-act="adapt-tls" data-id="${esc(n.id)}" title="${esc(t('configs.adaptTlsBtn'))}">${ICONS.route}</button>
             <button type="button" class="icon-btn ${n.spa && n.spa.enabled ? 'is-pinned' : ''}" data-act="spa" data-id="${esc(n.id)}" title="${esc(t('configs.spaBtn'))}">${ICONS.extensions}</button>
@@ -1053,6 +1632,7 @@
             <button type="button" class="icon-btn" data-act="cdn" data-id="${esc(n.id)}" title="${esc(t('configs.cleanIpBtn'))}">${ICONS.zap}</button>
             <button type="button" class="icon-btn" data-act="qr" data-id="${esc(n.id)}" title="${esc(t('configs.qrCode'))}">${ICONS.qr}</button>
             <button type="button" class="icon-btn" data-act="copy" data-id="${esc(n.id)}" title="${esc(t('configs.copyLink'))}">${ICONS.copy}</button>
+            <button type="button" class="icon-btn" data-act="offline-test" data-id="${esc(n.id)}" title="${esc(I18N.getLang() === 'en' ? 'Offline test (without VPN)' : 'تست بدون اتصال به VPN (شبیه v2rayN)')}">${ICONS.activity || ICONS.zap}</button>
             <button type="button" class="icon-btn" data-act="ping" data-id="${esc(n.id)}" title="${esc(t('configs.pingOne'))}">${ICONS.refresh}</button>
             <button type="button" class="icon-btn is-danger" data-act="del" data-id="${esc(n.id)}" title="${esc(t('configs.deleteOne'))}">${ICONS.trash}</button>
           </div>
@@ -1066,6 +1646,9 @@
           <button type="button" class="btn primary small" id="cfg-new-btn">${ICONS.plus} ${esc(t('configs.newConfig'))}</button>
           <button type="button" class="btn ghost small" id="cfg-paste-btn">${ICONS.plus} ${esc(t('configs.addLink'))}</button>
           <button type="button" class="btn ghost small" id="cfg-test-tcp">${ICONS.zap} ${esc(t('configs.testAllTcp'))}</button>
+          <button type="button" class="btn ghost small" id="cfg-test-offline" ${state.busy.offlineTest ? 'disabled' : ''}>${ICONS.shield} ${esc(I18N.getLang() === 'en' ? 'Offline Test (No VPN)' : 'تست بدون VPN')}</button>
+          <button type="button" class="btn ghost small" id="cfg-check-google" ${state.busy.googleCheck ? 'disabled' : ''}>${ICONS.globe} ${esc(state.busy.googleCheck ? (I18N.getLang() === 'en' ? 'Checking...' : 'در حال بررسی...') : (I18N.getLang() === 'en' ? 'Google/Gemini 403' : 'تست گوگل/جمینای 403'))}</button>
+          <button type="button" class="btn ghost small" id="cfg-npv-btn">${ICONS.copy} ${esc(I18N.getLang() === 'en' ? 'NPV / NPVT / NPVS' : 'فایل NPV / NPVT')}</button>
           <button type="button" class="btn ghost small" id="cfg-cdn-scan">${ICONS.globe} ${esc(t('configs.cleanIpBtn'))}</button>
           <button type="button" class="btn ghost small" id="cfg-rotate-ip" ${state.busy.rotateIp ? 'disabled' : ''}>${ICONS.refresh} ${esc(t('configs.rotateIpBtn'))}</button>
           <button type="button" class="btn ghost small" id="cfg-dedupe">${esc(t('configs.dedupe'))}</button>
@@ -1123,6 +1706,7 @@
         nodes: allNodes,
         hasWarp,
         hasTor,
+        hasPsiphon,
         onSave: async (payload, nodeId) => {
           if (nodeId) {
             await api('PUT', `/api/nodes/${nodeId}`, payload);
@@ -1172,6 +1756,29 @@
     $('#cfg-test-tcp', root)?.addEventListener('click', async () => {
       try { await api('POST', '/api/test/tcp', {}); toast(t('common.success'), 'ok'); } catch (err) { toast(err.message, 'err'); }
     });
+    $('#cfg-test-offline', root)?.addEventListener('click', async () => {
+      if (!allNodes.length) return;
+      state.busy.offlineTest = true;
+      renderConfigs();
+      const targetList = state.selectedNodes.size
+        ? allNodes.filter((n) => state.selectedNodes.has(n.id))
+        : filtered.slice(0, 12);
+      let okCount = 0;
+      try {
+        for (const n of targetList) {
+          try {
+            const res = await api('POST', `/api/nodes/${n.id}/offline-test`, { realDelay: true });
+            if (res && res.result && (res.result.tcp != null || res.result.realDelay != null)) okCount++;
+          } catch {}
+        }
+        toast(I18N.getLang() === 'en' ? `Offline test done: ${okCount}/${targetList.length} reachable` : `تست بدون VPN انجام شد: ${fmtNum(okCount)} از ${fmtNum(targetList.length)} سرور در دسترس`, okCount ? 'ok' : 'info');
+      } finally {
+        state.busy.offlineTest = false;
+        renderConfigs();
+      }
+    });
+    $('#cfg-check-google', root)?.addEventListener('click', () => runGoogleAiCheck(''));
+    $('#cfg-npv-btn', root)?.addEventListener('click', openNpvModal);
     $('#cfg-dedupe', root)?.addEventListener('click', async () => {
       try {
         const res = await api('POST', '/api/nodes/dedupe', {});
@@ -1227,6 +1834,11 @@
           if (act === 'select') {
             await api('POST', '/api/select', { id });
             renderConfigs();
+          } else if (act === 'warp-over') {
+            const enableChain = warpDetourId !== id;
+            await api('POST', '/api/warp/chain', { nodeId: id, enabled: enableChain, selectWarp: enableChain });
+            toast(t('common.success'), 'ok');
+            renderConfigs();
           } else if (act === 'pin') {
             await api('PUT', `/api/nodes/${id}/meta`, { pinned: !node.pinned });
             renderConfigs();
@@ -1253,6 +1865,19 @@
             openQrModal(node);
           } else if (act === 'copy') {
             copyText(node.raw || JSON.stringify(node.outbound));
+          } else if (act === 'offline-test') {
+            toast(I18N.getLang() === 'en' ? `Testing ${node.name} without VPN...` : `در حال تست بدون VPN برای «${node.name}»...`, 'info');
+            const res = await api('POST', `/api/nodes/${id}/offline-test`, { realDelay: true });
+            const r = (res && res.result) || {};
+            const parts = [];
+            if (r.tcp != null) parts.push(`TCP: ${fmtNum(r.tcp)}ms`);
+            if (r.tls != null) parts.push(`TLS: ${fmtNum(r.tls)}ms`);
+            if (r.realDelay != null) parts.push(`Delay (${r.core || 'core'}): ${fmtNum(r.realDelay)}ms`);
+            if (!parts.length && r.error) parts.push(r.error);
+            toast(`${node.name} — ${parts.join(' · ') || 'No response'}`, r.ok || r.tcp != null ? 'ok' : 'err');
+            renderConfigs();
+          } else if (act === 'check-google') {
+            await runGoogleAiCheck(id);
           } else if (act === 'ping') {
             await api('POST', '/api/test/tcp', { ids: [id] });
             renderConfigs();
@@ -1938,17 +2563,67 @@
         if (state.view === 'rules') renderRules();
       }).catch(() => {});
     }
+    if (!state.rulePresets) {
+      api('GET', '/api/rules/presets').then((r) => {
+        state.rulePresets = r.presets || [];
+        if (state.view === 'rules') renderRules();
+      }).catch(() => {});
+    }
     const sets = state.ruleSetsStatus || [];
+    const rulePresets = state.rulePresets || [];
+    const splitDns = (state.S.settings && state.S.settings.splitDns) || {};
+    const lang = I18N.getLang();
     root.innerHTML = `
       <div class="grid-2">
         <section class="card">
-          <div class="card-head-row"><h3 class="card-title">${ICONS.route} ${esc(t('rules.title'))}</h3></div>
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.route} ${esc(t('rules.title'))}</h3>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn ghost small" id="rl-export-json">${ICONS.copy} ${esc(lang === 'en' ? 'Export JSON' : 'خروجی JSON')}</button>
+              <label class="btn ghost small" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+                ${ICONS.plus} ${esc(lang === 'en' ? 'Import JSON' : 'ورود JSON')}
+                <input type="file" id="rl-import-json" accept=".json" hidden>
+              </label>
+            </div>
+          </div>
+          ${rulePresets.length ? `
+            <div style="margin-bottom:12px">
+              <div class="caption" style="margin-bottom:6px">${esc(lang === 'en' ? 'Quick rule presets (one click):' : 'قالب‌های آماده مسیریابی (یک کلیک):')}</div>
+              <div class="rule-preset-grid">
+                ${rulePresets.map((pr) => `
+                  <button type="button" class="rule-preset-chip" data-rl-preset="${esc(pr.id)}" title="${esc(pr.domains.slice(0, 6).join(', '))}">
+                    <strong>${esc(lang === 'en' ? pr.nameEn : pr.nameFa)}</strong>
+                    <small class="ltr">${esc(pr.action.toUpperCase())} · ${fmtNum(pr.domains.length)}</small>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
           <label class="check-row"><input type="checkbox" id="rl-iran" ${R.iranDirect ? 'checked' : ''}><span>${esc(t('rules.iranDirect'))}</span></label>
           <label class="check-row"><input type="checkbox" id="rl-ads" ${R.adBlock ? 'checked' : ''}><span>${esc(t('rules.adBlock'))}</span></label>
           <label class="field"><span>${esc(t('rules.directDomains'))}</span><textarea class="input ltr" id="rl-direct" rows="4">${esc((R.directDomains || []).join('\n'))}</textarea></label>
           <label class="field"><span>${esc(t('rules.proxyDomains'))}</span><textarea class="input ltr" id="rl-proxy" rows="4">${esc((R.proxyDomains || []).join('\n'))}</textarea></label>
           <label class="field"><span>${esc(t('rules.blockDomains'))}</span><textarea class="input ltr" id="rl-block" rows="3">${esc((R.blockDomains || []).join('\n'))}</textarea></label>
           <button type="button" class="btn primary" id="rl-save">${esc(t('common.save'))}</button>
+
+          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-soft)">
+            <div class="card-head-row" style="margin-bottom:8px">
+              <strong style="font-size:12.5px">${esc(lang === 'en' ? 'Split-DNS Profiles (3 Cores)' : 'پروفایل Split-DNS (سازگار با هر ۳ هسته)')}</strong>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">
+              <label class="check-row" style="margin:0"><input type="checkbox" id="sdns-enabled" ${splitDns.enabled ? 'checked' : ''}><span>${esc(lang === 'en' ? 'Enable Split-DNS' : 'فعال‌سازی Split-DNS')}</span></label>
+              <label class="check-row" style="margin:0"><input type="checkbox" id="sdns-cache" ${splitDns.cacheEnabled !== false ? 'checked' : ''}><span>${esc(lang === 'en' ? 'DNS Cache' : 'حافظه کش DNS')}</span></label>
+            </div>
+            <div class="ed-grid">
+              <label class="field"><span>${esc(lang === 'en' ? 'Domestic / Iran DNS' : 'DNS داخلی (ایران)')}</span><input class="input ltr" id="sdns-domestic" value="${esc(splitDns.domesticDns || '178.22.122.100')}"></label>
+              <label class="field"><span>${esc(lang === 'en' ? 'Default Remote DNS' : 'DNS پیش‌فرض خارجی')}</span><input class="input ltr" id="sdns-default" value="${esc(splitDns.defaultDns || '1.1.1.1')}"></label>
+              <label class="field"><span>${esc(lang === 'en' ? 'AI DNS' : 'DNS سرویس‌های AI')}</span><input class="input ltr" id="sdns-ai" value="${esc(splitDns.aiDns || '1.1.1.1')}"></label>
+              <label class="field"><span>${esc(lang === 'en' ? 'Streaming DNS' : 'DNS استریم')}</span><input class="input ltr" id="sdns-streaming" value="${esc(splitDns.streamingDns || '8.8.8.8')}"></label>
+              <label class="field"><span>${esc(lang === 'en' ? 'Work DNS' : 'DNS کاری')}</span><input class="input ltr" id="sdns-work" value="${esc(splitDns.workDns || '9.9.9.9')}"></label>
+              <label class="field"><span>${esc(lang === 'en' ? 'Work Domains' : 'دامنه‌های کاری')}</span><input class="input ltr" id="sdns-work-domains" value="${esc((splitDns.workDomains || []).join(', '))}" placeholder="corp.example.com, gitlab.com"></label>
+            </div>
+            <button type="button" class="btn ghost small" id="sdns-save">${ICONS.shield} ${esc(lang === 'en' ? 'Save Split-DNS' : 'ذخیره Split-DNS')}</button>
+          </div>
 
           <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-soft)">
             <div class="card-head-row" style="margin-bottom:8px">
@@ -2046,6 +2721,56 @@
           blockDomains: $('#rl-block', root).value,
         });
         toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $$('[data-rl-preset]', root).forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await api('POST', '/api/rules/apply-preset', { id: btn.dataset.rlPreset });
+          if (res.state) state.S = res.state;
+          toast(lang === 'en' ? `Preset applied: ${res.preset.nameEn}` : `قالب «${res.preset.nameFa}» اعمال شد`, 'ok');
+          renderRules();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+    });
+    $('#rl-export-json', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('GET', '/api/rules/export');
+        const blob = new Blob([JSON.stringify(res.data || res, null, 2)], { type: 'application/json;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `sayeban-rules-v${(state.S.app && state.S.app.version) || '2.0.0'}.json`;
+        a.click();
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#rl-import-json', root)?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        const data = JSON.parse(raw);
+        const res = await api('POST', '/api/rules/import', { data });
+        if (res.state) state.S = res.state;
+        toast(t('common.success'), 'ok');
+        renderRules();
+      } catch (err) { toast(err.message || 'Invalid JSON', 'err'); }
+      finally { e.target.value = ''; }
+    });
+    $('#sdns-save', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/pro/split-dns', {
+          enabled: $('#sdns-enabled', root).checked,
+          cacheEnabled: $('#sdns-cache', root).checked,
+          domesticDns: $('#sdns-domestic', root).value.trim(),
+          defaultDns: $('#sdns-default', root).value.trim(),
+          aiDns: $('#sdns-ai', root).value.trim(),
+          streamingDns: $('#sdns-streaming', root).value.trim(),
+          workDns: $('#sdns-work', root).value.trim(),
+          workDomains: $('#sdns-work-domains', root).value.split(/[,\n]+/).map((s) => s.trim()).filter(Boolean),
+        });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? 'Split-DNS saved' : 'تنظیمات Split-DNS ذخیره و اعمال شد', 'ok');
       } catch (err) { toast(err.message, 'err'); }
     });
     $('#flow-save', root)?.addEventListener('click', async () => {
@@ -2193,6 +2918,8 @@
           <input class="input ltr" id="dpi-sni" style="flex:1;min-width:200px" value="${esc(defDpiSni)}" placeholder="${esc(t('diag.dpiSniPlaceholder'))}">
           <button type="button" class="btn primary small" id="dpi-run-apply" ${state.busy.dpi ? 'disabled' : ''}>${ICONS.zap} ${esc(t('diag.dpiRun'))}</button>
           <button type="button" class="btn ghost small" id="dpi-run-only" ${state.busy.dpi ? 'disabled' : ''}>${esc(t('diag.dpiRunOnly'))}</button>
+          <button type="button" class="btn ghost small" id="geo-isp-capture-btn">${ICONS.plus} ${esc(t('diag.geoIspCapture'))}</button>
+          <button type="button" class="btn ghost small" id="geo-isp-apply-btn">${ICONS.shield} ${esc(t('diag.geoIspApply'))}</button>
         </div>
         ${state.dpiProbe ? `
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center">
@@ -2306,6 +3033,45 @@
         `;
       })()}
 
+      <section class="card" style="margin-bottom:16px">
+        <div class="card-head-row">
+          <h3 class="card-title">${ICONS.shield} ${esc(t('diag.realityTitle'))}</h3>
+          <button type="button" class="btn primary small" id="real-scan-btn" ${state.busy.reality ? 'disabled' : ''}>
+            ${ICONS.zap} ${esc(state.busy.reality ? t('diag.realityScanning') : t('diag.realityScan'))}
+          </button>
+        </div>
+        <p class="caption" style="margin-top:0">${esc(t('diag.realitySub'))}</p>
+        <div class="ed-grid" style="margin-bottom:10px">
+          <label class="field">
+            <span>${esc(t('diag.realityCandidates'))}</span>
+            <input class="input ltr" id="real-cands" value="${esc(state.realityCandsInput || 'www.microsoft.com, www.apple.com, addons.mozilla.org, dl.google.com, speed.cloudflare.com, yahoo.com')}">
+          </label>
+          <label class="field">
+            <span>${esc(t('diag.realityApplyNode'))}</span>
+            <div style="display:flex;gap:8px">
+              <select class="input" id="real-node">
+                <option value="">—</option>
+                ${(S.nodes || []).map((n) => `<option value="${esc(n.id)}" ${S.selected === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn ghost small" id="real-apply-btn" ${state.busy.reality ? 'disabled' : ''}>${esc(t('diag.realityApplyBtn'))}</button>
+            </div>
+          </label>
+        </div>
+        <label class="check-row" style="margin-bottom:10px">
+          <input type="checkbox" id="real-apply-dest">
+          <span>${esc(t('diag.realityApplyDest'))}</span>
+        </label>
+        ${Array.isArray(state.realityScan) && state.realityScan.length ? `
+          <div class="dest-chips">
+            ${state.realityScan.map((r) => `
+              <button type="button" class="dest-chip ltr" data-use-reality-sni="${esc(r.sni)}" style="cursor:pointer;${r.realityReady ? 'border-color:rgba(45,212,191,0.55)' : ''}">
+                ${r.realityReady ? '✓' : '✕'} ${esc(r.sni)} · ${r.ok ? `${fmtNum(r.ms)}ms` : 'fail'}${r.alpn ? ` · ${esc(r.alpn)}` : ''}${r.protocol ? ` · ${esc(r.protocol)}` : ''}
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      </section>
+
       ${renderAdvisorCardHtml()}
     `;
     $('#dg-tcp', root)?.addEventListener('click', () => api('POST', '/api/test/tcp', {}).catch((e) => toast(e.message, 'err')));
@@ -2344,6 +3110,20 @@
     };
     $('#dpi-run-apply', root)?.addEventListener('click', () => runDpiProbe(true));
     $('#dpi-run-only', root)?.addEventListener('click', () => runDpiProbe(false));
+    $('#geo-isp-capture-btn', root)?.addEventListener('click', async () => {
+      try {
+        const r = await api('POST', '/api/geo-isp/capture', {});
+        toast(`${t('common.success')} (${(r.profile && r.profile.networkKey) || ''})`, 'ok');
+        renderDiagnostics();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#geo-isp-apply-btn', root)?.addEventListener('click', async () => {
+      try {
+        const r = await api('POST', '/api/geo-isp/apply', {});
+        toast(r.applied ? t('common.success') : (r.reason || t('common.error')), r.applied ? 'ok' : 'info');
+        renderDiagnostics();
+      } catch (err) { toast(err.message, 'err'); }
+    });
     $$('[data-apply-dpi-prof]', root).forEach((b) => {
       b.addEventListener('click', async () => {
         try {
@@ -2378,7 +3158,47 @@
         renderDiagnostics();
       } catch (err) { toast(err.message, 'err'); }
     });
+    const parseRealCands = () => ($('#real-cands', root)?.value || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    $('#real-scan-btn', root)?.addEventListener('click', async () => {
+      state.realityCandsInput = $('#real-cands', root)?.value || '';
+      state.busy.reality = true;
+      renderDiagnostics();
+      try {
+        const res = await api('POST', '/api/tools/reality-scan', { candidates: parseRealCands() });
+        state.realityScan = res.results || [];
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.reality = false; renderDiagnostics(); }
+    });
+    const applyRealitySni = async (explicitSni) => {
+      const nodeId = $('#real-node', root)?.value || '';
+      if (!nodeId) { toast(t('diag.realityApplyNode'), 'err'); return; }
+      state.realityCandsInput = $('#real-cands', root)?.value || '';
+      state.busy.reality = true;
+      renderDiagnostics();
+      try {
+        const res = await api('POST', '/api/tools/reality-scan', {
+          candidates: parseRealCands(),
+          applyNodeId: nodeId,
+          applyDest: Boolean($('#real-apply-dest', root)?.checked),
+          sni: explicitSni || undefined,
+        });
+        state.realityScan = res.results || state.realityScan || [];
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.reality = false; renderDiagnostics(); }
+    };
+    $('#real-apply-btn', root)?.addEventListener('click', () => applyRealitySni(null));
+    $$('[data-use-reality-sni]', root).forEach((b) => {
+      b.addEventListener('click', () => applyRealitySni(b.dataset.useRealitySni));
+    });
     bindAdvisorHandlers(root);
+    if (window.SayebanProLab && typeof window.SayebanProLab.renderProLab === 'function') {
+      window.SayebanProLab.renderProLab(root, { api, toast, getState: () => state.S, openChangelog: openChangelogModal });
+    }
   }
 
   /* ------------------------------- Logs View ------------------------------- */
@@ -2481,6 +3301,101 @@
     }
   }
 
+  function renderUnblockerCardHtml(prefix = 'dash') {
+    const S = state.S || {};
+    const ub = S.unblocker || {};
+    const cfg = (S.settings && S.settings.dpiUnblocker) || {};
+    const running = ub.status === 'running';
+    const preset = ub.preset || cfg.preset || 'balanced';
+    const doh = ub.dohServer || cfg.dohServer || '1.1.1.1';
+    const port = ub.port || cfg.port || 2089;
+    const setSys = cfg.setSystemProxy !== undefined ? Boolean(cfg.setSystemProxy) : Boolean(ub.systemProxyEnabled);
+    const hosts = Array.isArray(ub.lastHosts) ? ub.lastHosts : [];
+    const spanAttr = prefix === 'ext' ? 'ed-span2" style="grid-column:1 / -1' : '';
+    return `
+      <section class="card unblocker-card ${spanAttr ? 'ed-span2' : ''}" ${prefix === 'ext' ? 'style="grid-column:1 / -1"' : ''}>
+        <div class="card-head-row">
+          <h3 class="card-title">${ICONS.globe} ${esc(t('unblocker.title'))}</h3>
+          <span class="top-live-badge ${running ? 'is-up' : ''}"><i></i><span>${esc(running ? `${t('unblocker.statusRunning')} :${port}` : t('unblocker.statusStopped'))}</span></span>
+        </div>
+        <p class="caption" style="margin-top:0">${esc(t('unblocker.sub'))}</p>
+        <div class="ed-grid" style="margin-bottom:8px">
+          <label class="field">
+            <span>${esc(t('unblocker.presetLabel'))}</span>
+            <select class="input" id="${prefix}-ub-preset">
+              <option value="balanced" ${preset === 'balanced' ? 'selected' : ''}>${esc(t('unblocker.presetBalanced'))}</option>
+              <option value="aggressive" ${preset === 'aggressive' ? 'selected' : ''}>${esc(t('unblocker.presetAggressive'))}</option>
+              <option value="ultra_split" ${preset === 'ultra_split' ? 'selected' : ''}>${esc(t('unblocker.presetUltra'))}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>${esc(t('unblocker.dohLabel'))}</span>
+            <select class="input ltr" id="${prefix}-ub-doh">
+              <option value="1.1.1.1" ${doh === '1.1.1.1' ? 'selected' : ''}>Cloudflare DoH (1.1.1.1)</option>
+              <option value="8.8.8.8" ${doh === '8.8.8.8' ? 'selected' : ''}>Google DoH (8.8.8.8)</option>
+              <option value="9.9.9.9" ${doh === '9.9.9.9' ? 'selected' : ''}>Quad9 DoH (9.9.9.9)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>${esc(t('unblocker.portLabel'))}</span>
+            <input class="input ltr" type="number" min="1024" max="65535" id="${prefix}-ub-port" value="${esc(port)}">
+          </label>
+          <div class="field" style="justify-content:flex-end">
+            <label class="check-row" style="margin:0">
+              <input type="checkbox" id="${prefix}-ub-sysproxy" ${setSys ? 'checked' : ''}>
+              <span>${esc(t('unblocker.sysProxyChk'))}</span>
+            </label>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <button type="button" class="btn ${running ? 'danger-ghost' : 'primary'} small" id="${prefix}-ub-toggle" ${state.busy.unblocker ? 'disabled' : ''}>
+            ${ICONS.power} ${esc(running ? t('unblocker.stopBtn') : t('unblocker.startBtn'))}
+          </button>
+          <button type="button" class="btn ghost small ltr" id="${prefix}-ub-copy">${ICONS.copy} 127.0.0.1:${esc(port)}</button>
+          <span class="ping-badge ltr">${esc(t('unblocker.statsConns'))}: ${fmtNum(ub.connectionsTotal || 0)} / ${fmtNum(ub.activeConnections || 0)}</span>
+          <span class="ping-badge ltr">${esc(t('unblocker.statsTraffic'))}: ${esc(formatBytes(ub.bytesTransferred || 0))}</span>
+        </div>
+        ${ub.error ? `<div class="hero-error" style="margin-top:8px">${esc(ub.error)}</div>` : ''}
+        ${ub.warning ? `<div class="caption" style="color:var(--warn-text);margin-top:6px">${esc(ub.warning)}</div>` : ''}
+        ${hosts.length ? `
+          <div style="margin-top:10px">
+            <span class="caption" style="display:block;margin-bottom:4px">${esc(t('unblocker.recentHosts'))}:</span>
+            <div class="dest-chips">
+              ${hosts.slice(0, 6).map((h) => `<span class="dest-chip ltr">${esc(h)}</span>`).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </section>
+    `;
+  }
+
+  function bindUnblockerCard(root, prefix, rerenderFn) {
+    $(`#${prefix}-ub-copy`, root)?.addEventListener('click', () => {
+      const p = Number($(`#${prefix}-ub-port`, root)?.value || 2089);
+      copyText(`127.0.0.1:${p}`);
+    });
+    $(`#${prefix}-ub-toggle`, root)?.addEventListener('click', async () => {
+      const S = state.S || {};
+      const running = Boolean(S.unblocker && S.unblocker.status === 'running');
+      state.busy.unblocker = true;
+      rerenderFn();
+      try {
+        if (running) {
+          await api('POST', '/api/unblocker/stop', {});
+        } else {
+          await api('POST', '/api/unblocker/start', {
+            preset: $(`#${prefix}-ub-preset`, root)?.value || 'balanced',
+            dohServer: $(`#${prefix}-ub-doh`, root)?.value || '1.1.1.1',
+            port: Number($(`#${prefix}-ub-port`, root)?.value || 2089),
+            setSystemProxy: Boolean($(`#${prefix}-ub-sysproxy`, root)?.checked),
+          });
+        }
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.unblocker = false; rerenderFn(); }
+    });
+  }
+
   /* ---------------------- Extensions View (WARP, Tor, Lock) ---------------- */
   function renderExtensions() {
     const root = $('#ext-root');
@@ -2525,29 +3440,129 @@
             <button type="button" class="btn ghost" id="free-harvest-btn" ${state.busy.freeHarvest ? 'disabled' : ''}>
               ${ICONS.refresh} ${esc(state.busy.freeHarvest ? t('ext.freeHarvestBusy') : t('ext.freeHarvestBtn'))}
             </button>
+            <button type="button" class="btn ghost" id="free-proxy-btn" ${state.busy.freeProxy ? 'disabled' : ''}>
+              ${ICONS.lan} ${esc(state.busy.freeProxy ? (lang === 'en' ? 'Scanning proxies…' : 'در حال اسکن پروکسی…') : (lang === 'en' ? 'Fetch Free SOCKS5/HTTP' : 'دریافت پروکسی رایگان SOCKS5/HTTP'))}
+            </button>
             <button type="button" class="btn ghost" id="vpngate-fetch-btn" ${state.busy.vpngate ? 'disabled' : ''}>
               ${ICONS.globe} ${esc(state.busy.vpngate ? t('ext.vpngateBusy') : t('ext.vpngateFetch'))}
             </button>
+            <button type="button" class="btn ghost" id="gfw-update-btn" ${state.busy.gfwUpdate ? 'disabled' : ''}>
+              ${ICONS.shield} ${esc(state.busy.gfwUpdate ? (lang === 'en' ? 'Updating GFW...' : 'در حال آپدیت GFW...') : (lang === 'en' ? 'Auto Update GFW Rules' : 'آپدیت خودکار لیست GFW / ایران'))}
+            </button>
+            <button type="button" class="btn ghost" id="yt-preset-btn" ${state.busy.ytPreset ? 'disabled' : ''}>
+              ${ICONS.zap} ${esc(lang === 'en' ? 'YouTube & Google Fast Preset' : 'کانفیگ بهینه یوتیوب و گوگل')}
+            </button>
           </div>
+          ${(() => {
+            const gm = S.settings && S.settings.gfwRulesMeta;
+            return gm ? `<div class="caption" style="margin-bottom:10px">${lang === 'en' ? `GFW rules updated: ${gm.okCount}/${gm.total} lists OK` : `آخرین آپدیت قوانین GFW/ایران: ${fmtNum(gm.okCount)} از ${fmtNum(gm.total)} لیست موفق`}</div>` : '';
+          })()}
+          <div class="catalog-grid" style="margin-bottom:12px">
+            <div class="catalog-card">
+              <strong>${esc(lang === 'en' ? 'Built-in Free Config Catalog' : 'کاتالوگ داخلی کانفیگ رایگان')}</strong>
+              <small class="caption">${esc(lang === 'en' ? 'One-click access to V2Ray pools, SOCKS5/HTTP proxies, VPNGate, GFW lists, YouTube fast mode & CF Worker.' : 'دسترسی یک‌کلیکه به استخرهای V2Ray، پروکسی SOCKS5/HTTP، رله‌های VPNGate، لیست GFW، یوتیوب و سرور شخصی کلودفلیر.')}</small>
+            </div>
+            <div class="catalog-card">
+              <strong>${esc(lang === 'en' ? 'NapsternetV (.npv / .npvt / .npvs)' : 'پشتیبانی از NapsternetV (.npv/.npvt/.npvs)')}</strong>
+              <small class="caption">${esc(lang === 'en' ? 'Import open/Base64/Gzip configs or export encrypted Sayeban .npvs vaults.' : 'ورود فایل‌های باز و رمزنگاری‌شده سایه‌بان، تبدیل و خروجی استاندارد.')}</small>
+              <button type="button" class="btn ghost small" id="ext-open-npv">${esc(lang === 'en' ? 'Open NPV Converter' : 'بازکردن ابزار NPV')}</button>
+            </div>
+            <div class="catalog-card">
+              <strong>${esc(lang === 'en' ? 'Google / Gemini 403 Checker' : 'بررسی خطای 403 گوگل و جمینای')}</strong>
+              <small class="caption">${esc(lang === 'en' ? 'Detects HTTP 403, geo-blocks & captchas on Google, Gemini, ChatGPT, Claude & YouTube.' : 'تشخیص دقیق خطای 403 داخلی، کپچا و محدودیت کشور روی گوگل، جمینای و سرویس‌های هوش مصنوعی.')}</small>
+              <button type="button" class="btn ghost small" id="ext-check-google">${esc(lang === 'en' ? 'Run 403 Check' : 'اجرای تست 403')}</button>
+            </div>
+          </div>
+          ${(() => {
+            const fm = (S.settings && S.settings.freeHealthMonitor) || { enabled: false, intervalMinutes: 180, action: 'quarantine', lastSummary: null };
+            const ls = fm.lastSummary;
+            return `
+              <div class="health-monitor-bar">
+                <div style="min-width:200px">
+                  <strong style="display:block;font-size:12px">${esc(lang === 'en' ? 'Auto Health Monitor (Free & VPNGate)' : 'پایش سلامت خودکار سرورهای رایگان و VPNGate')}</strong>
+                  <small class="caption">${ls ? (lang === 'en' ? `Last check: ${ls.healthy} healthy · ${ls.dead} dead (${ls.action === 'delete' ? `${ls.removed} deleted` : `${ls.quarantined} quarantined`})` : `آخرین بررسی: ${fmtNum(ls.healthy)} سالم · ${fmtNum(ls.dead)} ناسالم (${ls.action === 'delete' ? `${fmtNum(ls.removed)} حذف` : `${fmtNum(ls.quarantined)} قرنطینه`})`) : (lang === 'en' ? 'Skips pinned & active servers automatically.' : 'سرورهای پین‌شده و سرور فعال فعلی را دست‌نخورده نگه می‌دارد.')}</small>
+                </div>
+                <div class="health-monitor-controls">
+                  <label class="check-row" style="margin:0"><input type="checkbox" id="fm-enabled" ${fm.enabled ? 'checked' : ''}> <span>${esc(lang === 'en' ? 'Auto' : 'خودکار')}</span></label>
+                  <select class="input" id="fm-interval" style="width:auto;min-width:105px;padding:5px 8px">
+                    <option value="60" ${Number(fm.intervalMinutes) === 60 ? 'selected' : ''}>${lang === 'en' ? 'Every 1h' : 'هر ۱ ساعت'}</option>
+                    <option value="180" ${Number(fm.intervalMinutes) === 180 || !fm.intervalMinutes ? 'selected' : ''}>${lang === 'en' ? 'Every 3h' : 'هر ۳ ساعت'}</option>
+                    <option value="360" ${Number(fm.intervalMinutes) === 360 ? 'selected' : ''}>${lang === 'en' ? 'Every 6h' : 'هر ۶ ساعت'}</option>
+                    <option value="720" ${Number(fm.intervalMinutes) === 720 ? 'selected' : ''}>${lang === 'en' ? 'Every 12h' : 'هر ۱۲ ساعت'}</option>
+                  </select>
+                  <select class="input" id="fm-action" style="width:auto;min-width:110px;padding:5px 8px">
+                    <option value="quarantine" ${fm.action !== 'delete' ? 'selected' : ''}>${lang === 'en' ? 'Quarantine dead' : 'قرنطینه ناسالم'}</option>
+                    <option value="delete" ${fm.action === 'delete' ? 'selected' : ''}>${lang === 'en' ? 'Delete dead' : 'حذف ناسالم'}</option>
+                  </select>
+                  <button type="button" class="btn ghost small" id="fm-save-btn">${esc(t('common.save'))}</button>
+                  <button type="button" class="btn primary small" id="free-health-run" ${state.busy.freeHealth ? 'disabled' : ''}>${ICONS.refresh} ${esc(state.busy.freeHealth ? (lang === 'en' ? 'Checking…' : 'در حال پایش…') : (lang === 'en' ? 'Run Now' : 'اجرای پایش الان'))}</button>
+                </div>
+              </div>
+            `;
+          })()}
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;padding-top:10px;border-top:1px solid var(--border-soft)">
             <input class="input ltr" id="ssconf-url-in" style="flex:1;min-width:220px" placeholder="${esc(t('ext.ssconfPlaceholder'))}">
             <button type="button" class="btn ghost small" id="ssconf-imp-btn">${ICONS.plus} ${esc(t('ext.ssconfBtn'))}</button>
           </div>
+          ${state.harvestReport ? `
+            <div class="harvest-diag">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong style="font-size:12px">${esc(lang === 'en' ? 'Free Server Scan Summary' : 'گزارش اسکن سرورهای رایگان')}:</strong>
+                <span class="caption ltr">${fmtNum(state.harvestReport.okFeeds || 0)}/${fmtNum(state.harvestReport.totalFeeds || 0)} feeds · ${fmtNum(state.harvestReport.parsedTotal || 0)} parsed · ${fmtNum(state.harvestReport.probed || 0)} probed · ${fmtNum(state.harvestReport.reachable || 0)} reachable · +${fmtNum(state.harvestReport.added || 0)} added</span>
+              </div>
+              ${state.harvestReport.hint ? `<div class="caption" style="margin:0;color:var(--amber, #f59e0b)">${esc(state.harvestReport.hint)}</div>` : ''}
+              <div class="harvest-feeds">
+                ${(state.harvestReport.feedResults || []).map((f) => `
+                  <span class="harvest-feed-pill ${f.ok ? 'is-ok' : 'is-fail'}" data-tip="${esc(f.ok ? `${f.source || ''} · ${f.parsed} parsed` : (f.error || 'failed'))}">
+                    ${f.ok ? '✓' : '✕'} ${esc(lang === 'en' ? (f.nameEn || f.id) : (f.nameFa || f.id))} (${fmtNum(f.parsed || 0)})
+                  </span>
+                `).join('')}
+              </div>
+              ${(!state.harvestReport.added && (state.harvestReport.parsedTotal || 0) > 0) ? `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+                  <button type="button" class="btn ghost small" id="free-harvest-unprobed" ${state.busy.freeHarvest || state.busy.freeProxy ? 'disabled' : ''}>
+                    ${ICONS.plus} ${esc(lang === 'en' ? 'Import without TCP probe (test later)' : 'افزودن ۱۰ سرور بدون تست TCP (برای بررسی بعدی)')}
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
           ${Array.isArray(vg) && vg.length ? `
             <div style="margin-bottom:14px;padding:10px;border:1px solid var(--border-soft);border-radius:10px">
-              <strong style="display:block;font-size:12px;margin-bottom:8px">${esc(t('ext.vpngateTitle'))}</strong>
-              <div class="dest-chips">
-                ${vg.slice(0, 8).map((r, idx) => `
-                  <button type="button" class="dest-chip ltr" data-dl-ovpn="${idx}" style="cursor:pointer" title="${esc(r.countryLong)}">
-                    ${esc(r.countryShort)} · ${esc(r.ip)}:${esc(r.port)} · ${esc(r.speedMbps)}Mbps${r.tcpMs != null ? ` · ${r.tcpMs}ms` : ''} · ⬇ .ovpn
-                  </button>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                <strong style="font-size:12px">${esc(t('ext.vpngateTitle'))}</strong>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span class="nav-badge">${state.vpngateMeta && state.vpngateMeta.cached ? (lang === 'en' ? 'Cached list' : 'کش‌شده') : (lang === 'en' ? 'Live' : 'زنده')} · ${state.vpngateMeta && state.vpngateMeta.openvpnBinaryExists ? 'OpenVPN ✓' : (lang === 'en' ? 'Save .ovpn or install openvpn' : 'افزودن به لیست / دانلود .ovpn')}</span>
+                  ${!(state.vpngateMeta && state.vpngateMeta.openvpnBinaryExists) && !(sidecars.openvpn && sidecars.openvpn.binaryExists) ? `
+                    <button type="button" class="btn primary small" data-install-sidecar="openvpn" ${(state.busy.sidecarInstall || (S.installer && S.installer.running)) ? 'disabled' : ''}>
+                      ${ICONS.refresh} ${esc(state.busy.sidecarInstall === 'openvpn' ? t('ext.installing') : (lang === 'en' ? 'Install OpenVPN' : 'دانلود OpenVPN داخلی'))}
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+              ${state.vpngateMeta && state.vpngateMeta.warning ? `<div class="caption" style="margin:0 0 8px;color:var(--amber, #f59e0b)">${esc(state.vpngateMeta.warning)}</div>` : ''}
+              <div class="vg-list">
+                ${vg.slice(0, 10).map((r, idx) => `
+                  <div class="vg-row">
+                    <div class="vg-meta">
+                      ${flagImg(String(r.countryShort || 'xx').toLowerCase(), 20)}
+                      <div style="min-width:0">
+                        <strong class="ltr">${esc(r.countryLong || r.countryShort)} · ${esc(r.ip)}:${esc(r.port)}</strong>
+                        <small class="ltr">${esc(String(r.proto || 'tcp').toUpperCase())} · ${esc(r.speedMbps)} Mbps${r.tcpMs != null ? ` · ${r.tcpMs}ms` : ''}</small>
+                      </div>
+                    </div>
+                    <div class="vg-actions">
+                      <button type="button" class="btn primary small" data-imp-vg="${idx}" data-tip="${esc(lang === 'en' ? 'Import into server list (connect via OpenVPN)' : 'افزودن به لیست سرورهای برنامه (OpenVPN)')}">+ ${esc(lang === 'en' ? 'Add' : 'افزودن')}</button>
+                      <button type="button" class="btn ghost small" data-dl-ovpn="${idx}" data-tip="${esc(lang === 'en' ? 'Download .ovpn profile file' : 'دانلود فایل .ovpn')}">⬇ .ovpn</button>
+                    </div>
+                  </div>
                 `).join('')}
               </div>
             </div>
           ` : ''}
           <div style="padding-top:12px;border-top:1px solid var(--border-soft)">
-            <strong style="display:block;font-size:13px;margin-bottom:4px">${esc(t('ext.workerTitle'))}</strong>
-            <p class="caption" style="margin:0 0 10px">${esc(t('ext.workerSub'))}</p>
+            <strong style="display:block;font-size:13px;margin-bottom:4px">${esc(t(cloudProv === 'deno' ? 'ext.workerTitleDeno' : cloudProv === 'huggingface' ? 'ext.workerTitleHf' : 'ext.workerTitle'))}</strong>
+            <p class="caption" style="margin:0 0 10px">${esc(t(cloudProv === 'deno' ? 'ext.workerSubDeno' : cloudProv === 'huggingface' ? 'ext.workerSubHf' : 'ext.workerSub'))}</p>
             <div class="ed-grid">
               <label class="field">
                 <span>${esc(t('ext.cloudProvider'))}</span>
@@ -2558,7 +3573,7 @@
                 </select>
               </label>
               <label class="field">
-                <span>${esc(t('ext.workerHost'))}</span>
+                <span>${esc(t(cloudProv === 'deno' ? 'ext.workerHostDeno' : cloudProv === 'huggingface' ? 'ext.workerHostHf' : 'ext.workerHost'))}</span>
                 <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'my-sayeban.yourname.workers.dev'}" value="${esc((wb && wb.workerHost) || '')}">
               </label>
               <label class="field ed-span2">
@@ -2571,17 +3586,32 @@
               ${wb && wb.workerScript ? `<button type="button" class="btn ghost small" id="worker-copy-js">${ICONS.copy} ${esc(t('ext.workerCopyScript'))}</button>` : ''}
               ${wb && wb.shareLink ? `<button type="button" class="btn ghost small" id="worker-copy-link">${ICONS.copy} VLESS Link</button>` : ''}
             </div>
-            ${wb && (wb.guideFa || wb.guideEn) ? `<p class="caption" style="margin:8px 0 0">${esc(lang === 'en' ? (wb.guideEn || '') : (wb.guideFa || ''))}</p>` : ''}
+            ${(() => {
+              const stepKey = cloudProv === 'deno' ? 'ext.denoGuideSteps' : cloudProv === 'huggingface' ? 'ext.hfGuideSteps' : 'ext.cfGuideSteps';
+              const guideTitleKey = cloudProv === 'deno' ? 'ext.denoGuideTitle' : cloudProv === 'huggingface' ? 'ext.hfGuideTitle' : 'ext.cfGuideTitle';
+              const stepsList = (wb && wb.provider === cloudProv && (lang === 'en' ? wb.stepsEn : wb.stepsFa)) || t(stepKey);
+              if (!Array.isArray(stepsList) || !stepsList.length) return '';
+              return `
+                <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border-soft);border-radius:10px;background:var(--card-inner-bg)">
+                  <strong style="display:block;font-size:12px;margin-bottom:6px;color:var(--teal)">${esc(t(guideTitleKey))}</strong>
+                  <div style="display:flex;flex-direction:column;gap:4px">
+                    ${stepsList.map((line) => `<div class="caption" style="margin:0">${esc(line)}</div>`).join('')}
+                  </div>
+                </div>
+              `;
+            })()}
             ${wb && wb.workerScript ? `
-              <textarea class="input ltr" id="worker-js-out" rows="4" readonly style="margin-top:8px;font-size:11px">${esc(wb.workerScript)}</textarea>
+              <textarea class="input ltr" id="worker-js-out" rows="5" readonly style="margin-top:8px;font-size:11px">${esc(wb.workerScript)}</textarea>
             ` : ''}
           </div>
         </section>
 
+        ${renderUnblockerCardHtml('ext')}
+
         <section class="card">
           <div class="card-head-row">
             <h3 class="card-title">${ICONS.shield} ${esc(t('ext.warpTitle'))}</h3>
-            <span class="nav-badge">${esc(warp.registered ? t('ext.warpRegistered') : t('ext.warpNotRegistered'))}</span>
+            <span class="nav-badge">${esc((S.settings && S.settings.warpInWarp && S.settings.warpInWarp.enabled) ? t('ext.warpInWarpActive') : (warp.registered ? t('ext.warpRegistered') : t('ext.warpNotRegistered')))}</span>
           </div>
           <p class="caption" style="margin-top:0">${esc(t('ext.warpSub'))}</p>
           <label class="check-row">
@@ -2601,9 +3631,20 @@
               <span>${esc(t('ext.warpLicense'))}</span>
               <input class="input ltr" id="warp-lic" value="${esc(warp.licenseKey || '')}" placeholder="xxxx-xxxx-xxxx">
             </label>
+            <label class="field ed-span2">
+              <span>${esc(t('ext.warpChainOver'))}</span>
+              <select class="input" id="warp-detour-node">
+                <option value="">${esc(t('ext.warpChainNone'))}</option>
+                ${(S.nodes || []).filter((n) => n.detourNodeId !== 'warp' && n.detourNodeId !== 'warp2').map((n) => `
+                  <option value="${esc(n.id)}" ${warp.detourNodeId === n.id ? 'selected' : ''}>${esc(n.name)} (${esc(n.protocol)})</option>
+                `).join('')}
+              </select>
+              <small class="caption">${esc(t('ext.warpChainHint'))}</small>
+            </label>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
             <button type="button" class="btn primary small" id="warp-reg-btn">${ICONS.plus} ${esc(t('ext.warpRegister'))}</button>
+            <button type="button" class="btn ghost small" id="warp-in-warp-btn" ${state.busy.warpInWarp ? 'disabled' : ''}>${ICONS.shield} ${esc(state.busy.warpInWarp ? t('ext.warpInWarpBusy') : t('ext.warpInWarpBtn'))}</button>
             <button type="button" class="btn ghost small" id="warp-add-node" ${!warp.registered ? 'disabled' : ''}>${ICONS.server} ${esc(t('ext.warpAddNode'))}</button>
             <button type="button" class="btn ghost small" id="warp-scan-btn">${ICONS.zap} ${esc(t('ext.warpScan'))}</button>
             <button type="button" class="btn ghost small" id="warp-amnezia-btn" ${!warp.registered ? 'disabled' : ''}>${ICONS.shield} ${esc(t('ext.warpAmneziaBtn'))}</button>
@@ -2669,22 +3710,41 @@
         </section>
 
         <section class="card">
+          ${(() => {
+            const inst = S.installer || {};
+            const installBtn = (kind, label = t('ext.installBinary')) => {
+              const isBusy = state.busy.sidecarInstall === kind || (inst.running && inst.kind === `install-${kind}`);
+              const anyBusy = Boolean(state.busy.sidecarInstall || inst.running);
+              return `<button type="button" class="btn primary small" data-install-sidecar="${kind}" ${anyBusy ? 'disabled' : ''}>${ICONS.refresh} ${esc(isBusy ? (inst.message || t('ext.installing')) : label)}</button>`;
+            };
+            return `
           <div class="card-head-row">
             <h3 class="card-title">${ICONS.route} ${esc(t('ext.sidecarsTitle'))}</h3>
             <span class="nav-badge ltr">P:${esc(psSt.status || 'stopped')} · D:${esc(dnSt.status || 'stopped')} · I:${esc(i2St.status || 'stopped')}</span>
           </div>
           <p class="caption" style="margin-top:0">${esc(t('ext.sidecarsSub'))}</p>
+          ${inst.error && String(inst.kind || '').startsWith('install-') && inst.kind !== 'install-engine' && inst.kind !== 'install-tor'
+            ? `<div class="hero-error" style="margin-bottom:10px">${esc(inst.error)}</div>` : ''}
           <div style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
             <div class="ed-grid">
-              <label class="field">
+              <div class="field">
                 <span>${esc(t('ext.psiphonRegion'))}</span>
-                <input class="input ltr" id="psi-region" value="${esc(psSet.region || '')}" placeholder="DE">
-              </label>
+                <button type="button" class="btn ghost" id="psi-country-btn" style="justify-content:space-between;width:100%" data-tip="${esc(lang === 'en' ? 'Open country selector & auto-recommend fastest region' : 'باز کردن لیست کشورها با پرچم، تست همه و پیشنهاد بهترین کشور')}">
+                  <span style="display:inline-flex;align-items:center;gap:8px">
+                    ${psSet.region ? flagImg(String(psSet.region).toLowerCase(), 18) : ICONS.globe}
+                    <span>${esc(psSet.region ? String(psSet.region).toUpperCase() : (lang === 'en' ? 'Auto (Best Country)' : 'خودکار (انتخاب هوشمند)'))}</span>
+                  </span>
+                  <span class="caption" style="margin:0">${esc(lang === 'en' ? 'Choose / Test' : 'انتخاب / تست همه')}</span>
+                </button>
+              </div>
               <div class="field" style="justify-content:flex-end">
-                ${psSt.status === 'running'
-                  ? `<button type="button" class="btn danger-ghost small" id="psi-stop">${esc(t('ext.psiphonStop'))} (:${esc(psSt.socksPort)})</button>`
-                  : `<button type="button" class="btn primary small" id="psi-start">${ICONS.power} ${esc(t('ext.psiphonStart'))}</button>`
-                }
+                <div style="display:flex;flex-wrap:wrap;gap:6px">
+                  ${psSt.status === 'running'
+                    ? `<button type="button" class="btn danger-ghost small" id="psi-stop">${esc(t('ext.psiphonStop'))} (:${esc(psSt.socksPort)})</button>`
+                    : `<button type="button" class="btn primary small" id="psi-start" ${!psSt.binaryExists ? 'disabled' : ''}>${ICONS.power} ${esc(t('ext.psiphonStart'))}</button>`
+                  }
+                  ${!psSt.binaryExists ? installBtn('psiphon', `${t('ext.installBinary')} (Psiphon)`) : ''}
+                </div>
               </div>
             </div>
           </div>
@@ -2704,12 +3764,14 @@
             <div class="ed-span2" style="display:flex;flex-wrap:wrap;gap:8px">
               ${dnSt.status === 'running'
                 ? `<button type="button" class="btn danger-ghost small" id="dnstt-stop">${esc(t('ext.dnsttStop'))} (:${esc(dnSt.socksPort)})</button>`
-                : `<button type="button" class="btn primary small" id="dnstt-start">${ICONS.power} ${esc(t('ext.dnsttStart'))}</button>`
+                : `<button type="button" class="btn primary small" id="dnstt-start" ${!dnSt.binaryExists ? 'disabled' : ''}>${ICONS.power} ${esc(t('ext.dnsttStart'))}</button>`
               }
+              ${!dnSt.binaryExists ? installBtn('dnstt', `${t('ext.installBinary')} (DNSTT)`) : ''}
               ${i2St.status === 'running'
                 ? `<button type="button" class="btn danger-ghost small" id="i2p-stop">${esc(t('ext.i2pStop'))} (:${esc(i2St.socksPort)})</button>`
-                : `<button type="button" class="btn ghost small" id="i2p-start">${ICONS.globe} ${esc(t('ext.i2pStart'))}</button>`
+                : `<button type="button" class="btn ghost small" id="i2p-start" ${!i2St.binaryExists ? 'disabled' : ''}>${ICONS.globe} ${esc(t('ext.i2pStart'))}</button>`
               }
+              ${!i2St.binaryExists ? installBtn('i2p', `${t('ext.installBinary')} (I2P)`) : ''}
             </div>
           </div>
           <div class="ed-grid" style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
@@ -2721,11 +3783,12 @@
               <span>${esc(t('ext.icmpPass'))}</span>
               <input class="input ltr" id="icmp-pass" type="password" value="${esc(icSet.password || '')}">
             </label>
-            <div class="ed-span2" style="display:flex;gap:8px">
+            <div class="ed-span2" style="display:flex;flex-wrap:wrap;gap:8px">
               ${icSt.status === 'running'
                 ? `<button type="button" class="btn danger-ghost small" id="icmp-stop">${esc(t('ext.icmpStop'))} (:${esc(icSt.socksPort)})</button>`
-                : `<button type="button" class="btn ghost small" id="icmp-start">${ICONS.zap} ${esc(t('ext.icmpStart'))}</button>`
+                : `<button type="button" class="btn ghost small" id="icmp-start" ${!icSt.binaryExists ? 'disabled' : ''}>${ICONS.zap} ${esc(t('ext.icmpStart'))}</button>`
               }
+              ${!icSt.binaryExists ? installBtn('icmp', `${t('ext.installBinary')} (ICMP)`) : ''}
             </div>
           </div>
           <div>
@@ -2734,11 +3797,18 @@
               ${rlSt.status === 'running'
                 ? `<button type="button" class="btn danger-ghost small" id="relay-stop">${esc(t('ext.relayStop'))}</button>
                    ${rlSt.publicUrl ? `<button type="button" class="btn ghost small ltr" id="relay-copy-url">${ICONS.copy} ${esc(rlSt.publicUrl)}</button>` : ''}`
-                : `<button type="button" class="btn ghost small" id="relay-cf-btn">${ICONS.plus} ${esc(t('ext.relayStartCf'))}</button>
+                : `<button type="button" class="btn ghost small" id="relay-cf-btn" ${!rlSt.cloudflaredExists ? 'disabled' : ''}>${ICONS.plus} ${esc(t('ext.relayStartCf'))}</button>
+                   ${!rlSt.cloudflaredExists ? installBtn('cloudflared', `${t('ext.installBinary')} (Cloudflared)`) : ''}
                    <button type="button" class="btn ghost small" id="relay-bore-btn">${ICONS.plus} ${esc(t('ext.relayStartBore'))}</button>`
               }
             </div>
           </div>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="caption" style="margin:0"><strong>OpenVPN (VPNGate):</strong> ${sidecars.openvpn && sidecars.openvpn.binaryExists ? (lang === 'en' ? 'Installed & ready' : 'نصب و آماده اتصال مستقیم') : (lang === 'en' ? 'Binary not installed' : 'نصب نشده')}</span>
+            ${!(sidecars.openvpn && sidecars.openvpn.binaryExists) ? installBtn('openvpn', `${t('ext.installBinary')} (OpenVPN)`) : `<span class="badge-ok">OpenVPN ✓</span>`}
+          </div>
+            `;
+          })()}
         </section>
 
         <section class="card">
@@ -2900,9 +3970,22 @@
                     <option value="high" ${chaffCfg.intensity === 'high' ? 'selected' : ''}>${esc(t('ext.chaffHigh'))}</option>
                   </select>
                 </label>
-                <div class="field">
+                <label class="field">
+                  <span>${esc(t('ext.chaffSchedLabel'))}</span>
+                  <select class="input" id="chaff-sched">
+                    ${(() => {
+                      const sched = (S.settings && S.settings.trafficShaping && S.settings.trafficShaping.stealthSchedule) || 'off';
+                      return `
+                        <option value="off" ${sched === 'off' ? 'selected' : ''}>${esc(t('ext.chaffSchedOff'))}</option>
+                        <option value="night_strict" ${sched === 'night_strict' ? 'selected' : ''}>${esc(t('ext.chaffSchedNight'))}</option>
+                        <option value="always_adaptive" ${sched === 'always_adaptive' ? 'selected' : ''}>${esc(t('ext.chaffSchedAdaptive'))}</option>
+                      `;
+                    })()}
+                  </select>
+                </label>
+                <div class="field ed-span2">
                   <span>${esc(t('ext.chaffStats'))}</span>
-                  <div class="ping-badge ltr" style="margin-top:6px">${fmtNum(chaffSt.packetsSent || 0)} pkts · ${esc(formatBytes(chaffSt.bytesGenerated || 0))}</div>
+                  <div class="ping-badge ltr" style="margin-top:4px">${fmtNum(chaffSt.packetsSent || 0)} pkts · ${esc(formatBytes(chaffSt.bytesGenerated || 0))}</div>
                 </div>
               </div>
               <label class="field">
@@ -2961,8 +4044,183 @@
             `;
           })()}
         </section>
+
+        <section class="card">
+          ${(() => {
+            const ap = (S.settings && S.settings.autopilot) || { enabled: false, level: 0, lastStageName: 'normal' };
+            const stages = S.autopilotStages || [
+              { level: 0, id: 'normal', nameFa: 'عادی (پویا)', nameEn: 'Normal (Auto)' },
+              { level: 1, id: 'fragment_deep', nameFa: 'Fragment عمیق + Record', nameEn: 'Deep Fragment + Record' },
+              { level: 2, id: 'warp_rescue', nameFa: 'نجات با WARP / Warp-in-Warp', nameEn: 'WARP Rescue' },
+              { level: 3, id: 'tor_snowflake', nameFa: 'شبکه Tor با پل Snowflake', nameEn: 'Tor Snowflake' },
+              { level: 4, id: 'emergency_sidecar', nameFa: 'حالت اضطراری', nameEn: 'Emergency Survival' },
+            ];
+            const curLvl = Number(ap.level) || 0;
+            const curStage = stages.find((x) => x.level === curLvl) || stages[0];
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.zap} ${esc(t('ext.autopilotTitle'))}</h3>
+                <span class="nav-badge">${esc(t('ext.autopilotLevelLabel'))} ${fmtNum(curLvl)}/4 · ${esc(lang === 'en' ? curStage.nameEn : curStage.nameFa)}</span>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('ext.autopilotSub'))}</p>
+              <label class="check-row">
+                <input type="checkbox" id="ap-enable" ${ap.enabled ? 'checked' : ''}>
+                <span>${esc(t('ext.autopilotEnable'))}</span>
+              </label>
+              <div class="dest-chips" style="margin-bottom:10px">
+                ${stages.map((st) => `
+                  <span class="dest-chip" style="${st.level === curLvl ? 'border-color:var(--teal);color:var(--teal);font-weight:700' : ''}">
+                    ${fmtNum(st.level)} · ${esc(lang === 'en' ? st.nameEn : st.nameFa)}
+                  </span>
+                `).join('')}
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <button type="button" class="btn primary small" id="ap-step-btn" ${curLvl >= 4 || state.busy.autopilot ? 'disabled' : ''}>${ICONS.zap} ${esc(t('ext.autopilotStep'))}</button>
+                <button type="button" class="btn ghost small" id="ap-reset-btn" ${curLvl === 0 || state.busy.autopilot ? 'disabled' : ''}>${ICONS.refresh} ${esc(t('ext.autopilotReset'))}</button>
+              </div>
+            `;
+          })()}
+        </section>
+
+        <section class="card">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.qr} ${esc(t('ext.friendPackTitle'))}</h3>
+            ${state.friendPack ? `<span class="nav-badge">${fmtNum(state.friendPack.linksCount || 0)} paths</span>` : ''}
+          </div>
+          <p class="caption" style="margin-top:0">${esc(t('ext.friendPackSub'))}</p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <button type="button" class="btn primary small" id="fp-create-btn" ${state.busy.friendPack ? 'disabled' : ''}>${ICONS.plus} ${esc(t('ext.friendPackBtn'))}</button>
+            ${state.friendPack ? `<button type="button" class="btn ghost small" id="fp-qr-btn">${ICONS.qr} ${esc(t('ext.friendPackQr'))}</button>` : ''}
+            ${state.friendPack ? `<button type="button" class="btn ghost small" id="fp-copy-btn">${ICONS.copy} ${esc(t('common.copy'))}</button>` : ''}
+          </div>
+          ${state.friendPack ? `
+            <textarea class="input ltr" id="fp-out-text" rows="3" readonly style="margin-bottom:10px;font-size:11px">${esc(state.friendPack.shareText || state.friendPack.inviteToken || '')}</textarea>
+          ` : ''}
+          <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--border-soft)">
+            <button type="button" class="btn ghost small" id="drop-html-btn" ${state.busy.offlineDrop ? 'disabled' : ''}>⬇ ${esc(t('ext.offlineHtmlBtn'))}</button>
+            <button type="button" class="btn ghost small" id="drop-wav-btn" ${state.busy.offlineDrop ? 'disabled' : ''}>🔊 ${esc(t('ext.offlineWavBtn'))}</button>
+            <label class="btn ghost small" style="cursor:pointer">
+              ${ICONS.plus} ${esc(t('ext.offlineImportBtn'))}
+              <input type="file" id="drop-import-file" accept=".html,.htm,.txt,.wav,.json" hidden>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          ${(() => {
+            const tg = (S.settings && S.settings.telegramDeadDrop) || {};
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.rss} ${esc(t('ext.tgDropTitle'))}</h3>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('ext.tgDropSub'))}</p>
+              <div class="ed-grid">
+                <label class="field ed-span2">
+                  <span>${esc(t('ext.tgBotToken'))}</span>
+                  <input type="password" class="input ltr" id="tg-token" value="${esc(tg.botToken || '')}" placeholder="123456:ABC-DEF...">
+                </label>
+                <label class="field ed-span2">
+                  <span>${esc(t('ext.tgChatId'))}</span>
+                  <input class="input ltr" id="tg-chat" value="${esc(tg.chatId || '')}" placeholder="-1001234567890">
+                </label>
+              </div>
+              <button type="button" class="btn primary small" id="tg-fetch-btn" ${state.busy.telegramDrop ? 'disabled' : ''}>
+                ${ICONS.refresh} ${esc(t('ext.tgFetchBtn'))}
+              </button>
+            `;
+          })()}
+        </section>
+
+        <section class="card">
+          ${(() => {
+            if (!state.mobileBundle) {
+              state.mobileBundle = { loading: true };
+              api('GET', '/api/mobile/bundle').then((r) => {
+                state.mobileBundle = r;
+                if (state.view === 'extensions') renderExtensions();
+              }).catch(() => { state.mobileBundle = { error: true }; });
+            }
+            const mb = state.mobileBundle || {};
+            const qrSvg = mb.portalUrl && window.SayebanQR ? window.SayebanQR.renderSvg(mb.portalUrl, 130) : '';
+            return `
+              <div class="card-head-row">
+                <h3 class="card-title">${ICONS.qr} ${esc(t('mob.hubTitle'))}</h3>
+              </div>
+              <p class="caption" style="margin-top:0">${esc(t('mob.hubSub'))}</p>
+              ${mb.portalUrl ? `
+                <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+                  ${qrSvg ? `<div class="qr-box" style="padding:8px;background:#fff;border-radius:10px">${qrSvg}</div>` : ''}
+                  <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:6px">
+                    <div class="caption ltr">${esc(mb.portalUrl)}</div>
+                    <div class="caption">${esc(t('mob.wifiProxy'))}: <bdi class="ltr">${esc(mb.proxyAddress || '—')}</bdi></div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+                      <a href="/mobile" target="_blank" rel="noopener noreferrer" class="btn primary small">${esc(t('mob.openPortal'))}</a>
+                      <button type="button" class="btn ghost small" id="mob-copy-sub">${ICONS.copy} ${esc(t('mob.copySub'))}</button>
+                      <button type="button" class="btn ghost small" id="mob-dl-sb">${ICONS.plus} ${esc(t('mob.dlSingbox'))}</button>
+                    </div>
+                  </div>
+                </div>
+                ${(() => {
+                  const dl = mb.appDeepLinks || mb.deepLinks;
+                  return dl ? `
+                  <div class="dest-chips">
+                    <button type="button" class="dest-chip ltr" data-mob-copy="${esc(dl.v2rayng || '')}" style="cursor:pointer">v2rayNG Link</button>
+                    <button type="button" class="dest-chip ltr" data-mob-copy="${esc(dl.hiddify || '')}" style="cursor:pointer">Hiddify Link</button>
+                    <button type="button" class="dest-chip ltr" data-mob-copy="${esc(dl.singbox || '')}" style="cursor:pointer">sing-box Link</button>
+                  </div>
+                ` : '';
+                })()}
+              ` : `<div class="caption">${esc(t('common.loading'))}</div>`}
+            `;
+          })()}
+        <section class="card ed-span2" style="grid-column:1 / -1">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.activity || ICONS.zap} ${esc(lang === 'en' ? 'Usage Report (Daily / Monthly / Node)' : 'گزارش مصرف ترافیک (روزانه، ماهانه، سرور و اپ)')}</h3>
+            <button type="button" class="btn ghost small" id="usage-refresh-btn">${ICONS.refresh} ${esc(lang === 'en' ? 'Refresh' : 'به‌روزرسانی')}</button>
+          </div>
+          <div id="usage-report-box" class="caption">${esc(lang === 'en' ? 'Click Refresh to load usage breakdown.' : 'برای مشاهده تفکیک مصرف روزانه/ماهانه، اپ‌ها، سرورها و کشورها دکمه به‌روزرسانی را بزنید.')}</div>
+        </section>
+
+        <section class="card ed-span2" style="grid-column:1 / -1">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.zap} ${esc(lang === 'en' ? 'Automation Profiles (Time / Network)' : 'پروفایل‌های اتوماسیون (زمان‌بندی / شبکه)')}</h3>
+            <button type="button" class="btn ghost small" id="auto-rule-eval">${esc(lang === 'en' ? 'Test Match Now' : 'بررسی تطابق فعلی')}</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <input class="input" id="ar-name" style="width:160px" placeholder="${esc(lang === 'en' ? 'Rule name' : 'نام قانون')}">
+            <select class="input" id="ar-trigger" style="width:auto">
+              <option value="time">${esc(lang === 'en' ? 'Time Window' : 'بازه زمانی')}</option>
+              <option value="network">${esc(lang === 'en' ? 'Wi-Fi / Network' : 'نام شبکه / Wi-Fi')}</option>
+            </select>
+            <input class="input ltr" id="ar-start" value="23:00" style="width:82px" placeholder="HH:MM">
+            <input class="input ltr" id="ar-end" value="07:00" style="width:82px" placeholder="HH:MM">
+            <input class="input" id="ar-net" style="width:130px" placeholder="${esc(lang === 'en' ? 'Network match' : 'مثلاً Wi-Fi')}">
+            <select class="input" id="ar-action" style="width:auto">
+              <option value="theme">${esc(lang === 'en' ? 'Switch Theme' : 'تغییر تم')}</option>
+              <option value="gaming">${esc(lang === 'en' ? 'Gaming Mode' : 'حالت بازی')}</option>
+              <option value="blackout">${esc(lang === 'en' ? 'Blackout Mode' : 'حالت بقا')}</option>
+              <option value="killswitch">${esc(lang === 'en' ? 'Kill Switch' : 'سوئیچ قطع')}</option>
+            </select>
+            <input class="input ltr" id="ar-val" value="stealth-oled" style="width:130px" placeholder="stealth-oled">
+            <button type="button" class="btn primary small" id="auto-rule-add">${esc(lang === 'en' ? 'Add Rule' : 'افزودن قانون')}</button>
+          </div>
+          ${((S.automationRules || []).length) ? (S.automationRules || []).map((ar) => `
+            <div class="auto-rule-card">
+              <div>
+                <strong>${esc(ar.name)}</strong>
+                <small class="caption ltr"> · ${ar.triggerType === 'time' ? `${esc(ar.startTime)}–${esc(ar.endTime)}` : `net:${esc(ar.networkMatch)}`} → ${esc(ar.actionType)}(${esc(ar.actionValue)})</small>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn ghost small" data-ar-toggle="${esc(ar.id)}">${ar.enabled ? (lang === 'en' ? 'Enabled' : 'فعال') : (lang === 'en' ? 'Paused' : 'متوقف')}</button>
+                <button type="button" class="btn ghost small" data-ar-del="${esc(ar.id)}">${esc(lang === 'en' ? 'Delete' : 'حذف')}</button>
+              </div>
+            </div>
+          `).join('') : `<small class="caption">${esc(lang === 'en' ? 'No automation rules yet.' : 'هنوز قانون اتوماسیونی ثبت نشده است.')}</small>`}
+        </section>
       </div>
     `;
+
+    bindUnblockerCard(root, 'ext', renderExtensions);
 
     $('#warp-enable', root)?.addEventListener('change', async (e) => {
       await api('POST', '/api/settings', {
@@ -2972,10 +4230,20 @@
             endpoint: $('#warp-ep', root).value.trim(),
             port: Number($('#warp-port', root).value || 2408),
             licenseKey: $('#warp-lic', root).value.trim(),
+            detourNodeId: $('#warp-detour-node', root)?.value || '',
           },
         },
       });
       renderExtensions();
+    });
+    $('#warp-detour-node', root)?.addEventListener('change', async (e) => {
+      try {
+        await api('POST', '/api/settings', {
+          settings: { warp: { detourNodeId: e.target.value || '' } },
+        });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
     });
     $('#warp-reg-btn', root)?.addEventListener('click', async () => {
       try {
@@ -2993,6 +4261,17 @@
         await api('POST', '/api/warp/add-node', {});
         toast(t('common.success'), 'ok');
       } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#warp-in-warp-btn', root)?.addEventListener('click', async () => {
+      state.busy.warpInWarp = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/warp/in-warp', {
+          licenseKey: $('#warp-lic', root)?.value.trim() || '',
+        });
+        toast(`${t('ext.warpInWarpActive')} (${res.outerEndpoint} → ${res.innerEndpoint})`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.warpInWarp = false; renderExtensions(); }
     });
     $('#warp-scan-btn', root)?.addEventListener('click', async () => {
       try {
@@ -3030,24 +4309,124 @@
       } catch (err) { toast(err.message, 'err'); }
       finally { state.busy.magicFree = false; renderExtensions(); }
     });
-    $('#free-harvest-btn', root)?.addEventListener('click', async () => {
+    const runFreeHarvest = async (allowUnprobedFallback = false) => {
       state.busy.freeHarvest = true;
       renderExtensions();
       try {
-        const res = await api('POST', '/api/free/harvest', { limit: 10 });
-        toast(`${fmtNum(res.added || 0)} ${t('subs.configsCount')}`, res.added ? 'ok' : 'info');
+        const res = await api('POST', '/api/free/harvest', { limit: 10, allowUnprobedFallback });
+        state.harvestReport = res;
+        state.lastHarvestKind = 'v2ray';
+        toast(res.added ? `${fmtNum(res.added)} ${t('subs.configsCount')}` : (res.hint || `0 ${t('subs.configsCount')}`), res.added ? 'ok' : 'info');
       } catch (err) { toast(err.message, 'err'); }
       finally { state.busy.freeHarvest = false; renderExtensions(); }
+    };
+    const runProxyHarvest = async (allowUnprobedFallback = false) => {
+      state.busy.freeProxy = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/harvest-proxies', { type: 'all', limit: 10, allowUnprobedFallback });
+        state.harvestReport = res;
+        state.lastHarvestKind = 'proxy';
+        toast(res.added ? `${fmtNum(res.added)} SOCKS5/HTTP` : (res.hint || `0 SOCKS5/HTTP`), res.added ? 'ok' : 'info');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.freeProxy = false; renderExtensions(); }
+    };
+    $('#free-harvest-btn', root)?.addEventListener('click', () => runFreeHarvest(false));
+    $('#free-proxy-btn', root)?.addEventListener('click', () => runProxyHarvest(false));
+    $('#ext-open-npv', root)?.addEventListener('click', openNpvModal);
+    $('#ext-check-google', root)?.addEventListener('click', () => runGoogleAiCheck(''));
+    $('#gfw-update-btn', root)?.addEventListener('click', async () => {
+      state.busy.gfwUpdate = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/gfw/update', {});
+        if (res.state) state.S = res.state;
+        const okC = (res.meta && res.meta.okCount) || 0;
+        const tot = (res.meta && res.meta.total) || 3;
+        toast(lang === 'en' ? `GFW lists updated (${okC}/${tot})` : `لیست‌های GFW/ایران به‌روز شد (${fmtNum(okC)} از ${fmtNum(tot)})`, okC > 0 ? 'ok' : 'info');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.gfwUpdate = false; renderExtensions(); }
+    });
+    $('#yt-preset-btn', root)?.addEventListener('click', async () => {
+      state.busy.ytPreset = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/youtube-preset', {});
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? 'YouTube & Google Fast Preset applied' : 'پروفایل بهینه یوتیوب و گوگل اعمال شد', 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.ytPreset = false; renderExtensions(); }
+    });
+    $('#free-harvest-unprobed', root)?.addEventListener('click', () => {
+      if (state.lastHarvestKind === 'proxy') runProxyHarvest(true);
+      else runFreeHarvest(true);
+    });
+    $('#fm-save-btn', root)?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/settings', {
+          settings: {
+            freeHealthMonitor: {
+              enabled: Boolean($('#fm-enabled', root)?.checked),
+              intervalMinutes: Number($('#fm-interval', root)?.value || 180),
+              action: $('#fm-action', root)?.value === 'delete' ? 'delete' : 'quarantine',
+            },
+          },
+        });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#free-health-run', root)?.addEventListener('click', async () => {
+      state.busy.freeHealth = true;
+      renderExtensions();
+      try {
+        const action = $('#fm-action', root)?.value === 'delete' ? 'delete' : 'quarantine';
+        const res = await api('POST', '/api/free/health-sweep', { action });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en'
+          ? `Checked ${res.checked}: ${res.healthy} healthy, ${res.dead} dead`
+          : `بررسی ${fmtNum(res.checked)} سرور: ${fmtNum(res.healthy)} سالم، ${fmtNum(res.dead)} ناسالم`,
+        'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.freeHealth = false; renderExtensions(); }
     });
     $('#vpngate-fetch-btn', root)?.addEventListener('click', async () => {
       state.busy.vpngate = true;
       renderExtensions();
       try {
-        const res = await api('POST', '/api/free/vpngate', { limit: 10 });
+        const res = await api('POST', '/api/free/vpngate', { limit: 12 });
         state.vpngate = res.relays || [];
-        toast(`${fmtNum(state.vpngate.length)} VPNGate`, 'ok');
+        state.vpngateMeta = {
+          cached: Boolean(res.cached),
+          cachedAt: res.cachedAt || null,
+          warning: res.warning || null,
+          openvpnBinaryExists: Boolean(res.openvpnBinaryExists),
+        };
+        toast(res.warning || `${fmtNum(state.vpngate.length)} VPNGate`, res.warning ? 'info' : 'ok');
       } catch (err) { toast(err.message, 'err'); }
       finally { state.busy.vpngate = false; renderExtensions(); }
+    });
+    $$('[data-imp-vg]', root).forEach((b) => {
+      b.addEventListener('click', async () => {
+        const item = state.vpngate && state.vpngate[Number(b.dataset.impVg)];
+        if (!item) return;
+        try {
+          const res = await api('POST', '/api/free/vpngate/import', {
+            ip: item.ip,
+            port: item.port,
+            countryShort: item.countryShort,
+            countryLong: item.countryLong,
+            tcpMs: item.tcpMs,
+            ovpnConfig: item.ovpnConfig,
+          });
+          if (res.state) state.S = res.state;
+          toast(res.openvpnBinaryExists
+            ? (lang === 'en' ? 'VPNGate server added — ready to connect!' : 'سرور VPNGate به لیست اضافه شد و آماده اتصال است.')
+            : (lang === 'en' ? 'Added to list. Install openvpn binary to connect inside Sayeban, or use .ovpn download.' : 'سرور به لیست اضافه شد. برای اتصال مستقیم داخل برنامه، باینری openvpn را نصب کنید یا فایل .ovpn را باز کنید.'),
+          'ok');
+          renderExtensions();
+        } catch (err) { toast(err.message, 'err'); }
+      });
     });
     $$('[data-dl-ovpn]', root).forEach((b) => {
       b.addEventListener('click', () => {
@@ -3105,9 +4484,15 @@
       });
     });
 
+    $$('[data-install-sidecar]', root).forEach((b) => {
+      b.addEventListener('click', () => installSidecarBinary(b.dataset.installSidecar));
+    });
+
+    $('#psi-country-btn', root)?.addEventListener('click', openPsiphonCountryModal);
     $('#psi-start', root)?.addEventListener('click', async () => {
       try {
-        await api('POST', '/api/sidecars/psiphon/start', { region: $('#psi-region', root)?.value.trim() || '' });
+        const curRegion = (state.S.settings && state.S.settings.psiphon && state.S.settings.psiphon.region) || '';
+        await api('POST', '/api/sidecars/psiphon/start', { region: curRegion });
         toast(t('common.success'), 'ok');
         renderExtensions();
       } catch (err) { toast(err.message, 'err'); }
@@ -3322,6 +4707,11 @@
           intensity: $('#chaff-intensity', root)?.value || 'low',
           targets: ($('#chaff-targets', root)?.value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
         });
+        await api('POST', '/api/settings', {
+          settings: {
+            trafficShaping: { stealthSchedule: $('#chaff-sched', root)?.value || 'off' },
+          },
+        });
         toast(t('common.success'), 'ok');
         renderExtensions();
       } catch (err) { toast(err.message, 'err'); }
@@ -3363,6 +4753,134 @@
         renderExtensions();
       } catch (err) { toast(err.message, 'err'); }
     });
+
+    $('#ap-enable', root)?.addEventListener('change', async (e) => {
+      try {
+        await api('POST', '/api/autopilot/toggle', { enabled: e.target.checked });
+        toast(t('common.success'), 'ok');
+        renderExtensions();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#ap-step-btn', root)?.addEventListener('click', async () => {
+      state.busy.autopilot = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/autopilot/step', {});
+        toast(`${t('ext.autopilotLevelLabel')} ${fmtNum(res.level)}: ${lang === 'en' ? res.stage.nameEn : res.stage.nameFa}`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.autopilot = false; renderExtensions(); }
+    });
+    $('#ap-reset-btn', root)?.addEventListener('click', async () => {
+      state.busy.autopilot = true;
+      renderExtensions();
+      try {
+        await api('POST', '/api/autopilot/reset', {});
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.autopilot = false; renderExtensions(); }
+    });
+
+    $('#fp-create-btn', root)?.addEventListener('click', async () => {
+      state.busy.friendPack = true;
+      renderExtensions();
+      try {
+        state.friendPack = await api('POST', '/api/free/friend-pack', {});
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.friendPack = false; renderExtensions(); }
+    });
+    $('#fp-copy-btn', root)?.addEventListener('click', () => copyText((state.friendPack && (state.friendPack.shareText || state.friendPack.inviteToken)) || ''));
+    $('#fp-qr-btn', root)?.addEventListener('click', () => {
+      if (!state.friendPack) return;
+      openQrModal({ name: t('ext.friendPackTitle'), raw: state.friendPack.qrPayload || state.friendPack.inviteToken });
+    });
+
+    const downloadBlob = (blob, filename) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    };
+    $('#drop-html-btn', root)?.addEventListener('click', async () => {
+      state.busy.offlineDrop = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/offline-drop', {});
+        state.offlineDrop = res;
+        downloadBlob(new Blob([res.htmlContent], { type: 'text/html;charset=utf-8' }), res.filenameHtml || 'sayeban-emergency.html');
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.offlineDrop = false; renderExtensions(); }
+    });
+    $('#drop-wav-btn', root)?.addEventListener('click', async () => {
+      state.busy.offlineDrop = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/free/offline-drop', {});
+        state.offlineDrop = res;
+        const bin = atob(res.wavBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        downloadBlob(new Blob([bytes], { type: 'audio/wav' }), res.filenameWav || 'sayeban-audio-drop.wav');
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+      finally { state.busy.offlineDrop = false; renderExtensions(); }
+    });
+    $('#drop-import-file', root)?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        let res;
+        if (/\.wav$/i.test(file.name) || file.type === 'audio/wav') {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          let bin = '';
+          for (let i = 0; i < buf.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+          }
+          res = await api('POST', '/api/free/offline-drop/import', { wavBase64: btoa(bin) });
+        } else {
+          const content = await file.text();
+          res = await api('POST', '/api/free/offline-drop/import', { content });
+        }
+        toast(`${fmtNum(res.added || res.found || 0)} ${t('subs.configsCount')}`, 'ok');
+        renderExtensions();
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    $('#tg-fetch-btn', root)?.addEventListener('click', async () => {
+      const botToken = ($('#tg-token', root)?.value || '').trim();
+      const chatId = ($('#tg-chat', root)?.value || '').trim();
+      state.busy.telegramDrop = true;
+      renderExtensions();
+      try {
+        const res = await api('POST', '/api/dead-drop/telegram', { botToken, chatId, import: true });
+        toast(`${fmtNum(res.added || res.found || 0)} ${t('subs.configsCount')}`, 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        state.busy.telegramDrop = false;
+        renderExtensions();
+      }
+    });
+
+    $('#mob-copy-sub', root)?.addEventListener('click', () => {
+      if (state.mobileBundle && state.mobileBundle.subUrl) copyText(state.mobileBundle.subUrl);
+    });
+    $('#mob-dl-sb', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('GET', '/api/mobile/singbox-profile');
+        downloadBlob(new Blob([JSON.stringify(res, null, 2)], { type: 'application/json;charset=utf-8' }), 'sayeban-mobile-singbox.json');
+        toast(t('common.success'), 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $$('[data-mob-copy]', root).forEach((b) => {
+      b.addEventListener('click', () => { if (b.dataset.mobCopy) copyText(b.dataset.mobCopy); });
+    });
   }
 
   /* ----------------------------- Settings View ----------------------------- */
@@ -3378,11 +4896,129 @@
     }
     const elev = state.elevatedStatus;
     const S = state.S.settings || {};
+    const eng = state.S.engine || {};
+    const coreType = ['xray', 'mihomo', 'hysteria', 'gost'].includes(S.coreType) ? S.coreType : 'sing-box';
+    const curTheme = normalizeThemePrefs(getSavedThemePrefs() || S.theme);
     const presets = (state.advisor && state.advisor.presets) || [];
     const profiles = state.S.profiles || [];
     const lang = I18N.getLang();
     root.innerHTML = `
       <div class="grid-2">
+        <section class="card ed-span2" style="grid-column:1 / -1">
+          <div class="card-head-row">
+            <h3 class="card-title">${ICONS.sliders} ${esc(t('settings.themeTitle'))}</h3>
+            <button type="button" class="btn ghost small" id="set-theme-reset">${esc(t('settings.themeReset'))}</button>
+          </div>
+          <label class="field">
+            <span>${esc(t('settings.themePreset'))}</span>
+            <div class="theme-card-grid">
+              ${THEME_PRESETS.map((pr) => `
+                <button type="button" class="theme-card ${curTheme.preset === pr.id ? 'is-active' : ''}" data-theme-preset="${esc(pr.id)}">
+                  <div class="theme-card-preview" style="background:${esc(pr.bg)}">
+                    <div class="tcp-side" style="background:${esc(pr.side)}"></div>
+                    <div class="tcp-main">
+                      <div class="tcp-bar" style="background:${esc(pr.accent)}"></div>
+                      <div class="tcp-cards">
+                        <div class="tcp-box" style="background:${esc(pr.card)}"></div>
+                        <div class="tcp-box" style="background:${esc(pr.card)}"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="theme-card-meta">
+                    <strong>${esc(themeLabel(pr))}</strong>
+                    <small>${esc(lang === 'en' ? pr.tagEn : pr.tagFa)}</small>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </label>
+          <div style="margin-top:14px;padding:12px;border-radius:var(--radius-sm);border:1px solid var(--border-soft);background:var(--card-deep-bg)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <strong style="font-size:12.5px">${esc(lang === 'en' ? 'Custom Theme Creator & Import/Export' : 'سازنده تم سفارشی و ورود/خروجی JSON')}</strong>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <input class="input" id="theme-custom-name" style="width:170px;padding:5px 8px" placeholder="${esc(lang === 'en' ? 'Theme name...' : 'نام تم جدید...')}">
+                <button type="button" class="btn primary small" id="theme-custom-save">${esc(lang === 'en' ? 'Save Current' : 'ذخیره تم فعلی')}</button>
+                <button type="button" class="btn ghost small" id="theme-custom-export">${esc(lang === 'en' ? 'Export JSON' : 'خروجی JSON')}</button>
+                <label class="btn ghost small" style="cursor:pointer">${esc(lang === 'en' ? 'Import JSON' : 'ورود JSON')}<input type="file" id="theme-custom-import" accept=".json" hidden></label>
+              </div>
+            </div>
+            ${((S.customThemes || []).length) ? (S.customThemes || []).map((ct) => `
+              <div class="custom-theme-row">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span style="width:16px;height:16px;border-radius:999px;background:${esc(ct.accent)};border:1px solid var(--border)"></span>
+                  <strong>${esc(ct.name)}</strong>
+                  <small class="caption ltr">${esc(ct.basePreset)} · ${esc(ct.surface)} · ${esc(ct.sidebar)}</small>
+                </div>
+                <div style="display:flex;gap:6px">
+                  <button type="button" class="btn ghost small" data-ct-apply="${esc(ct.id)}">${esc(lang === 'en' ? 'Apply' : 'اعمال')}</button>
+                  <button type="button" class="btn ghost small" data-ct-del="${esc(ct.id)}">${esc(lang === 'en' ? 'Delete' : 'حذف')}</button>
+                </div>
+              </div>
+            `).join('') : `<small class="caption">${esc(lang === 'en' ? 'Customize accent, surface, sidebar, and density above, then save it as your own theme.' : 'ظاهر، رنگ، بافت، سایدبار و تراکم دلخواه را بالا تنظیم کنید و به‌عنوان تم اختصاصی ذخیره نمایید.')}</small>`}
+          </div>
+          <div class="grid-3" style="margin-top:12px">
+            <label class="field">
+              <span>${esc(t('settings.themeAccent'))}</span>
+              <div style="display:flex;align-items:center;gap:8px">
+                <input type="color" id="set-theme-accent" value="${esc(curTheme.accent)}" style="width:42px;height:34px;padding:2px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);cursor:pointer">
+                <span class="caption ltr">${esc(curTheme.accent)}</span>
+              </div>
+            </label>
+            <div class="field">
+              <span>${esc(t('settings.themeRadius'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.radius === 'sharp' ? 'is-active' : ''}" data-theme-radius="sharp">${esc(t('settings.radiusSharp'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.radius === 'balanced' ? 'is-active' : ''}" data-theme-radius="balanced">${esc(t('settings.radiusBalanced'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.radius === 'soft' ? 'is-active' : ''}" data-theme-radius="soft">${esc(t('settings.radiusSoft'))}</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>${esc(t('settings.themeFontScale'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.fontScale === 'compact' ? 'is-active' : ''}" data-theme-scale="compact">${esc(t('settings.scaleCompact'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.fontScale === 'normal' ? 'is-active' : ''}" data-theme-scale="normal">${esc(t('settings.scaleNormal'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.fontScale === 'comfortable' ? 'is-active' : ''}" data-theme-scale="comfortable">${esc(t('settings.scaleComfortable'))}</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:10px">
+            <div class="field">
+              <span>${esc(t('settings.themeSurface'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.surface === 'glass' ? 'is-active' : ''}" data-theme-surface="glass">${esc(t('settings.surfaceGlass'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.surface === 'solid' ? 'is-active' : ''}" data-theme-surface="solid">${esc(t('settings.surfaceSolid'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.surface === 'bordered' ? 'is-active' : ''}" data-theme-surface="bordered">${esc(t('settings.surfaceBordered'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.surface === 'flat' ? 'is-active' : ''}" data-theme-surface="flat">${esc(t('settings.surfaceFlat'))}</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>${esc(t('settings.themeBgFx'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.bgFx === 'subtle' ? 'is-active' : ''}" data-theme-bgfx="subtle">${esc(t('settings.bgFxSubtle'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.bgFx === 'grid' ? 'is-active' : ''}" data-theme-bgfx="grid">${esc(t('settings.bgFxGrid'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.bgFx === 'aurora' ? 'is-active' : ''}" data-theme-bgfx="aurora">${esc(t('settings.bgFxAurora'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.bgFx === 'none' ? 'is-active' : ''}" data-theme-bgfx="none">${esc(t('settings.bgFxNone'))}</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>${esc(t('settings.themeDensity'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.density === 'compact' ? 'is-active' : ''}" data-theme-density="compact">${esc(t('settings.densityCompact'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.density === 'normal' ? 'is-active' : ''}" data-theme-density="normal">${esc(t('settings.densityNormal'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.density === 'spacious' ? 'is-active' : ''}" data-theme-density="spacious">${esc(t('settings.densitySpacious'))}</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>${esc(t('settings.themeSidebar'))}</span>
+              <div class="seg-pill-row">
+                <button type="button" class="seg-pill-btn ${curTheme.sidebar === 'dock' ? 'is-active' : ''}" data-theme-sidebar="dock">${esc(t('settings.sidebarDock'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.sidebar === 'floating' ? 'is-active' : ''}" data-theme-sidebar="floating">${esc(t('settings.sidebarFloating'))}</button>
+                <button type="button" class="seg-pill-btn ${curTheme.sidebar === 'minimal' ? 'is-active' : ''}" data-theme-sidebar="minimal">${esc(t('settings.sidebarMinimal'))}</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="card">
           <div class="card-head-row"><h3 class="card-title">${ICONS.sliders} ${esc(t('settings.title'))}</h3></div>
           <label class="field">
@@ -3392,6 +5028,31 @@
               <option value="en" ${lang === 'en' ? 'selected' : ''}>English (LTR)</option>
             </select>
           </label>
+          <div style="padding:10px;border-radius:var(--radius-sm);border:1px solid var(--border-soft);background:var(--card-deep-bg);margin-bottom:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+              <strong style="font-size:12px">${esc(t('settings.coreTitle'))}</strong>
+              <span class="nav-badge ltr">${esc(['sing-box', eng.xrayBinaryExists && 'Xray', eng.mihomoBinaryExists && 'Mihomo', eng.hysteriaBinaryExists && 'Hy2', eng.gostBinaryExists && 'GoST'].filter(Boolean).join(' + '))}</span>
+            </div>
+            <label class="field" style="margin-bottom:6px">
+              <span>${esc(t('settings.coreType'))}</span>
+              <select class="input" id="set-core-type">
+                <option value="sing-box" ${coreType === 'sing-box' ? 'selected' : ''}>${esc(t('settings.coreSingbox'))}</option>
+                <option value="xray" ${coreType === 'xray' ? 'selected' : ''}>${esc(t('settings.coreXray'))}</option>
+                <option value="mihomo" ${coreType === 'mihomo' ? 'selected' : ''}>${esc(t('settings.coreMihomo'))}</option>
+                <option value="hysteria" ${coreType === 'hysteria' ? 'selected' : ''}>Hysteria2 (Standalone QUIC/UDP)</option>
+                <option value="gost" ${coreType === 'gost' ? 'selected' : ''}>GoST v3 (Multi-Hop Relay)</option>
+              </select>
+            </label>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <small class="caption">${esc(t('settings.coreHint'))}</small>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${eng.xrayBinaryExists === false ? `<button type="button" class="btn primary small" id="set-install-xray" ${(state.S.installer && state.S.installer.running) ? 'disabled' : ''}>${ICONS.plus} ${esc(t('dash.xrayInstall'))}</button>` : `<span class="badge-ok">${esc(t('settings.xrayReady'))}</span>`}
+                ${eng.mihomoBinaryExists === false ? `<button type="button" class="btn ghost small" id="set-install-mihomo" ${(state.S.installer && state.S.installer.running) ? 'disabled' : ''}>${ICONS.plus} ${esc(t('dash.mihomoInstall'))}</button>` : `<span class="badge-ok">${esc(t('settings.mihomoReady'))}</span>`}
+                ${eng.hysteriaBinaryExists === false ? `<button type="button" class="btn ghost small" id="set-install-hysteria" ${(state.S.installer && state.S.installer.running) ? 'disabled' : ''}>${ICONS.plus} Hysteria2</button>` : `<span class="badge-ok">Hy2 ✓</span>`}
+                ${eng.gostBinaryExists === false ? `<button type="button" class="btn ghost small" id="set-install-gost" ${(state.S.installer && state.S.installer.running) ? 'disabled' : ''}>${ICONS.plus} GoST v3</button>` : `<span class="badge-ok">GoST ✓</span>`}
+              </div>
+            </div>
+          </div>
           <div class="ed-grid">
             <label class="field">
               <span>${esc(t('settings.localPort'))}</span>
@@ -3441,6 +5102,19 @@
           </div>
           <label class="check-row"><input type="checkbox" id="set-rec-frag" ${S.recordFragment ? 'checked' : ''}><span>${esc(t('settings.recordFragment'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-ts" ${S.trafficShaping && S.trafficShaping.enabled ? 'checked' : ''}><span>${esc(t('settings.trafficShaping'))}</span></label>
+          <label class="field">
+            <span>${esc(t('ext.chaffSchedLabel'))}</span>
+            <select class="input" id="set-stealth-sched">
+              ${(() => {
+                const sc = (S.trafficShaping && S.trafficShaping.stealthSchedule) || 'off';
+                return `
+                  <option value="off" ${sc === 'off' ? 'selected' : ''}>${esc(t('ext.chaffSchedOff'))}</option>
+                  <option value="night_strict" ${sc === 'night_strict' ? 'selected' : ''}>${esc(t('ext.chaffSchedNight'))}</option>
+                  <option value="always_adaptive" ${sc === 'always_adaptive' ? 'selected' : ''}>${esc(t('ext.chaffSchedAdaptive'))}</option>
+                `;
+              })()}
+            </select>
+          </label>
           <label class="check-row"><input type="checkbox" id="set-blackout" ${S.blackoutMode ? 'checked' : ''}><span>${esc(t('settings.blackoutMode'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-mux" ${S.muxEnabled ? 'checked' : ''}><span>${esc(t('settings.muxEnabled'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-dns-prot" ${S.dnsLeakProtection !== false ? 'checked' : ''}><span>${esc(t('settings.dnsLeakProtection'))}</span></label>
@@ -3449,6 +5123,7 @@
           <label class="check-row"><input type="checkbox" id="set-cb-en" ${S.circuitBreakerEnabled !== false ? 'checked' : ''}><span>${esc(t('settings.circuitBreaker'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-clean-rot" ${S.cleanIpAutoRotate ? 'checked' : ''}><span>${esc(t('settings.cleanIpAutoRotate'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-op-switch" ${S.operatorAutoSwitch !== false ? 'checked' : ''}><span>${esc(t('settings.operatorAutoSwitch'))}</span></label>
+          <label class="check-row"><input type="checkbox" id="set-geo-isp" ${S.geoIspAutoProfile !== false ? 'checked' : ''}><span>${esc(t('diag.geoIspAuto'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-autostart" ${S.autoStart ? 'checked' : ''}><span>${esc(t('settings.autoStart'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-autoconn" ${S.autoConnect ? 'checked' : ''}><span>${esc(t('settings.autoConnect'))}</span></label>
           <label class="check-row"><input type="checkbox" id="set-notify" ${S.desktopNotifications !== false ? 'checked' : ''}><span>${esc(t('settings.desktopNotifications'))}</span></label>
@@ -3471,6 +5146,16 @@
             <button type="button" class="btn primary" id="set-save">${esc(t('settings.saveSettings'))}</button>
             <button type="button" class="btn ghost" id="set-cleanup">${esc(t('settings.cleanupProxy'))}</button>
             <button type="button" class="btn ghost" id="set-core-upd">${esc(t('settings.coreUpdate'))}</button>
+          </div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-soft);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+            <div>
+              <strong style="font-size:12.5px">${esc(lang === 'en' ? 'Sayeban Version' : 'نسخه برنامه سایه‌بان')}: <span class="ltr">v${esc((state.S.app && state.S.app.version) || '2.0.0')}</span></strong>
+              <div class="caption" id="set-update-status">${esc(lang === 'en' ? 'Check for newer releases or view changelog' : 'بررسی انتشار نسخه جدید یا مشاهده تاریخچه تغییرات')}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn ghost small" id="set-check-update">${ICONS.refresh} ${esc(lang === 'en' ? 'Check for Update' : 'بررسی آپدیت')}</button>
+              <button type="button" class="btn ghost small" id="set-open-changelog">${ICONS.route} ${esc(lang === 'en' ? 'Changelog' : 'تغییرات نسخه‌ها')}</button>
+            </div>
           </div>
         </section>
 
@@ -3526,6 +5211,195 @@
       </div>
     `;
 
+    $$('[data-theme-preset]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        const pr = THEME_PRESETS.find((x) => x.id === b.dataset.themePreset) || THEME_PRESETS[0];
+        applyThemePrefs({
+          preset: pr.id,
+          accent: pr.accent,
+          radius: pr.radius || 'balanced',
+          fontScale: curTheme.fontScale || 'normal',
+          surface: pr.surface || 'glass',
+          density: pr.density || 'normal',
+          bgFx: pr.bgFx || 'subtle',
+          sidebar: pr.sidebar || 'dock',
+        }, true);
+        renderSettings();
+      });
+    });
+    $('#set-theme-accent', root)?.addEventListener('change', (e) => {
+      applyThemePrefs({ ...curTheme, accent: e.target.value }, true);
+      renderSettings();
+    });
+    $$('[data-theme-radius]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, radius: b.dataset.themeRadius }, true);
+        renderSettings();
+      });
+    });
+    $$('[data-theme-scale]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, fontScale: b.dataset.themeScale }, true);
+        renderSettings();
+      });
+    });
+    $$('[data-theme-surface]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, surface: b.dataset.themeSurface }, true);
+        renderSettings();
+      });
+    });
+    $$('[data-theme-bgfx]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, bgFx: b.dataset.themeBgfx }, true);
+        renderSettings();
+      });
+    });
+    $$('[data-theme-density]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, density: b.dataset.themeDensity }, true);
+        renderSettings();
+      });
+    });
+    $$('[data-theme-sidebar]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        applyThemePrefs({ ...curTheme, sidebar: b.dataset.themeSidebar }, true);
+        renderSettings();
+      });
+    });
+    $('#set-theme-reset', root)?.addEventListener('click', () => {
+      applyThemePrefs({
+        preset: 'midnight-teal', accent: '#2dd4bf', radius: 'balanced', fontScale: 'normal',
+        surface: 'glass', density: 'normal', bgFx: 'subtle', sidebar: 'dock',
+      }, true);
+      renderSettings();
+    });
+    $('#set-install-xray', root)?.addEventListener('click', () => runInstall('install-xray'));
+    $('#set-install-mihomo', root)?.addEventListener('click', () => runInstall('install-mihomo'));
+    $('#set-install-hysteria', root)?.addEventListener('click', () => runInstall('install-hysteria'));
+    $('#set-install-gost', root)?.addEventListener('click', () => runInstall('install-gost'));
+    $('#theme-custom-save', root)?.addEventListener('click', async () => {
+      const name = ($('#theme-custom-name', root)?.value || '').trim();
+      if (!name) return toast(lang === 'en' ? 'Enter a theme name' : 'نام تم را وارد کنید', 'err');
+      try {
+        const res = await api('POST', '/api/themes/custom', { action: 'save', name, theme: curTheme });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? 'Custom theme saved' : 'تم سفارشی ذخیره شد', 'ok');
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#theme-custom-export', root)?.addEventListener('click', () => {
+      const list = (S.customThemes || []);
+      const blob = new Blob([JSON.stringify({ app: 'Sayeban', themes: list }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'sayeban-custom-themes.json';
+      a.click();
+    });
+    $('#theme-custom-import', root)?.addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const obj = JSON.parse(await f.text());
+        const themes = Array.isArray(obj) ? obj : (obj.themes || [obj]);
+        const res = await api('POST', '/api/themes/custom', { action: 'import', themes });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? `Imported ${res.imported} theme(s)` : `${fmtNum(res.imported)} تم سفارشی وارد شد`, 'ok');
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $$('[data-ct-apply]', root).forEach((b) => b.addEventListener('click', () => {
+      const ct = (S.customThemes || []).find((x) => x.id === b.dataset.ctApply);
+      if (!ct) return;
+      applyThemePrefs({ ...ct, preset: `custom:${ct.id}` }, true);
+      renderSettings();
+    }));
+    $$('[data-ct-del]', root).forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/themes/custom', { action: 'delete', id: b.dataset.ctDel });
+        if (res.state) state.S = res.state;
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    }));
+    $('#usage-refresh-btn', root)?.addEventListener('click', async () => {
+      const box = $('#usage-report-box', root);
+      if (!box) return;
+      try {
+        const rep = await api('GET', '/api/usage');
+        const fmtB = (n) => (typeof fmtBytes === 'function' ? fmtBytes(n) : `${Math.round((n || 0) / 1024)} KB`);
+        const renderBars = (list) => {
+          if (!list || !list.length) return `<span class="caption">—</span>`;
+          const mx = Math.max(1, ...list.map((x) => x.bytes || 0));
+          return list.map((x) => `<div class="usage-bar-row"><span class="ltr">${esc(x.name)}</span><div class="usage-bar-track"><div class="usage-bar-fill" style="width:${Math.max(4, Math.round((x.bytes / mx) * 100))}%"></div></div><span class="ltr">${esc(fmtB(x.bytes))}</span></div>`).join('');
+        };
+        box.innerHTML = `
+          <div class="grid-3" style="margin-bottom:10px">
+            <div class="catalog-card"><small class="caption">${lang === 'en' ? 'Today' : 'امروز'}</small><strong class="ltr">${esc(fmtB(rep.today.total))}</strong></div>
+            <div class="catalog-card"><small class="caption">${lang === 'en' ? 'This Month' : 'این ماه'}</small><strong class="ltr">${esc(fmtB(rep.month.total))}</strong></div>
+            <div class="catalog-card"><small class="caption">${lang === 'en' ? 'Total Recorded' : 'کل ثبت‌شده'}</small><strong class="ltr">${esc(fmtB(rep.total.total))}</strong></div>
+          </div>
+          <div class="grid-3">
+            <div><strong style="font-size:12px;display:block;margin-bottom:6px">${lang === 'en' ? 'Top Apps' : 'برنامه‌های پرمصرف'}</strong>${renderBars(rep.topApps)}</div>
+            <div><strong style="font-size:12px;display:block;margin-bottom:6px">${lang === 'en' ? 'Top Servers' : 'سرورهای پرمصرف'}</strong>${renderBars(rep.topNodes)}</div>
+            <div><strong style="font-size:12px;display:block;margin-bottom:6px">${lang === 'en' ? 'Top Countries' : 'کشورهای پرمصرف'}</strong>${renderBars(rep.topCountries)}</div>
+          </div>`;
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#auto-rule-add', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/automation', {
+          action: 'save',
+          name: $('#ar-name', root)?.value || '',
+          triggerType: $('#ar-trigger', root)?.value || 'time',
+          startTime: $('#ar-start', root)?.value || '23:00',
+          endTime: $('#ar-end', root)?.value || '07:00',
+          networkMatch: $('#ar-net', root)?.value || '',
+          actionType: $('#ar-action', root)?.value || 'theme',
+          actionValue: $('#ar-val', root)?.value || 'stealth-oled',
+        });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? 'Automation rule saved' : 'قانون اتوماسیون اضافه شد', 'ok');
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#auto-rule-eval', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/automation', { action: 'evaluate' });
+        const matched = res.matched || [];
+        toast(matched.length ? `${matched.length} rule(s) matched: ${matched.map((x) => x.name).join(', ')}` : (lang === 'en' ? 'No rules matched right now' : 'الان هیچ قانونی منطبق نیست'), matched.length ? 'ok' : 'info');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $$('[data-ar-toggle]', root).forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/automation', { action: 'toggle', id: b.dataset.arToggle });
+        if (res.state) state.S = res.state;
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    }));
+    $$('[data-ar-del]', root).forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/automation', { action: 'delete', id: b.dataset.arDel });
+        if (res.state) state.S = res.state;
+        renderSettings();
+      } catch (err) { toast(err.message, 'err'); }
+    }));
+    $('#set-check-update', root)?.addEventListener('click', async () => {
+      const statusEl = $('#set-update-status', root);
+      if (statusEl) statusEl.textContent = lang === 'en' ? 'Checking...' : 'در حال بررسی...';
+      try {
+        const res = await api('GET', '/api/app-update/check');
+        if (statusEl) {
+          statusEl.textContent = res.updateAvailable
+            ? (lang === 'en' ? `New version available: v${res.latestVersion}` : `نسخه جدید در دسترس است: v${res.latestVersion}`)
+            : (res.message || (lang === 'en' ? `Up to date (v${res.currentVersion})` : `برنامه به‌روز است (v${res.currentVersion})`));
+        }
+        toast(res.updateAvailable ? `v${res.latestVersion}` : (res.message || 'Up to date'), res.updateAvailable ? 'ok' : 'info');
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message;
+        toast(err.message, 'err');
+      }
+    });
+    $('#set-open-changelog', root)?.addEventListener('click', openChangelogModal);
     $('#set-lang', root)?.addEventListener('change', (e) => {
       applyLanguageImmediate(e.target.value, true);
     });
@@ -3581,6 +5455,7 @@
       try {
         await api('POST', '/api/settings', {
           settings: {
+            coreType: $('#set-core-type', root)?.value || 'sing-box',
             localPort: Number($('#set-port', root).value),
             autoPortFallback: $('#set-port-fallback', root).checked,
             tunStack: $('#set-stack', root).value,
@@ -3596,7 +5471,10 @@
             fragmentFallbackDelay: $('#set-frag-delay', root).value.trim() || '200ms',
             recordFragment: $('#set-rec-frag', root).checked,
             blackoutMode: $('#set-blackout', root).checked,
-            trafficShaping: { enabled: $('#set-ts', root).checked },
+            trafficShaping: {
+              enabled: $('#set-ts', root).checked,
+              stealthSchedule: $('#set-stealth-sched', root)?.value || 'off',
+            },
             muxEnabled: $('#set-mux', root).checked,
             dnsLeakProtection: $('#set-dns-prot', root).checked,
             autoFailover: $('#set-failover', root).checked,
@@ -3604,6 +5482,7 @@
             circuitBreakerEnabled: $('#set-cb-en', root).checked,
             cleanIpAutoRotate: $('#set-clean-rot', root).checked,
             operatorAutoSwitch: $('#set-op-switch', root).checked,
+            geoIspAutoProfile: $('#set-geo-isp', root)?.checked !== false,
             autoStart: $('#set-autostart', root).checked,
             autoConnect: $('#set-autoconn', root).checked,
             desktopNotifications: $('#set-notify', root).checked,
@@ -3682,7 +5561,11 @@
       try { const r = await api('POST', '/api/system-proxy/cleanup', {}); toast(r.message || t('common.success'), 'ok'); } catch (err) { toast(err.message, 'err'); }
     });
     $('#set-core-upd', root)?.addEventListener('click', async () => {
-      try { const r = await api('GET', '/api/tools'); toast(`${r.current}${r.latest ? ` · Latest: ${r.latest.version}` : ''}`, 'ok'); } catch (err) { toast(err.message, 'err'); }
+      try {
+        const r = await api('GET', '/api/tools');
+        const xInfo = eng.xrayBinaryExists ? ' · Xray Ready' : ' · Xray Missing';
+        toast(`${r.current}${r.latest ? ` · Latest: ${r.latest.version}` : ''}${xInfo}`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
     });
   }
 
@@ -3698,6 +5581,21 @@
     } finally {
       state.busy.install = false;
       if (state.view === 'dashboard') renderDashboard(); else renderActiveView();
+    }
+  }
+
+  async function installSidecarBinary(kind) {
+    if (state.busy.sidecarInstall || (state.S && state.S.installer && state.S.installer.running)) return;
+    state.busy.sidecarInstall = kind;
+    if (state.view === 'extensions') renderExtensions();
+    try {
+      const r = await api('POST', `/api/sidecars/${encodeURIComponent(kind)}/install`, {});
+      toast(r.message || t('common.success'), 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      state.busy.sidecarInstall = null;
+      if (state.view === 'extensions') renderExtensions();
     }
   }
 
@@ -3864,11 +5762,90 @@
       if (localStorage.getItem('sayeban_compact') === '1') applyCompactMode(true);
     } catch {}
 
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    const syncOfflineBanner = () => {
+      const b = $('#offline-banner');
+      if (b) b.hidden = navigator.onLine !== false;
+    };
+    syncOfflineBanner();
+    window.addEventListener('online', syncOfflineBanner);
+    window.addEventListener('offline', syncOfflineBanner);
+
+    let deferredInstallPrompt = null;
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    const pwaBtn = $('#pwa-install-btn');
+    if (pwaBtn && !isStandalone) {
+      if (isIos) pwaBtn.hidden = false;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        pwaBtn.hidden = false;
+      });
+      window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        pwaBtn.hidden = true;
+      });
+      pwaBtn.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          try { await deferredInstallPrompt.userChoice; } catch {}
+          deferredInstallPrompt = null;
+          pwaBtn.hidden = true;
+          return;
+        }
+        const steps = t('mob.iosSteps');
+        const mRoot = $('#modal-root');
+        if (!mRoot) return;
+        mRoot.hidden = false;
+        mRoot.innerHTML = `
+          <div class="modal-backdrop" id="ios-pwa-backdrop">
+            <div class="modal-card">
+              <div class="modal-head">
+                <h3>${esc(t('mob.iosTitle'))}</h3>
+                <button type="button" class="icon-btn" id="ios-pwa-close">✕</button>
+              </div>
+              <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
+                ${(Array.isArray(steps) ? steps : [steps]).map((s) => `<div class="caption" style="margin:0;color:var(--text)">${esc(s)}</div>`).join('')}
+              </div>
+              <div class="modal-foot">
+                <button type="button" class="btn primary small" id="ios-pwa-ok">${esc(t('common.close'))}</button>
+              </div>
+            </div>
+          </div>
+        `;
+        const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+        $('#ios-pwa-close', mRoot)?.addEventListener('click', closeM);
+        $('#ios-pwa-ok', mRoot)?.addEventListener('click', closeM);
+        $('#ios-pwa-backdrop', mRoot)?.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'ios-pwa-backdrop') closeM(); });
+      });
+    }
+
     $('#lang-btn-fa')?.addEventListener('click', () => applyLanguageImmediate('fa', true));
     $('#lang-btn-en')?.addEventListener('click', () => applyLanguageImmediate('en', true));
+    $('#theme-quick-btn')?.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'midnight-teal';
+      const lastDark = (() => { try { return localStorage.getItem('sayeban_last_dark_theme') || 'midnight-teal'; } catch { return 'midnight-teal'; } })();
+      const nextId = cur === 'daylight-crisp' ? lastDark : 'daylight-crisp';
+      const presetObj = THEME_PRESETS.find((x) => x.id === nextId) || THEME_PRESETS[0];
+      const base = getSavedThemePrefs() || (state.S && state.S.settings && state.S.settings.theme) || {};
+      applyThemePrefs({ ...base, preset: presetObj.id, accent: presetObj.accent }, true);
+      if (state.view === 'settings') renderSettings();
+    });
     $('#compact-btn')?.addEventListener('click', () => {
       const next = !document.body.classList.contains('compact-sidebar');
       applyCompactMode(next);
+    });
+    $('#tooltip-mode-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleTooltipModePopover(e.currentTarget);
+    });
+    $('#top-notif-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleNotifPopover(e.currentTarget);
     });
 
     $('#sidebar-killswitch')?.addEventListener('click', async () => {
@@ -3959,6 +5936,8 @@
     try {
       const stRes = await api('GET', '/api/state');
       state.S = stRes.state;
+      const savedTheme = getSavedThemePrefs();
+      applyThemePrefs(savedTheme || (state.S.settings && state.S.settings.theme) || {}, false);
       const savedLang = (() => { try { return localStorage.getItem('sayeban_lang'); } catch { return null; } })();
       if (savedLang && (savedLang === 'fa' || savedLang === 'en')) {
         I18N.setLang(savedLang);
@@ -3972,6 +5951,436 @@
       renderActiveView();
       refreshAdvisor();
       connectSse();
+      $('#brand-ver')?.addEventListener('click', openChangelogModal);
+      document.addEventListener('paste', async (e) => {
+        const target = e.target;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+        const text = ((e.clipboardData || window.clipboardData)?.getData('text') || '').trim();
+        if (!text || text.length < 10) return;
+        const looksLikeProxy = /(vless|vmess|trojan|ss|ssr|hysteria2|hy2|tuic|wireguard|awg|ssconf|socks5?):\/\//i.test(text);
+        const looksLikeSub = /^https?:\/\/\S+$/i.test(text) && /(sub|clash|v2ray|sing|config|link|node)/i.test(text);
+        const looksLikeBase64 = text.length > 48 && /^[A-Za-z0-9+/=_-]+$/.test(text.replace(/\s+/g, ''));
+        if (!looksLikeProxy && !looksLikeSub && !looksLikeBase64) return;
+        e.preventDefault();
+        try {
+          if (looksLikeSub && !looksLikeProxy) {
+            await api('POST', '/api/subscriptions', { url: text, name: 'Clipboard Sub' });
+            toast(I18N.getLang() === 'en' ? 'Subscription imported from Ctrl+V' : 'اشتراک از کلیپ‌بورد (Ctrl+V) اضافه شد', 'ok');
+          } else {
+            const res = await api('POST', '/api/import', { text });
+            if (res.state) state.S = res.state;
+            toast(I18N.getLang() === 'en' ? `Imported ${res.added || 0} config(s) via Ctrl+V` : `${fmtNum(res.added || 0)} کانفیگ با Ctrl+V خودکار اضافه شد`, res.added ? 'ok' : 'info');
+          }
+          renderActiveView();
+        } catch (err) {
+          if (looksLikeProxy || looksLikeSub) toast(err.message, 'err');
+        }
+      });
+      document.addEventListener('keydown', async (e) => {
+        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'x') {
+          e.preventDefault();
+          try {
+            const res = await api('POST', '/api/ops/panic', {});
+            toast(res.message || 'Panic Mode', 'ok');
+            renderActiveView();
+          } catch (err) { toast(err.message, 'err'); }
+        }
+      });
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  function toggleTooltipModePopover(anchor) {
+    const existing = document.getElementById('tooltip-mode-pop');
+    if (existing) { existing.remove(); anchor.setAttribute('aria-expanded', 'false'); return; }
+    document.getElementById('notif-pop')?.remove();
+    const cur = window.SayebanTooltips ? window.SayebanTooltips.getMode() : 'full';
+    const lang = I18N.getLang();
+    const opts = [
+      { id: 'full', label: lang === 'en' ? 'Full (all items)' : 'کامل (همه گزینه‌ها)' },
+      { id: 'medium', label: lang === 'en' ? 'Medium (important only)' : 'متوسط (فقط موارد مهم)' },
+      { id: 'off', label: lang === 'en' ? 'Off (disabled)' : 'غیرفعال' },
+    ];
+    const pop = document.createElement('div');
+    pop.id = 'tooltip-mode-pop';
+    pop.className = 'tooltip-mode-pop';
+    pop.innerHTML = `<div class="caption" style="padding:4px 8px;font-weight:700">${esc(lang === 'en' ? 'Tooltip Mode' : 'حالت راهنمای ابزار (؟)')}</div>` +
+      opts.map((o) => `<button type="button" class="tooltip-mode-opt ${cur === o.id ? 'is-active' : ''}" data-tmode="${o.id}"><span>${esc(o.label)}</span><span>${cur === o.id ? '✓' : ''}</span></button>`).join('');
+    document.body.appendChild(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(10, Math.min(window.innerWidth - 230, r.left))}px`;
+    pop.style.bottom = `${Math.max(10, window.innerHeight - r.top + 8)}px`;
+    anchor.setAttribute('aria-expanded', 'true');
+    const close = () => { pop.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
+    const onDoc = (ev) => { if (!pop.contains(ev.target) && ev.target !== anchor) close(); };
+    setTimeout(() => document.addEventListener('click', onDoc), 0);
+    pop.querySelectorAll('[data-tmode]').forEach((b) => b.addEventListener('click', async () => {
+      const m = b.dataset.tmode;
+      if (window.SayebanTooltips) window.SayebanTooltips.setMode(m);
+      syncChrome();
+      try { await api('POST', '/api/settings', { settings: { tooltipMode: m } }); } catch {}
+      toast(lang === 'en' ? `Tooltips: ${m}` : `حالت راهنما: ${m === 'full' ? 'کامل' : (m === 'medium' ? 'متوسط' : 'غیرفعال')}`, 'ok');
+      close();
+    }));
+  }
+
+  function toggleNotifPopover(anchor) {
+    const existing = document.getElementById('notif-pop');
+    if (existing) { existing.remove(); anchor.setAttribute('aria-expanded', 'false'); return; }
+    document.getElementById('tooltip-mode-pop')?.remove();
+    const lang = I18N.getLang();
+    const list = (state.S && state.S.settings && state.S.settings.notifications) || [];
+    const pop = document.createElement('div');
+    pop.id = 'notif-pop';
+    pop.className = 'notif-pop';
+    pop.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px">
+        <strong style="font-size:12.5px">${esc(lang === 'en' ? 'Notifications' : 'مرکز اعلان‌ها')}</strong>
+        ${list.length ? `<button type="button" class="btn ghost small" id="notif-clear-all">${esc(lang === 'en' ? 'Clear' : 'پاک‌سازی')}</button>` : ''}
+      </div>
+      <div class="notif-list">
+        ${list.length ? list.map((n) => `
+          <div class="notif-item level-${esc(n.level || 'info')}">
+            <strong>${esc(n.title || '')}</strong>
+            <div>${esc(n.body || '')}</div>
+            <small class="ltr">${esc(n.ts ? new Date(n.ts).toLocaleString(lang === 'en' ? 'en-US' : 'fa-IR') : '')}</small>
+          </div>
+        `).join('') : `<div class="caption" style="padding:12px;text-align:center">${esc(lang === 'en' ? 'No alerts right now.' : 'هیچ اعلانی وجود ندارد.')}</div>`}
+      </div>`;
+    document.body.appendChild(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.top = `${Math.min(window.innerHeight - 160, r.bottom + 8)}px`;
+    pop.style.left = `${Math.max(10, Math.min(window.innerWidth - 332, r.left - 140))}px`;
+    anchor.setAttribute('aria-expanded', 'true');
+    const close = () => { pop.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
+    const onDoc = (ev) => { if (!pop.contains(ev.target) && ev.target !== anchor) close(); };
+    setTimeout(() => document.addEventListener('click', onDoc), 0);
+    pop.querySelector('#notif-clear-all')?.addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/notifications/clear', {});
+        if (state.S && state.S.settings) state.S.settings.notifications = [];
+        syncChrome();
+        close();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  async function runGoogleAiCheck(nodeId) {
+    const lang = I18N.getLang();
+    state.busy.googleCheck = true;
+    if (state.view === 'configs') renderConfigs();
+    try {
+      const res = await api('POST', '/api/nodes/check-google', { nodeId });
+      const rows = (res.results || []).map((r) => `
+        <div class="custom-theme-row">
+          <strong class="ltr">${esc(lang === 'en' ? r.labelEn : r.labelFa)}</strong>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="caption ltr">${r.ms != null ? `${fmtNum(r.ms)} ms` : '—'}</span>
+            <span class="google-badge ${r.ok ? 'ok' : (r.state === 'timeout' ? 'warn' : 'bad')}">${esc(lang === 'en' ? r.labelEn : r.labelFa)} · ${esc(lang === 'en' ? (r.ok ? 'OK' : r.state) : (r.ok ? 'سالم' : r.state))}</span>
+          </div>
+        </div>
+      `).join('');
+      const mRoot = $('#modal-root');
+      if (mRoot) {
+        mRoot.hidden = false;
+        mRoot.innerHTML = `
+          <div class="modal-backdrop" id="gc-backdrop">
+            <div class="modal-card" style="max-width:520px">
+              <div class="modal-head">
+                <h3>${esc(lang === 'en' ? 'Google / Gemini 403 Check' : 'نتیجه تست دسترسی گوگل و جمینای (403)')}</h3>
+                <button type="button" class="icon-btn" id="gc-close">✕</button>
+              </div>
+              <div class="modal-body">
+                <p style="margin-top:0">${esc(lang === 'en' ? res.summaryEn : res.summaryFa)}</p>
+                <div class="caption" style="margin-bottom:8px">${esc(res.viaProxy ? (lang === 'en' ? 'Checked via active VPN proxy.' : 'تست از طریق پروکسی فعال VPN انجام شد.') : (lang === 'en' ? 'Checked directly (VPN not connected).' : 'VPN متصل نیست — تست به‌صورت مستقیم انجام شد.'))}</div>
+                ${rows}
+              </div>
+              <div class="modal-foot"><button type="button" class="btn primary small" id="gc-ok">${esc(t('common.close'))}</button></div>
+            </div>
+          </div>`;
+        const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+        $('#gc-close', mRoot)?.addEventListener('click', closeM);
+        $('#gc-ok', mRoot)?.addEventListener('click', closeM);
+        $('#gc-backdrop', mRoot)?.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'gc-backdrop') closeM(); });
+      }
+      toast(lang === 'en' ? res.summaryEn : res.summaryFa, res.verdict === 'ok' ? 'ok' : 'info');
+    } catch (err) { toast(err.message, 'err'); }
+    finally {
+      state.busy.googleCheck = false;
+      if (state.view === 'configs') renderConfigs();
+    }
+  }
+
+  function openNpvModal() {
+    const mRoot = $('#modal-root');
+    if (!mRoot) return;
+    const lang = I18N.getLang();
+    mRoot.hidden = false;
+    mRoot.innerHTML = `
+      <div class="modal-backdrop" id="npv-backdrop">
+        <div class="modal-card" style="max-width:580px">
+          <div class="modal-head">
+            <h3>${esc(lang === 'en' ? 'NapsternetV (.npv / .npvt / .npvs) Converter' : 'تبدیل و رمزگشایی فایل‌های NapsternetV (.npv / .npvt / .npvs)')}</h3>
+            <button type="button" class="icon-btn" id="npv-close">✕</button>
+          </div>
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+            <div class="catalog-card">
+              <strong>${esc(lang === 'en' ? 'Import & Decode (.npv / .npvt / .npvs)' : 'ورود و رمزگشایی فایل یا متن NPV')}</strong>
+              <input type="file" id="npv-file" accept=".npv,.npvt,.npvs,.txt,.json">
+              <textarea class="input ltr" id="npv-text" rows="4" placeholder="npvt://... or JSON / Base64 / URI"></textarea>
+              <input type="password" class="input ltr" id="npv-imp-pass" placeholder="${esc(lang === 'en' ? 'Passphrase (for encrypted .npvs)' : 'رمز عبور (برای فایل‌های .npvs رمزنگاری‌شده)')}">
+              <button type="button" class="btn primary small" id="npv-imp-btn">${esc(lang === 'en' ? 'Decode & Import' : 'رمزگشایی و افزودن به سرورها')}</button>
+            </div>
+            <div class="catalog-card">
+              <strong>${esc(lang === 'en' ? 'Export Current Configs' : 'تبدیل و خروجی سرورهای فعلی')}</strong>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                <select class="input" id="npv-exp-fmt" style="width:auto">
+                  <option value="npvt">.npvt (Base64 URI)</option>
+                  <option value="npv">.npv (JSON)</option>
+                  <option value="npvs">.npvs (AES-256 Encrypted Vault)</option>
+                </select>
+                <input type="password" class="input ltr" id="npv-exp-pass" style="flex:1;min-width:150px" placeholder="${esc(lang === 'en' ? 'Optional vault password' : 'رمز اختیاری برای .npvs')}">
+                <button type="button" class="btn ghost small" id="npv-exp-btn">${esc(lang === 'en' ? 'Download File' : 'دانلود فایل')}</button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot"><button type="button" class="btn ghost small" id="npv-ok">${esc(t('common.close'))}</button></div>
+        </div>
+      </div>`;
+    const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+    $('#npv-close', mRoot)?.addEventListener('click', closeM);
+    $('#npv-ok', mRoot)?.addEventListener('click', closeM);
+    $('#npv-backdrop', mRoot)?.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'npv-backdrop') closeM(); });
+    let pickedName = '';
+    $('#npv-file', mRoot)?.addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      pickedName = f.name;
+      $('#npv-text', mRoot).value = await f.text();
+    });
+    $('#npv-imp-btn', mRoot)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/npv/import', {
+          content: $('#npv-text', mRoot)?.value || '',
+          filename: pickedName,
+          passphrase: $('#npv-imp-pass', mRoot)?.value || '',
+        });
+        if (res.state) state.S = res.state;
+        toast(lang === 'en' ? `Imported ${res.added} config(s) (${res.decodedMethod})` : `${fmtNum(res.added)} کانفیگ وارد شد (${res.decodedMethod})`, res.added ? 'ok' : 'info');
+        if (state.view === 'configs') renderConfigs();
+        closeM();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#npv-exp-btn', mRoot)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/npv/export', {
+          format: $('#npv-exp-fmt', mRoot)?.value || 'npvt',
+          passphrase: $('#npv-exp-pass', mRoot)?.value || '',
+        });
+        const blob = new Blob([res.content || ''], { type: res.mime || 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = res.filename || 'sayeban-export.npvt';
+        a.click();
+        toast(`${res.filename} (${fmtNum(res.count || 0)})`, 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  async function openChangelogModal() {
+    const mRoot = $('#modal-root');
+    if (!mRoot) return;
+    const lang = I18N.getLang();
+    mRoot.hidden = false;
+    mRoot.innerHTML = `<div class="modal-backdrop"><div class="modal-card"><div class="modal-body">${esc(lang === 'en' ? 'Loading changelog...' : 'در حال دریافت تاریخچه تغییرات...')}</div></div></div>`;
+    try {
+      const res = await api('GET', '/api/changelog');
+      const entries = res.entries || [];
+      let catFilter = 'all';
+      let query = '';
+      const parseItem = (txt) => {
+        const s = String(txt || '');
+        const m = s.match(/^\[(feat|theme|fix)\]\s*/i);
+        if (m) return { cat: m[1].toLowerCase(), text: s.slice(m[0].length) };
+        return { cat: 'feat', text: s };
+      };
+      const catLabel = (c) => (lang === 'en'
+        ? (c === 'feat' ? 'NEW' : (c === 'theme' ? 'UI' : 'FIX'))
+        : (c === 'feat' ? 'ویژگی' : (c === 'theme' ? 'ظاهر' : 'رفع باگ')));
+      const render = () => {
+        const q = query.trim().toLowerCase();
+        const bodyHtml = entries.map((en) => {
+          const rawItems = (lang === 'en' ? (en.itemsEn || en.itemsFa) : en.itemsFa) || [];
+          const items = rawItems.map(parseItem).filter((it) => (catFilter === 'all' || it.cat === catFilter) && (!q || it.text.toLowerCase().includes(q) || String(en.version).includes(q)));
+          if (!items.length && (q || catFilter !== 'all')) return '';
+          return `
+            <article class="changelog-entry">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                <strong class="ltr">v${esc(en.version)} — ${esc(lang === 'en' ? (en.titleEn || en.titleFa) : en.titleFa)}</strong>
+                <span class="nav-badge ltr">${esc(en.date || '')}</span>
+              </div>
+              <ul style="margin:0;padding-${lang === 'en' ? 'left' : 'right'}:4px;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--text-dim)">
+                ${items.map((it) => `<li><span class="cl-cat-badge ${it.cat}">${esc(catLabel(it.cat))}</span>${esc(it.text)}</li>`).join('')}
+              </ul>
+            </article>`;
+        }).filter(Boolean).join('') || `<div class="caption" style="text-align:center;padding:18px">${esc(lang === 'en' ? 'No matching changelog entries.' : 'موردی مطابق فیلتر پیدا نشد.')}</div>`;
+
+        mRoot.innerHTML = `
+          <div class="modal-backdrop" id="cl-backdrop">
+            <div class="modal-card" style="max-width:740px">
+              <div class="modal-head">
+                <h3>${esc(lang === 'en' ? `Changelog — Sayeban v${res.version || '2.2.0'}` : `تاریخچه تغییرات — سایه‌بان v${res.version || '2.2.0'}`)}</h3>
+                <button type="button" class="icon-btn" id="cl-close">✕</button>
+              </div>
+              <div class="modal-body" style="max-height:68vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px">
+                <div class="cl-toolbar">
+                  <input type="search" class="input" id="cl-search" value="${esc(query)}" style="flex:1;min-width:180px" placeholder="${esc(lang === 'en' ? 'Search changes...' : 'جست‌وجو در تغییرات...')}">
+                  <div class="seg-pill-row">
+                    ${['all', 'feat', 'theme', 'fix'].map((c) => `<button type="button" class="seg-pill-btn ${catFilter === c ? 'is-active' : ''}" data-cl-cat="${c}">${esc(c === 'all' ? (lang === 'en' ? 'All' : 'همه') : catLabel(c))}</button>`).join('')}
+                  </div>
+                </div>
+                ${bodyHtml}
+              </div>
+              <div class="modal-foot">
+                <button type="button" class="btn primary small" id="cl-ok">${esc(t('common.close'))}</button>
+              </div>
+            </div>
+          </div>`;
+        const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+        $('#cl-close', mRoot)?.addEventListener('click', closeM);
+        $('#cl-ok', mRoot)?.addEventListener('click', closeM);
+        $('#cl-backdrop', mRoot)?.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'cl-backdrop') closeM(); });
+        $('#cl-search', mRoot)?.addEventListener('input', (e) => { query = e.target.value; render(); const el = $('#cl-search', mRoot); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+        $$('[data-cl-cat]', mRoot).forEach((b) => b.addEventListener('click', () => { catFilter = b.dataset.clCat; render(); }));
+      };
+      render();
+    } catch (err) {
+      mRoot.hidden = true;
+      mRoot.innerHTML = '';
+      toast(err.message, 'err');
+    }
+  }
+
+  async function openPsiphonCountryModal() {
+    const mRoot = $('#modal-root');
+    if (!mRoot) return;
+    const lang = I18N.getLang();
+    let countries = [];
+    let selected = (state.S && state.S.settings && state.S.settings.psiphon && state.S.settings.psiphon.region) || '';
+    let pingMap = new Map();
+    let recCode = '';
+    let query = '';
+    let testing = false;
+
+    const closeM = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+    const render = () => {
+      const q = query.trim().toLowerCase();
+      const filtered = countries.filter((c) => {
+        if (!q) return true;
+        return String(c.code || '').toLowerCase().includes(q)
+          || String(c.nameFa || '').toLowerCase().includes(q)
+          || String(c.nameEn || '').toLowerCase().includes(q);
+      });
+      const ordered = filtered.slice().sort((a, b) => {
+        if (!a.code) return -1;
+        if (!b.code) return 1;
+        const pa = pingMap.get(a.code);
+        const pb = pingMap.get(b.code);
+        if (pa && pb) {
+          if (pa.ok !== pb.ok) return pa.ok ? -1 : 1;
+          if (pa.ms != null && pb.ms != null) return pa.ms - pb.ms;
+        }
+        return 0;
+      });
+      mRoot.hidden = false;
+      mRoot.innerHTML = `
+        <div class="modal-backdrop" id="psi-backdrop">
+          <div class="modal-card" style="max-width:720px">
+            <div class="modal-head">
+              <h3>${esc(lang === 'en' ? 'Select Psiphon Exit Country' : 'انتخاب کشور خروجی سایفون (Psiphon)')}</h3>
+              <button type="button" class="icon-btn" id="psi-modal-close">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <input type="search" class="input" id="psi-country-search" value="${esc(query)}" placeholder="${esc(lang === 'en' ? 'Search country or code...' : 'جست‌وجوی نام کشور یا کد (مثلاً آلمان، DE)...')}" style="flex:1;min-width:200px">
+                <button type="button" class="btn primary small" id="psi-rec-btn" ${testing ? 'disabled' : ''}>
+                  ${ICONS.zap} ${esc(testing ? (lang === 'en' ? 'Testing...' : 'در حال تست همه...') : (lang === 'en' ? 'Test All & Recommend' : 'تست همه و پیشنهاد بهترین'))}
+                </button>
+                <button type="button" class="btn ghost small" id="psi-real-test" ${testing ? 'disabled' : ''} data-tip="${esc(lang === 'en' ? 'Tests top countries through temporary isolated Psiphon tunnel instances (falls back to TCP-443 if binary is missing)' : 'تست واقعی از طریق تونل ایزوله سایفون (در صورت نبود باینری، تست جایگزین TCP انجام می‌شود)')}">
+                  ${ICONS.shield} ${esc(lang === 'en' ? 'Real Tunnel Test' : 'تست واقعی تونل سایفون')}
+                </button>
+              </div>
+              ${recCode ? `<div class="caption" style="margin:0;color:var(--teal)"><strong>${esc(lang === 'en' ? `Recommended: ${recCode}` : `بهترین کشور پیشنهادی بر اساس تأخیر واقعی شبکه: ${recCode}`)}</strong></div>` : `<div class="caption" style="margin:0">${esc(lang === 'en' ? 'Pick a country below or test latency to regional anchors to get an automatic recommendation.' : 'کشور دلخواه را انتخاب کنید یا دکمه «تست همه و پیشنهاد بهترین» را بزنید تا سریع‌ترین کشور بر اساس تأخیر واقعی پیشنهاد شود.')}</div>`}
+              <div class="country-grid">
+                ${ordered.map((c) => {
+                  const pr = c.code ? pingMap.get(c.code) : null;
+                  const isAct = selected === c.code;
+                  const isRec = recCode && recCode === c.code;
+                  return `
+                    <button type="button" class="country-tile ${isAct ? 'is-active' : ''} ${isRec ? 'is-rec' : ''}" data-pick-psi="${esc(c.code)}">
+                      ${c.code ? flagImg(c.code.toLowerCase(), 22) : ICONS.globe}
+                      <span class="country-tile-copy">
+                        <strong>${esc(lang === 'en' ? c.nameEn : c.nameFa)}${isRec ? ' ★' : ''}</strong>
+                        <small class="ltr">${esc(c.code || 'AUTO')}${pr ? (pr.ok ? ` · ${pr.ms}ms${pr.realTunnel ? ' (tunnel)' : ''}` : ' · timeout') : ''}</small>
+                      </span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button type="button" class="btn ghost small" id="psi-modal-ok">${esc(t('common.close'))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      $('#psi-modal-close', mRoot)?.addEventListener('click', closeM);
+      $('#psi-modal-ok', mRoot)?.addEventListener('click', closeM);
+      $('#psi-backdrop', mRoot)?.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'psi-backdrop') closeM(); });
+      $('#psi-country-search', mRoot)?.addEventListener('input', (e) => {
+        const pos = e.target.selectionStart;
+        query = e.target.value;
+        render();
+        const el = $('#psi-country-search', mRoot);
+        if (el) { el.focus(); if (typeof pos === 'number') el.setSelectionRange(pos, pos); }
+      });
+      const runPsiRecommend = async (realTunnel) => {
+        testing = true;
+        render();
+        try {
+          const rec = await api('POST', '/api/sidecars/psiphon/recommend', { realTunnel });
+          pingMap = new Map((rec.results || []).map((r) => [r.code, r]));
+          recCode = rec.recommended ? rec.recommended.code : '';
+          if (rec.fallbackNotice) toast(rec.fallbackNotice, 'info');
+          toast(recCode
+            ? (lang === 'en' ? `Best region: ${recCode} (${rec.recommended.ms}ms · ${rec.probeType})` : `بهترین کشور پیشنهادی: ${rec.recommended.nameFa} (${rec.recommended.ms}ms)`)
+            : (lang === 'en' ? 'No regional endpoint responded' : 'هیچ‌یک از نقاط مرجع پاسخ ندادند'),
+          recCode ? 'ok' : 'info');
+        } catch (err) { toast(err.message, 'err'); }
+        finally { testing = false; render(); }
+      };
+      $('#psi-rec-btn', mRoot)?.addEventListener('click', () => runPsiRecommend(false));
+      $('#psi-real-test', mRoot)?.addEventListener('click', () => runPsiRecommend(true));
+      $$('[data-pick-psi]', mRoot).forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const code = btn.dataset.pickPsi || '';
+          try {
+            const res = await api('POST', '/api/sidecars/psiphon/region', { region: code });
+            if (res.state) state.S = res.state;
+            toast(code ? (lang === 'en' ? `Psiphon region set to ${code}` : `کشور خروجی سایفون روی ${code} تنظیم شد`) : (lang === 'en' ? 'Psiphon region set to Auto' : 'کشور خروجی سایفون روی حالت خودکار تنظیم شد'), 'ok');
+            closeM();
+            renderExtensions();
+          } catch (err) { toast(err.message, 'err'); }
+        });
+      });
+    };
+
+    try {
+      const res = await api('GET', '/api/sidecars/psiphon/countries');
+      countries = res.countries || [];
+      selected = res.selected || selected;
+      render();
     } catch (err) {
       toast(err.message, 'err');
     }

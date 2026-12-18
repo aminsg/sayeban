@@ -214,6 +214,7 @@ function buildConfig(state, opts) {
     nodeTags = [],
     selectedTag = 'auto',
     warpOutbound = null,
+    warp2Outbound = null,
     torPort = null,
     psiphonPort = null,
     dnsttPort = null,
@@ -237,6 +238,7 @@ function buildConfig(state, opts) {
   const adsBinaryAvailable = binarySetAvailable('geosite-category-ads-all');
 
   const hasWarp = Boolean(warpOutbound && warpOutbound.private_key && warpOutbound.peer_public_key);
+  const hasWarp2 = Boolean(hasWarp && warp2Outbound && warp2Outbound.private_key && warp2Outbound.peer_public_key);
   const hasTor = Number.isInteger(Number(torPort)) && Number(torPort) > 0;
   const hasPsiphon = Number.isInteger(Number(psiphonPort)) && Number(psiphonPort) > 0;
   const hasDnstt = Number.isInteger(Number(dnsttPort)) && Number(dnsttPort) > 0;
@@ -246,6 +248,7 @@ function buildConfig(state, opts) {
 
   const selectorOutbounds = nodeTags.length ? ['auto', ...nodeTags] : [];
   if (hasWarp) selectorOutbounds.push('warp');
+  if (hasWarp2) selectorOutbounds.push('warp2');
   if (hasTor) selectorOutbounds.push('tor');
   if (hasPsiphon) selectorOutbounds.push('psiphon');
   if (hasDnstt) selectorOutbounds.push('dnstt');
@@ -310,16 +313,41 @@ function buildConfig(state, opts) {
       tolerance: settings.gamingMode ? 20 : 50,
     });
   }
+  const lb = settings.loadBalance && typeof settings.loadBalance === 'object' ? settings.loadBalance : null;
+  const lbTags = lb && lb.enabled && Array.isArray(lb.nodeIds)
+    ? lb.nodeIds.map((id) => `node-${id}`).filter((t) => nodeTags.includes(t))
+    : [];
+  if (lb && lb.enabled && lbTags.length >= 2) {
+    outbounds.push({
+      type: 'urltest',
+      tag: 'balance',
+      outbounds: lbTags,
+      url: settings.testUrl || 'https://cp.cloudflare.com/generate_204',
+      interval: '1m',
+      tolerance: lb.strategy === 'round_robin' ? 150 : 25,
+    });
+    if (!selectorOutbounds.includes('balance')) selectorOutbounds.splice(1, 0, 'balance');
+  }
   const endpoints = [];
+
+  const rawWarpDetour = hasWarp && settings.warp && typeof settings.warp.detourNodeId === 'string'
+    ? String(settings.warp.detourNodeId).trim()
+    : '';
+  const reverseWarpTargetId = rawWarpDetour && validNodeIds.has(rawWarpDetour) ? rawWarpDetour : '';
 
   for (const node of (state.nodes || [])) {
     if (!node.outbound) continue;
     const ob = JSON.parse(JSON.stringify(node.outbound));
     ob.tag = `node-${node.id}`;
 
-    // Proxy chaining / detour
+    // Proxy chaining / detour (supports WARP, Tor, Psiphon, DNSTT, I2P, ICMP, or another node)
     const detour = String(node.detourNodeId || '').trim();
-    if (detour === 'warp' && hasWarp) {
+    const createsWarpCycle = reverseWarpTargetId === node.id && (detour === 'warp' || detour === 'warp2');
+    if (createsWarpCycle) {
+      // Prevent WARP <-> node cycle when WARP detours through this node
+    } else if (detour === 'warp2' && hasWarp2) {
+      ob.detour = 'warp2';
+    } else if (detour === 'warp' && hasWarp) {
       ob.detour = 'warp';
     } else if (detour === 'tor' && hasTor) {
       ob.detour = 'tor';
@@ -327,12 +355,38 @@ function buildConfig(state, opts) {
       ob.detour = 'psiphon';
     } else if (detour === 'dnstt' && hasDnstt) {
       ob.detour = 'dnstt';
+    } else if (detour === 'i2p' && hasI2p) {
+      ob.detour = 'i2p';
+    } else if (detour === 'icmp' && hasIcmp) {
+      ob.detour = 'icmp';
     } else if (detour && detour !== node.id && validNodeIds.has(detour)) {
       ob.detour = `node-${detour}`;
     }
 
+    // PattNG TLS optimizations: 'unsafe' fingerprint disables restrictive uTLS impersonation,
+    // cipherSuites maps valid Go/sing-box TLS ciphers, and finalMask activates fragment shaping.
+    const pattng = node.pattng && typeof node.pattng === 'object' ? node.pattng : null;
+    if (ob.tls && ob.tls.enabled) {
+      if ((ob.tls.utls && ob.tls.utls.fingerprint === 'unsafe') || (pattng && pattng.unsafeFingerprint)) {
+        delete ob.tls.utls;
+      }
+      if (pattng && Array.isArray(pattng.cipherSuites) && pattng.cipherSuites.length) {
+        const SINGBOX_CIPHERS = new Set([
+          'TLS_RSA_WITH_AES_128_CBC_SHA', 'TLS_RSA_WITH_AES_256_CBC_SHA',
+          'TLS_RSA_WITH_AES_128_GCM_SHA256', 'TLS_RSA_WITH_AES_256_GCM_SHA384',
+          'TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA', 'TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA',
+          'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA', 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA',
+          'TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256', 'TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384',
+          'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256', 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384',
+          'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256', 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256',
+        ]);
+        const validSuites = pattng.cipherSuites.filter((c) => SINGBOX_CIPHERS.has(c));
+        if (validSuites.length) ob.tls.cipher_suites = validSuites;
+      }
+    }
+
     // TLS Fragment & Traffic-Shaping anti-censorship
-    const useFrag = (node.fragment && node.fragment.enabled) || Boolean(settings.fragmentEnabled);
+    const useFrag = (node.fragment && node.fragment.enabled) || Boolean(settings.fragmentEnabled) || Boolean(pattng && pattng.finalMask);
     const useRecordFrag = Boolean((node.fragment && node.fragment.recordFragment) || settings.recordFragment || (settings.trafficShaping && settings.trafficShaping.enabled));
     if ((useFrag || useRecordFrag) && ob.tls && ob.tls.enabled) {
       if (useFrag) {
@@ -365,7 +419,14 @@ function buildConfig(state, opts) {
   }
 
   if (hasWarp) {
-    endpoints.push(wireguardToEndpoint(warpOutbound, 'warp'));
+    const warpEp = wireguardToEndpoint(warpOutbound, 'warp');
+    if (reverseWarpTargetId && !warpEp.detour) {
+      warpEp.detour = `node-${reverseWarpTargetId}`;
+    }
+    endpoints.push(warpEp);
+  }
+  if (hasWarp2) {
+    endpoints.push(wireguardToEndpoint(warp2Outbound, 'warp2'));
   }
   if (hasTor) {
     outbounds.push({
@@ -419,6 +480,14 @@ function buildConfig(state, opts) {
   if (mode === 'tun') {
     routeRules.push({ protocol: 'dns', action: 'hijack-dns' });
   }
+  const blockedLan = Array.isArray(settings.blockedLanIps) ? settings.blockedLanIps : [];
+  const blockedLanCidrs = blockedLan
+    .map((ip) => String(ip || '').trim())
+    .filter((ip) => ip && /^[0-9a-fA-F.:/]+$/.test(ip))
+    .map((ip) => (ip.includes('/') ? ip : `${ip}/32`));
+  if (blockedLanCidrs.length) {
+    routeRules.push({ source_ip_cidr: blockedLanCidrs, action: 'reject' });
+  }
   if (routingMode === 'smart' && rules.adBlock && adsBinaryAvailable) {
     routeRules.push({ rule_set: 'geosite-category-ads-all', action: 'reject' });
   }
@@ -463,6 +532,7 @@ function buildConfig(state, opts) {
         if (!t || t === 'proxy') return 'proxy';
         if (t === 'auto' && nodeTags.length) return 'auto';
         if (t === 'warp' && hasWarp) return 'warp';
+        if (t === 'warp2' && hasWarp2) return 'warp2';
         if (t === 'tor' && hasTor) return 'tor';
         if (t === 'psiphon' && hasPsiphon) return 'psiphon';
         if (t === 'dnstt' && hasDnstt) return 'dnstt';
@@ -493,8 +563,50 @@ function buildConfig(state, opts) {
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
 
   const remoteDns = String(settings.remoteDns || '1.1.1.1').trim() || '1.1.1.1';
+  const splitDns = settings.splitDns && typeof settings.splitDns === 'object' ? settings.splitDns : null;
+  const dnsDetour = routingMode === 'direct' && !settings.killSwitch ? 'direct' : 'proxy';
+  const dnsServers = [
+    { type: 'local', tag: 'dns-local' },
+    {
+      type: 'https',
+      tag: 'dns-remote',
+      server: (splitDns && splitDns.enabled && splitDns.defaultDns) ? splitDns.defaultDns : remoteDns,
+      detour: dnsDetour,
+      domain_resolver: 'dns-local',
+    },
+  ];
   const dnsRules = [];
-  if (routingMode === 'smart' && !settings.killSwitch) {
+  if (splitDns && splitDns.enabled) {
+    const domesticTag = splitDns.domesticDns && splitDns.domesticDns !== 'local' ? 'dns-domestic' : 'dns-local';
+    if (domesticTag === 'dns-domestic') {
+      dnsServers.push({ type: 'udp', tag: 'dns-domestic', server: splitDns.domesticDns });
+    }
+    if (splitDns.aiDns) {
+      dnsServers.push({ type: 'https', tag: 'dns-ai', server: splitDns.aiDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsRules.push({ domain_suffix: ['.openai.com', '.chatgpt.com', '.anthropic.com', '.claude.ai', '.gemini.google.com', '.perplexity.ai'], action: 'route', server: 'dns-ai' });
+    }
+    if (splitDns.streamingDns) {
+      dnsServers.push({ type: 'https', tag: 'dns-streaming', server: splitDns.streamingDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsRules.push({ domain_suffix: ['.youtube.com', '.googlevideo.com', '.netflix.com', '.spotify.com', '.twitch.tv'], action: 'route', server: 'dns-streaming' });
+    }
+    if (splitDns.workDns && Array.isArray(splitDns.workDomains) && splitDns.workDomains.length) {
+      dnsServers.push({ type: 'https', tag: 'dns-work', server: splitDns.workDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsRules.push({
+        domain: splitDns.workDomains,
+        domain_suffix: splitDns.workDomains.map((d) => `.${d}`),
+        action: 'route',
+        server: 'dns-work',
+      });
+    }
+    if (routingMode === 'smart' && !settings.killSwitch) {
+      if (rules.direct.domains.length) {
+        dnsRules.push({ domain: rules.direct.domains, domain_suffix: rules.direct.domains.map((d) => `.${d}`), action: 'route', server: domesticTag });
+      }
+      if (rules.iranDirect) {
+        dnsRules.push({ rule_set: iranSetTags, action: 'route', server: domesticTag });
+      }
+    }
+  } else if (routingMode === 'smart' && !settings.killSwitch) {
     if (rules.direct.domains.length) {
       dnsRules.push({ domain: rules.direct.domains, domain_suffix: rules.direct.domains.map((d) => `.${d}`), action: 'route', server: 'dns-local' });
     }
@@ -514,19 +626,11 @@ function buildConfig(state, opts) {
       },
     },
     dns: {
-      servers: [
-        { type: 'local', tag: 'dns-local' },
-        {
-          type: 'https',
-          tag: 'dns-remote',
-          server: remoteDns,
-          detour: routingMode === 'direct' && !settings.killSwitch ? 'direct' : 'proxy',
-          domain_resolver: 'dns-local',
-        },
-      ],
+      servers: dnsServers,
       rules: dnsRules,
       final: routingMode === 'direct' && !settings.killSwitch ? 'dns-local' : 'dns-remote',
       strategy: dnsStrategy,
+      ...(splitDns && splitDns.cacheEnabled === false ? { disable_cache: true } : {}),
     },
     inbounds,
     outbounds,

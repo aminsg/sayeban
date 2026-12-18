@@ -292,6 +292,24 @@ function buildAmneziaWgConfig(warp, opts = {}) {
   ].join('\n');
 }
 
+function buildWarpInWarpOutbounds(outerWarp, warpInWarp) {
+  const outer = buildWarpOutbound(outerWarp, 'warp');
+  if (!outer || !warpInWarp || !warpInWarp.innerPrivateKey || !warpInWarp.innerPeerPublicKey) return null;
+  const inner = buildWarpOutbound({
+    privateKey: warpInWarp.innerPrivateKey,
+    peerPublicKey: warpInWarp.innerPeerPublicKey,
+    endpoint: warpInWarp.innerEndpoint || CF_DEFAULT_ENDPOINT,
+    port: Number(warpInWarp.innerPort) || 500,
+    addressV4: warpInWarp.innerAddressV4 || '172.16.0.2/32',
+    addressV6: warpInWarp.innerAddressV6 || '',
+    reserved: warpInWarp.innerReserved || [],
+    mtu: Number(warpInWarp.innerMtu) || 1200,
+  }, 'warp2');
+  if (!inner) return null;
+  inner.detour = 'warp';
+  return { outer, inner };
+}
+
 module.exports = {
   CF_DEFAULT_PUBKEY,
   CF_DEFAULT_ENDPOINT,
@@ -301,6 +319,7 @@ module.exports = {
   generateWireGuardKeypair,
   registerWarp,
   buildWarpOutbound,
+  buildWarpInWarpOutbounds,
   buildWarpShareLink,
   defaultAmneziaParams,
   buildAmneziaWgConfig,

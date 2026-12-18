@@ -9,15 +9,11 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
-const { ensureDir } = require('./paths');
+const { ensureDir, xrayBinaryPath, mihomoBinaryPath } = require('./paths');
 const { buildConfig } = require('./config');
+const { buildXrayConfig } = require('./xray-config');
+const { buildMihomoConfig } = require('./mihomo-config');
 const { recordOperatorSlaSample } = require('./circumvention-extra');
-const { findFreePort } = require('./engine').findFreePort ? require('./engine') : { findFreePort: null };
-
-let findFreePortFn = null;
-try {
-  // engine exports only class; re-implement locally
-} catch {}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -54,6 +50,8 @@ class Tester extends EventEmitter {
     this.dataDir = opts.dataDir;
     this.resourcesDir = opts.resourcesDir;
     this.binaryPath = opts.binaryPath;
+    this.xrayBinaryPath = opts.xrayBinaryPath || xrayBinaryPath();
+    this.mihomoBinaryPath = opts.mihomoBinaryPath || mihomoBinaryPath();
     this.store = opts.store;
     this.engine = opts.engine;
     this.currentJob = null;
@@ -223,8 +221,90 @@ class Tester extends EventEmitter {
     });
   }
 
-  async _runTempEngine(node, fn, timeoutMs) {
-    if (!fs.existsSync(this.binaryPath)) throw new Error('موتور داخلی پیدا نشد. ابتدا npm run engine:fetch را اجرا کنید.');
+  async tcpTlsTest(host, port, sni = '', timeoutMs = 4000) {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      let socket;
+      let tlsSock;
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        try { if (tlsSock) tlsSock.destroy(); } catch {}
+        try { if (socket) socket.destroy(); } catch {}
+        resolve(res);
+      };
+      try {
+        socket = net.connect(Number(port), String(host));
+      } catch (err) {
+        return finish({ ok: false, tcpMs: null, tlsMs: null, tlsVersion: null, error: err.message });
+      }
+      socket.setTimeout(timeoutMs);
+      socket.once('timeout', () => finish({ ok: false, tcpMs: null, tlsMs: null, tlsVersion: null, error: 'زمان اتصال TCP تمام شد' }));
+      socket.once('error', (err) => finish({ ok: false, tcpMs: null, tlsMs: null, tlsVersion: null, error: err.message }));
+      socket.once('connect', () => {
+        const tcpMs = Date.now() - started;
+        if (!sni) {
+          return finish({ ok: true, tcpMs, tlsMs: null, tlsVersion: null, error: null });
+        }
+        tlsSock = tls.connect({ socket, servername: String(sni), rejectUnauthorized: false });
+        tlsSock.setTimeout(timeoutMs);
+        tlsSock.once('secureConnect', () => {
+          const ver = tlsSock.getProtocol ? tlsSock.getProtocol() : 'TLS';
+          finish({ ok: true, tcpMs, tlsMs: Date.now() - started, tlsVersion: ver, error: null });
+        });
+        tlsSock.once('error', () => finish({ ok: true, tcpMs, tlsMs: null, tlsVersion: 'TCP', error: null }));
+        tlsSock.once('timeout', () => finish({ ok: true, tcpMs, tlsMs: null, tlsVersion: 'TCP', error: null }));
+      });
+    });
+  }
+
+  _pickAvailableCore(preferred = '') {
+    const order = [];
+    const pref = ['sing-box', 'xray', 'mihomo'].includes(preferred) ? preferred : (this.settings().coreType || 'sing-box');
+    order.push(pref, 'sing-box', 'xray', 'mihomo');
+    const seen = new Set();
+    for (const c of order) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      if (c === 'sing-box' && this.binaryPath && fs.existsSync(this.binaryPath)) return { core: 'sing-box', bin: this.binaryPath };
+      if (c === 'xray' && this.xrayBinaryPath && fs.existsSync(this.xrayBinaryPath)) return { core: 'xray', bin: this.xrayBinaryPath };
+      if (c === 'mihomo' && this.mihomoBinaryPath && fs.existsSync(this.mihomoBinaryPath)) return { core: 'mihomo', bin: this.mihomoBinaryPath };
+    }
+    return null;
+  }
+
+  async offlineTestNode(node, options = {}) {
+    const timeoutMs = Math.max(1500, Number(options.timeoutMs || this.settings().testTimeoutMs || 5000));
+    const ob = node.outbound || {};
+    const sni = (ob.tls && ob.tls.enabled && (ob.tls.server_name || node.host)) || '';
+    const tcpRes = await this.tcpTlsTest(node.host, node.port, sni, timeoutMs);
+    const out = {
+      nodeId: node.id,
+      tcp: tcpRes.tcpMs,
+      tlsMs: tcpRes.tlsMs,
+      tlsVersion: tcpRes.tlsVersion,
+      realDelay: null,
+      ok: tcpRes.ok,
+      coreUsed: 'tcp-tls',
+      mode: 'offline',
+      error: tcpRes.error,
+    };
+    const coreInfo = this._pickAvailableCore(options.coreType || '');
+    if (tcpRes.ok && coreInfo && options.realDelay !== false) {
+      const rd = await this.realDelayTest(node, options.testUrl || this.settings().testUrl, timeoutMs, coreInfo.core);
+      out.realDelay = rd.ms;
+      out.ok = rd.ok;
+      out.status = rd.status;
+      out.coreUsed = coreInfo.core;
+      out.error = rd.error || out.error;
+    }
+    return out;
+  }
+
+  async _runTempEngine(node, fn, timeoutMs, preferredCore = '') {
+    const picked = this._pickAvailableCore(preferredCore);
+    if (!picked) throw new Error('هیچ هسته داخلی (sing-box / Xray / Mihomo) پیدا نشد. تست TCP/TLS بدون هسته همچنان فعال است.');
     const baseDir = ensureDir(path.join(this.dataDir, 'test-runtime'));
     const runtime = fs.mkdtempSync(path.join(baseDir, 'run-'));
     let child = null;
@@ -235,6 +315,7 @@ class Tester extends EventEmitter {
       const settings = {
         ...this.settings(),
         mode: 'local',
+        coreType: picked.core,
         localPort: mixedPort,
         allowLan: false,
         authEnabled: false,
@@ -249,23 +330,51 @@ class Tester extends EventEmitter {
         settings,
         rules: { iranDirect: false, adBlock: false, directDomains: [], proxyDomains: [], blockDomains: [], appRules: [] },
       };
-      const config = buildConfig(state, {
-        runtimeDir: runtime,
-        resourcesDir: this.resourcesDir,
-        mixedPort,
-        apiPort,
-        apiSecret: secret,
-        nodeTags: [`node-${node.id}`],
-        selectedTag: `node-${node.id}`,
-      });
-      fs.writeFileSync(path.join(runtime, 'config.json'), JSON.stringify(config, null, 2), 'utf8');
-      child = spawn(this.binaryPath, ['run', '-c', path.join(runtime, 'config.json')], {
-        cwd: runtime, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env },
+      let spawnArgs;
+      let spawnEnv = { ...process.env };
+      if (picked.core === 'xray') {
+        const built = buildXrayConfig(state, {
+          resourcesDir: this.resourcesDir,
+          mixedPort,
+          selectedTag: `node-${node.id}`,
+        });
+        const cfgFile = path.join(runtime, 'xray-config.json');
+        fs.writeFileSync(cfgFile, JSON.stringify(built.config, null, 2), 'utf8');
+        spawnArgs = ['run', '-c', cfgFile];
+        spawnEnv.XRAY_LOCATION_ASSET = path.join(this.resourcesDir, 'rules');
+      } else if (picked.core === 'mihomo') {
+        const built = buildMihomoConfig(state, {
+          resourcesDir: this.resourcesDir,
+          mixedPort,
+          apiPort,
+          apiSecret: secret,
+          selectedTag: `node-${node.id}`,
+        });
+        const cfgFile = path.join(runtime, 'mihomo-config.yaml');
+        fs.writeFileSync(cfgFile, built.yaml, 'utf8');
+        spawnArgs = ['-d', runtime, '-f', cfgFile];
+      } else {
+        const config = buildConfig(state, {
+          runtimeDir: runtime,
+          resourcesDir: this.resourcesDir,
+          mixedPort,
+          apiPort,
+          apiSecret: secret,
+          nodeTags: [`node-${node.id}`],
+          selectedTag: `node-${node.id}`,
+          skipRemoteRuleSets: true,
+        });
+        const cfgFile = path.join(runtime, 'config.json');
+        fs.writeFileSync(cfgFile, JSON.stringify(config, null, 2), 'utf8');
+        spawnArgs = ['run', '-c', cfgFile];
+      }
+      child = spawn(picked.bin, spawnArgs, {
+        cwd: runtime, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: spawnEnv,
       });
       let ready = false;
       const deadline = Date.now() + Math.max(8000, timeoutMs * 2);
       while (Date.now() < deadline) {
-        if (child.exitCode !== null) throw new Error('موتور تست پیش از آماده شدن متوقف شد.');
+        if (child.exitCode !== null) throw new Error(`موتور تست (${picked.core}) پیش از آماده شدن متوقف شد.`);
         try {
           await new Promise((resolve, reject) => {
             const s = net.connect(mixedPort, '127.0.0.1', () => { s.end(); resolve(); });
@@ -277,8 +386,8 @@ class Tester extends EventEmitter {
         } catch {}
         await sleep(200);
       }
-      if (!ready) throw new Error('موتور تست آماده نشد.');
-      return await fn(mixedPort, timeoutMs);
+      if (!ready) throw new Error(`موتور تست (${picked.core}) آماده نشد.`);
+      return await fn(mixedPort, timeoutMs, picked.core);
     } finally {
       if (child) {
         try { child.kill('SIGTERM'); } catch {}
@@ -289,14 +398,14 @@ class Tester extends EventEmitter {
     }
   }
 
-  async realDelayTest(node, testUrl, timeoutMs) {
+  async realDelayTest(node, testUrl, timeoutMs, preferredCore = '') {
     const url = testUrl || this.settings().testUrl || 'https://cp.cloudflare.com/generate_204';
     try {
       const res = await this._runTempEngine(node, async (port) => {
         const started = Date.now();
         const r = await this._proxyRequest(port, url, { method: 'GET', timeoutMs, maxBytes: 64 * 1024 });
         return { ms: Date.now() - started, status: r && r.status ? r.status : 200 };
-      }, timeoutMs);
+      }, timeoutMs, preferredCore);
       const ok = res.status >= 200 && res.status < 400;
       return { ms: res.ms, ok, status: res.status, error: ok ? null : `HTTP ${res.status}` };
     } catch (err) {

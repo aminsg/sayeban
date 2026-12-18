@@ -1,8 +1,8 @@
 {
   "name": "sayeban",
   "productName": "Sayeban",
-  "version": "1.0.0",
-  "description": "Sayeban desktop proxy/VPN client with a bundled sing-box engine, full-system tunneling, per-app rules and live connection logs.",
+  "version": "2.2.0",
+  "description": "Sayeban desktop proxy/VPN client with 5 cores (sing-box, Xray, Mihomo, Hysteria2, GoST), Google/Gemini 403 checker, NapsternetV codec, GFW updater, 20 full-appearance themes, and usage analytics.",
   "main": "electron/main.cjs",
   "license": "GPL-3.0-or-later",
   "private": true,
@@ -16,6 +16,8 @@
     "engine:fetch": "node scripts/fetch-engine.mjs",
     "package:win": "node scripts/package.mjs win32",
     "package:linux": "node scripts/package.mjs linux",
+    "installer:win": "node scripts/build-installer.mjs win32 x64",
+    "installer:linux": "node scripts/build-installer.mjs linux x64",
     "desktop": "electron ."
   },
   "dependencies": {

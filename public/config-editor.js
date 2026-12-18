@@ -20,7 +20,7 @@
     { value: 'http', label: 'HTTP / HTTPS' },
   ];
 
-  const FINGERPRINTS = ['chrome', 'firefox', 'edge', 'safari', 'ios', 'android', 'random', 'randomized'];
+  const FINGERPRINTS = ['chrome', 'firefox', 'edge', 'safari', '360', 'qq', 'ios', 'android', 'random', 'randomized', 'unsafe'];
   const SS_METHODS = [
     '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
     'aes-256-gcm', 'aes-128-gcm', 'chacha20-ietf-poly1305', 'none',
@@ -91,6 +91,9 @@
       recordFrag: Boolean(n.fragment && n.fragment.recordFragment),
       muxEnabled: Boolean(n.mux && n.mux.enabled),
       muxProtocol: (n.mux && n.mux.protocol) || 'h2mux',
+      cipherSuites: (n.pattng && Array.isArray(n.pattng.cipherSuites)) ? n.pattng.cipherSuites.join(':') : '',
+      finalMask: (n.pattng && n.pattng.finalMask) ? (typeof n.pattng.finalMask === 'string' ? n.pattng.finalMask : JSON.stringify(n.pattng.finalMask)) : '',
+      echConfig: (n.pattng && n.pattng.echConfig) || '',
       rawOutbound: ob,
     };
   }
@@ -162,7 +165,9 @@
       if (d.alpn) {
         tlsObj.alpn = String(d.alpn).split(',').map((x) => x.trim()).filter(Boolean);
       }
-      if (d.fp || d.security === 'reality') {
+      if (d.fp === 'unsafe') {
+        tlsObj.utls = { enabled: false, fingerprint: 'unsafe' };
+      } else if (d.fp || d.security === 'reality') {
         tlsObj.utls = { enabled: true, fingerprint: d.fp || 'chrome' };
       }
       if (d.security === 'reality') {
@@ -175,6 +180,19 @@
       ob.tls = tlsObj;
     }
 
+    const cipherArr = String(d.cipherSuites || '').split(/[:,;\s]+/).map((x) => x.trim()).filter(Boolean);
+    let parsedFm = null;
+    if (String(d.finalMask || '').trim()) {
+      try { parsedFm = JSON.parse(String(d.finalMask).trim()); } catch { parsedFm = { raw: String(d.finalMask).trim() }; }
+    }
+    const hasPattng = d.fp === 'unsafe' || cipherArr.length || parsedFm || String(d.echConfig || '').trim();
+    const pattng = hasPattng ? {
+      ...(d.fp === 'unsafe' ? { unsafeFingerprint: true } : {}),
+      ...(cipherArr.length ? { cipherSuites: cipherArr } : {}),
+      ...(parsedFm ? { finalMask: parsedFm } : {}),
+      ...(String(d.echConfig || '').trim() ? { echConfig: String(d.echConfig).trim() } : {}),
+    } : null;
+
     return {
       name: String(d.name || '').trim() || `${p.toUpperCase()} ${ob.server}:${ob.server_port}`,
       protocol: p,
@@ -184,10 +202,11 @@
       detourNodeId: d.detourNodeId || '',
       fragment: d.fragEnabled ? { enabled: true, fallbackDelay: String(d.fragDelay || '200ms'), recordFragment: Boolean(d.recordFrag) } : null,
       mux: d.muxEnabled ? { enabled: true, protocol: d.muxProtocol || 'h2mux', max_connections: 4 } : null,
+      ...(pattng ? { pattng } : {}),
     };
   }
 
-  function open({ node = null, nodes = [], hasWarp = false, hasTor = false, onSave, onClose }) {
+  function open({ node = null, nodes = [], hasWarp = false, hasTor = false, hasPsiphon = false, onSave, onClose }) {
     const t = (k) => (window.SayebanI18n ? window.SayebanI18n.t(k) : k);
     let draft = extractDraft(node);
     let activeTab = 'basic';
@@ -238,6 +257,9 @@
       if (chk('recordFrag') !== undefined) draft.recordFrag = chk('recordFrag');
       if (chk('muxEnabled') !== undefined) draft.muxEnabled = chk('muxEnabled');
       if (val('muxProtocol') !== undefined) draft.muxProtocol = val('muxProtocol');
+      if (val('cipherSuites') !== undefined) draft.cipherSuites = val('cipherSuites');
+      if (val('finalMask') !== undefined) draft.finalMask = val('finalMask');
+      if (val('echConfig') !== undefined) draft.echConfig = val('echConfig');
     }
 
     function render() {
@@ -407,6 +429,18 @@
               <input type="checkbox" id="ed-insecure" ${draft.insecure ? 'checked' : ''}>
               <span>${esc(t('editor.insecure'))}</span>
             </label>
+            <label class="field ed-span2">
+              <span>${esc(t('editor.cipherSuites'))}</span>
+              <input class="input ltr" id="ed-cipherSuites" value="${esc(draft.cipherSuites || '')}" placeholder="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256">
+            </label>
+            <label class="field ed-span2">
+              <span>${esc(t('editor.finalMask'))}</span>
+              <input class="input ltr" id="ed-finalMask" value="${esc(draft.finalMask || '')}" placeholder='{"type":"fragment","packets":"tlshello"}'>
+            </label>
+            <label class="field ed-span2">
+              <span>${esc(t('editor.echConfig'))}</span>
+              <input class="input ltr" id="ed-echConfig" value="${esc(draft.echConfig || '')}" placeholder="cloudflare-ech.com / base64">
+            </label>
           </div>
         `;
       } else if (activeTab === 'chain') {
@@ -418,6 +452,7 @@
                 <option value="" ${!draft.detourNodeId ? 'selected' : ''}>${esc(t('editor.detourNone'))}</option>
                 ${hasWarp ? `<option value="warp" ${draft.detourNodeId === 'warp' ? 'selected' : ''}>${esc(t('editor.detourWarp'))}</option>` : ''}
                 ${hasTor ? `<option value="tor" ${draft.detourNodeId === 'tor' ? 'selected' : ''}>${esc(t('editor.detourTor'))}</option>` : ''}
+                <option value="psiphon" ${draft.detourNodeId === 'psiphon' ? 'selected' : ''}>${esc(t('editor.detourPsiphon'))}</option>
                 ${otherNodes.map((o) => `<option value="${esc(o.id)}" ${draft.detourNodeId === o.id ? 'selected' : ''}>${esc(o.name)} (${esc(o.protocol)})</option>`).join('')}
               </select>
             </label>

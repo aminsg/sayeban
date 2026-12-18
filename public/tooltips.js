@@ -1,0 +1,515 @@
+(function () {
+  'use strict';
+
+  const TIPS = {
+    fa: {
+      // Navigation & Chrome
+      '#brand-ver': 'نسخه فعلی برنامه سایه‌بان — برای مشاهده تاریخچه تغییرات (Changelog) کلیک کنید.',
+      '.nav-item[data-nav="dashboard"]': 'داشبورد اصلی: اتصال سریع، انتخاب هسته، نمودار سرعت و رادار زنده ترافیک.',
+      '.nav-item[data-nav="configs"]': 'مدیریت کامل کانفیگ‌ها، تست بدون VPN، پین کردن، زنجیره WARP و اسکن IP تمیز.',
+      '.nav-item[data-nav="subscriptions"]': 'افزودن، به‌روزرسانی خودکار و مدیریت لینک‌های اشتراک (Subscription).',
+      '.nav-item[data-nav="rules"]': 'قوانین مسیریابی، قالب‌های آماده (AI/استریم/بانکی)، Split-DNS و تفکیک اپلیکیشن‌ها.',
+      '.nav-item[data-nav="diagnostics"]': 'آزمایشگاه عیب‌یابی، تست DPI، اسکن CIDR، جیتر زنده، پروفایل اپراتورها و SSH.',
+      '.nav-item[data-nav="logs"]': 'گزارش لحظه‌ای تمام اتصالات، دامنه‌ها، برنامه‌ها و وضعیت پروکسی/مستقیم/مسدود.',
+      '.nav-item[data-nav="extensions"]': 'ابزارهای رایگان: کشف سرور آزاد، VPNGate، کلودفلیر ورکر، WARP، Tor، Psiphon و DNSTT.',
+      '.nav-item[data-nav="settings"]': 'تنظیمات تم، زبان، هسته پیش‌فرض، پورت محلی، ضدسانسور، بکاپ رمزنگاری‌شده و آپدیت.',
+      '#lang-btn-fa': 'تغییر زبان رابط کاربری به فارسی (راست‌به‌چپ).',
+      '#lang-btn-en': 'تغییر زبان رابط کاربری به انگلیسی (چپ‌به‌راست).',
+      '#sidebar-killswitch': 'سوئیچ قطع اضطراری: در صورت قطع شدن تونل، تمام ترافیک خارج از VPN و نشت DNS را مسدود می‌کند.',
+      '#sidebar-gaming': 'حالت بازی: کاهش MTU، اولویت‌دهی UDP و انتخاب سریع‌تر سرور برای کمترین پینگ و جیتر.',
+      '#sidebar-blackout': 'حالت بقای قطعی: مسدودسازی سرویس‌های پرمصرف و تمرکز پهنای باند روی سرویس‌های ضروری.',
+      '#compact-btn': 'تغییر عرض منوی کناری به حالت فشرده برای فضای کاری بیشتر.',
+      '#theme-quick-btn': 'جابه‌جایی سریع بین تم تیره و تم روشن.',
+      '#top-dns-btn': 'بررسی فوری نشت DNS و اطمینان از عبور درخواست‌های نام‌دامنه از داخل تونل.',
+      '#top-ping-btn': 'اجرای تست پینگ پیشرفته (چند مرحله‌ای با محاسبه جیتر و پکت‌لاس).',
+      '#top-ip-btn': 'استعلام آی‌پی عمومی و کشور خروجی اتصال فعلی.',
+      '#top-live-btn': 'توقف موقت یا ادامه ثبت زنده لاگ اتصالات.',
+      '#top-lock-btn': 'قفل فوری رابط برنامه با کد پین امنیتی.',
+      '#pwa-install-btn': 'نصب نسخه وب‌اپلیکیشن (PWA) روی گوشی یا دسکتاپ.',
+
+      // Dashboard
+      '#hero-power-btn': 'شروع یا توقف اتصال هسته فعال (sing-box / Xray / Mihomo).',
+      '.power-core': 'شروع یا توقف اتصال VPN روی هسته انتخاب‌شده.',
+      '[data-core-switch="sing-box"]': 'هسته اصلی sing-box: سریع، مدرن، پشتیبانی کامل از TUN، WireGuard، Hysteria2، TUIC و Split-DNS.',
+      '[data-core-switch="xray"]': 'هسته Xray-core: بهترین انتخاب برای VLESS Reality، XHTTP و Fragment ضدسانسور پیشرفته.',
+      '[data-core-switch="mihomo"]': 'هسته Mihomo (Clash Meta): مسیریابی پیشرفته YAML، بالانسر بومی، fake-ip و پشتیبانی کامل از قوانین.',
+      '#hero-server-select': 'انتخاب سریع سرور فعال، حالت خودکار یا زنجیره WARP / Tor / Psiphon.',
+      '[data-mode="tun"]': 'حالت TUN: عبور کل ترافیک سیستم‌عامل (اپ‌ها، بازی‌ها و مرورگر) از تونل (نیاز به دسترسی ادمین).',
+      '[data-mode="system"]': 'حالت پروکسی سیستم: تنظیم خودکار پروکسی مرورگرها و سیستم‌عامل بدون نیاز به دسترسی ادمین.',
+      '[data-mode="local"]': 'حالت محلی: فقط پورت HTTP/SOCKS5 لوکال برای اتصال دستی برنامه‌ها و ابزارها.',
+      '[data-routing="smart"]': 'مسیریابی هوشمند: سایت‌های ایران مستقیم، تبلیغات مسدود و باقی ترافیک از VPN عبور می‌کند.',
+      '[data-routing="global"]': 'مسیریابی سراسری: تمام ترافیک بدون استثنا از داخل VPN عبور می‌کند.',
+      '[data-routing="direct"]': 'حالت مستقیم: عبور تمام ترافیک بدون پروکسی (برای بررسی یا قطعی موقت).',
+      '#dash-view-logs': 'مشاهده جدول کامل اتصالات، فیلتر بر اساس برنامه و خروجی CSV.',
+      '#dash-add-sub': 'رفتن به بخش اشتراک‌ها برای افزودن لینک Subscription جدید.',
+      '#dash-magic-free': 'اتصال هوشمند تک‌کلیکی به بهترین مسیر رایگان در دسترس (سرور سالم، WARP یا Tor).',
+      '#dash-race-btn': 'مسابقه اتصال موازی: تست هم‌زمان چند سرور و اتصال فوری به سریع‌ترین آن‌ها.',
+      '.radar-wrap': 'رادار زنده ترافیک: فقط هنگام اتصال فعال می‌چرخد و نقاط روی آن مقصدهای واقعی اتصالات شما هستند.',
+      '.flow-graph-wrap': 'نمودار زنده جریان ترافیک: مسیر واقعی برنامه‌ها ← هسته ← سرور/مستقیم/مسدود ← مقصد را با ضخامت متناسب با حجم داده نمایش می‌دهد.',
+
+      // Configs
+      '#cfg-new-btn': 'ساخت دستی کانفیگ جدید با ویرایشگر کامل شبیه v2rayN.',
+      '#cfg-paste-btn': 'افزودن لینک کانفیگ یا اشتراک (همچنین در هر صفحه با Ctrl+V خودکار اضافه می‌شود).',
+      '#cfg-test-tcp': 'تست سریع پینگ TCP روی همه سرورهای لیست بدون نیاز به اتصال VPN.',
+      '#cfg-test-offline': 'تست مستقل v2rayN-مانند (TCP + TLS + تأخیر واقعی با هسته ایزوله) بدون قطع اتصال فعلی.',
+      '#cfg-cdn-scan': 'اسکن سریع آی‌پی‌های تمیز CDN برای بهبود سرعت و دور زدن اختلال.',
+      '#cfg-rotate-ip': 'جایگزینی خودکار آی‌پی سرورهای CDN با بهترین آی‌پی سالم از استخر.',
+      '#cfg-dedupe': 'حذف خودکار سرورهای تکراری با حفظ موارد پین‌شده و محبوب.',
+      '#cfg-prune-dead': 'حذف یا قرنطینه سرورهایی که در آخرین تست پاسخ نداده‌اند.',
+      '#cfg-export': 'خروجی گرفتن از همه کانفیگ‌ها به‌صورت لینک استاندارد یا Base64.',
+      '#cfg-search': 'جست‌وجوی سریع در نام، آدرس IP، دامنه یا پروتکل سرورها.',
+      '#cfg-proto': 'فیلتر کردن سرورها بر اساس پروتکل (VLESS، VMess، Trojan، SS، HY2، OpenVPN و ...).',
+      '#cfg-sort': 'مرتب‌سازی لیست سرورها بر اساس پین‌شده، کمترین پینگ یا نام.',
+      '#cfg-pinned-only': 'نمایش فقط سرورهایی که پین (سنجاق) کرده‌اید.',
+      '#bulk-pin': 'پین کردن همه سرورهای انتخاب‌شده.',
+      '#bulk-unpin': 'برداشتن پین از همه سرورهای انتخاب‌شده.',
+      '#bulk-del': 'حذف یکجای سرورهای انتخاب‌شده.',
+      '#bulk-clear': 'لغو انتخاب تمام چک‌باکس‌ها.',
+      '[data-act="select"]': 'انتخاب این سرور به‌عنوان مقصد فعال اتصال (در سرور OpenVPN از سایدکار OpenVPN استفاده می‌شود).',
+      '[data-act="offline-test"]': 'تست این سرور بدون اتصال به VPN (TCP + TLS + تأخیر واقعی).',
+      '[data-act="warp-over"]': 'زنجیره‌سازی معکوس: عبور Cloudflare WARP از روی همین سرور شخصی.',
+      '[data-act="pin"]': 'پین کردن سرور در بالای لیست برای دسترسی سریع و جلوگیری از حذف خودکار.',
+      '[data-act="fp-audit"]': 'بررسی انحراف اثرانگشت TLS/JA3 این سرور برای اطمینان از ضدسانسور بودن.',
+      '[data-act="adapt-tls"]': 'تنظیم هوشمند SNI، Fragment و پارامترهای TLS متناسب با شرایط شبکه شما.',
+      '[data-act="spa"]': 'تنظیم Port Knocking / SPA برای سرورهای محافظت‌شده.',
+      '[data-act="edit"]': 'ویرایش جزئیات کامل سرور، SNI، Transport، TLS و Fragment.',
+      '[data-act="cdn"]': 'اسکن و جایگزینی آی‌پی تمیز CDN روی همین سرور.',
+      '[data-act="qr"]': 'نمایش کد QR برای انتقال سریع به گوشی یا دستگاه دیگر.',
+      '[data-act="copy"]': 'کپی لینک اشتراک‌گذاری این کانفیگ در کلیپ‌بورد.',
+      '[data-act="ping"]': 'تست سریع تأخیر TCP این سرور.',
+      '[data-act="del"]': 'حذف دائمی این سرور از لیست.',
+      '[data-act="reset-circuit"]': 'بازنشانی مدار قطع خودکار (Circuit Breaker) برای استفاده مجدد از سرور.',
+      '[data-act="unquarantine"]': 'خارج کردن سرور از قرنطینه و بازگرداندن به چرخه انتخاب خودکار.',
+
+      // Rules
+      '#rl-iran': 'عبور مستقیم سایت‌های ایرانی (.ir و دامنه‌های داخلی) بدون مصرف حجم VPN.',
+      '#rl-ads': 'مسدودسازی دامنه‌های تبلیغاتی و ردیاب‌ها برای سرعت و امنیت بیشتر.',
+      '#rl-direct': 'دامنه‌ها یا رنج IPهایی که همیشه مستقیم (بدون VPN) باز می‌شوند.',
+      '#rl-proxy': 'دامنه‌ها یا رنج IPهایی که همیشه از داخل تونل عبور می‌کنند.',
+      '#rl-block': 'دامنه‌ها یا رنج IPهایی که به‌طور کامل مسدود می‌شوند.',
+      '#rl-save': 'ذخیره قوانین دامنه و اعمال خودکار روی هسته فعال.',
+      '#rl-upd-sets': 'به‌روزرسانی فایل‌های باینری GeoSite/GeoIP برای دقت بالاتر تفکیک ترافیک.',
+      '#rl-export-json': 'دانلود نسخه پشتیبان JSON از تمام قوانین و تنظیمات Split-DNS.',
+      '#rl-import-json': 'وارد کردن قوانین و Split-DNS از یک فایل JSON.',
+      '[data-rl-preset]': 'افزودن فوری مجموعه دامنه‌های آماده این دسته به قوانین مسیریابی شما.',
+      '#sdns-enabled': 'فعال‌سازی تفکیک سرورهای DNS بر اساس نوع دامنه (ایران، AI، استریم و کار).',
+      '#sdns-cache': 'نگهداری موقت پاسخ‌های DNS برای افزایش سرعت باز شدن سایت‌ها.',
+      '#sdns-domestic': 'DNS مخصوص دامنه‌های داخلی و ایرانی (مثلاً 178.22.122.100 یا 185.51.200.2).',
+      '#sdns-default': 'DNS پیش‌فرض برای سایت‌های خارجی که از داخل تونل حل می‌شوند.',
+      '#sdns-ai': 'DNS اختصاصی برای سرویس‌های هوش مصنوعی مانند OpenAI، Claude و Gemini.',
+      '#sdns-streaming': 'DNS اختصاصی برای سرویس‌های ویدیو و موسیقی مانند YouTube و Spotify.',
+      '#sdns-work': 'DNS اختصاصی برای دامنه‌های کاری و سازمانی تعریف‌شده.',
+      '#sdns-work-domains': 'لیست دامنه‌های کاری جداشده با کاما یا خط جدید.',
+      '#sdns-save': 'ذخیره و اعمال سرورهای DNS تفکیک‌شده روی هر سه هسته (sing-box / Xray / Mihomo).',
+      '#app-pick-btn': 'نمایش لیست برنامه‌های در حال اجرا و رایج سیستم برای انتخاب سریع.',
+      '#app-proc': 'نام فایل اجرایی برنامه (مثلاً chrome.exe یا telegram).',
+      '#app-action': 'تعیین مسیر این برنامه: پروکسی، مستقیم یا مسدود.',
+      '#app-add': 'ثبت قانون مسیریابی اختصاصی برای برنامه واردشده.',
+      '#sim-host': 'دامنه یا IP مورد نظر برای شبیه‌سازی مسیر.',
+      '#sim-proc': 'نام برنامه (اختیاری) برای بررسی قوانین اپلیکیشن.',
+      '#sim-run': 'آزمایش اینکه ترافیک واردشده طبق قوانین فعلی از چه مسیری عبور می‌کند.',
+      '#flow-enable': 'جداسازی هوشمند مسیر ترافیک تعاملی (بازی/تماس) از دانلود سنگین.',
+      '#flow-save': 'ذخیره تنظیمات مسیریابی بر اساس نوع جریان ترافیک.',
+
+      // Extensions (Free Hub, VPNGate, Cloud, WARP, Tor, Psiphon, DNSTT)
+      '#ext-magic-free': 'اتصال هوشمند تک‌کلیکی: بررسی سرورهای موجود، کشف سرور رایگان، WARP یا Tor.',
+      '#free-harvest-btn': 'دریافت و تست TCP از ۶ مخزن عمومی آزاد (با آینه‌های jsDelivr) و افزودن سریع‌ترین سرورها.',
+      '#free-proxy-btn': 'دریافت و تست TCP پروکسی‌های رایگان عمومی SOCKS5 و HTTP از منابع جایگزین (مناسب زمان اختلال مخازن V2Ray).',
+      '#free-health-run': 'اجرای فوری پایش سلامت سرورهای رایگان و VPNGate (بدون دست زدن به سرورهای پین‌شده یا سرور فعال).',
+      '#fm-enabled': 'فعال‌سازی بررسی دوره‌ای خودکار سرورهای رایگان و VPNGate در پس‌زمینه.',
+      '#fm-interval': 'فاصله زمانی اجرای خودکار پایش سلامت سرورهای رایگان.',
+      '#fm-action': 'انتخاب رفتار با سرورهای ناسالم: قرنطینه موقت یا حذف دائمی.',
+      '#fm-save-btn': 'ذخیره تنظیمات پایش سلامت خودکار.',
+      '#free-harvest-unprobed': 'اگر شبکه شما تست TCP مستقیم را مسدود می‌کند، ۱۰ سرور استخراج‌شده را بدون تست اولیه اضافه می‌کند.',
+      '#vpngate-fetch-btn': 'دریافت زنده فهرست رله‌های داوطلبانه VPNGate با آینه‌های جایگزین و کش خودکار برای جلوگیری از خطای 502.',
+      '[data-install-sidecar="openvpn"]': 'تلاش برای دانلود و نصب خودکار کلاینت OpenVPN داخلی برای اتصال مستقیم به رله‌های VPNGate.',
+      '[data-imp-vg]': 'افزودن امن این رله VPNGate به لیست سرورهای برنامه (همراه با پاک‌سازی دستورات خطرناک .ovpn).',
+      '[data-dl-ovpn]': 'دانلود فایل استاندارد .ovpn برای استفاده در OpenVPN Connect یا کلاینت‌های دیگر.',
+      '#ssconf-url-in': 'آدرس کلید رایگان Outline با فرمت ssconf:// یا https://.',
+      '#ssconf-imp-btn': 'دریافت و افزودن کلید Outline به لیست سرورها.',
+      '#worker-provider': 'انتخاب بستر رایگان ابری برای ساخت سرور شخصی: Cloudflare Workers، Deno Deploy یا HuggingFace.',
+      '#worker-host-in': 'نام دامنه ورکر/پروژه ساخته‌شده توسط شما (مثلاً my-vpn.name.workers.dev).',
+      '#worker-clean-in': 'آی‌پی تمیز CDN دلخواه برای سرعت و پایداری بیشتر روی اینترنت شما.',
+      '#worker-gen-btn': 'تولید کد سرور رایگان و افزودن خودکار کانفیگ آن به لیست سرورها.',
+      '#worker-copy-js': 'کپی کد تولیدشده برای قرار دادن در پنل Cloudflare / Deno / HuggingFace.',
+      '#worker-copy-link': 'کپی لینک استاندارد VLESS تولیدشده برای استفاده در موبایل یا دستگاه دیگر.',
+      '#warp-enable': 'فعال‌سازی تونل رایگان Cloudflare WARP درون هسته سایه‌بان.',
+      '#warp-ep': 'آدرس یا IP تمیز اندپوینت Cloudflare WARP.',
+      '#warp-port': 'پورت اتصال WireGuard برای WARP (پیش‌فرض: 2408).',
+      '#warp-lic': 'کلید لایسنس WARP+ (اختیاری) برای ترافیک/عملکرد ویژه.',
+      '#warp-detour-node': 'زنجیره معکوس: انتخاب یک سرور شخصی برای عبور ترافیک WARP از روی آن.',
+      '#warp-reg-btn': 'ثبت‌نام رایگان و تولید کلید جدید Cloudflare WARP.',
+      '#warp-in-warp-btn': 'راه‌اندازی زنجیره دولایه WARP-in-WARP برای تغییر آی‌پی خروجی و پایداری بیشتر.',
+      '#warp-add-node': 'افزودن اکانت WARP فعلی به‌عنوان یک کانفیگ مستقل در لیست سرورها.',
+      '#warp-scan-btn': 'اسکن سریع اندپوینت‌های Cloudflare WARP و یافتن کم‌ترین پینگ.',
+      '#warp-amnezia-btn': 'تولید فایل پیکربندی AmneziaWG ضدسانسور از کلید WARP فعلی.',
+      '#tor-install-btn': 'دانلود و نصب خودکار باینری Tor داخلی در مسیر برنامه.',
+      '[data-tor-preset]': 'اعمال سریع پل‌های ضدسانسور آماده Tor (Snowflake / WebRTC / Meek).',
+      '#tor-use-bridges': 'استفاده از پل‌ها (Bridges) برای عبور Tor از شبکه‌های محدودشده.',
+      '#tor-exits': 'محدود کردن کشور خروجی Tor با کد دوحرفی (مثلاً de,nl,ch).',
+      '#tor-bridges': 'وارد کردن دستی خطوط پل obfs4 / snowflake / meek.',
+      '#tor-start-btn': 'راه‌اندازی سرویس Tor داخلی و اتصال از طریق SOCKS5 محلی.',
+      '#tor-stop-btn': 'متوقف کردن سرویس Tor داخلی.',
+      '#tor-newnym-btn': 'درخواست مدار جدید Tor برای تغییر آی‌پی خروجی.',
+      '#psi-country-btn': 'باز کردن پنجره انتخاب کشور خروجی سایفون همراه با پرچم، جست‌وجو و تست همه کشورها.',
+      '#psi-rec-btn': 'تست واقعی تأخیر TCP نقاط مرجع هر کشور و پیشنهاد سریع‌ترین گزینه برای سایفون.',
+      '#psi-start': 'راه‌اندازی هسته داخلی Psiphon با کشور خروجی انتخاب‌شده.',
+      '#psi-stop': 'متوقف کردن هسته Psiphon.',
+      '#dnstt-res': 'آدرس DNS Resolver برای تونل DNS (مثلاً 1.1.1.1:53 یا 8.8.8.8:53).',
+      '#dnstt-dom': 'دامنه NS اختصاصی سرور DNSTT شما.',
+      '#dnstt-key': 'کلید عمومی Hex سرور DNSTT.',
+      '#dnstt-start': 'شروع تونل DNS (مناسب شرایط محدودیت شدید).',
+      '#dnstt-stop': 'توقف تونل DNSTT.',
+      '[data-install-sidecar]': 'دانلود و نصب خودکار باینری این ابزار در پوشه resources/bin برنامه.',
+
+      // Logs
+      '#log-search': 'جست‌وجو در دامنه، برنامه، IP یا قانون ثبت‌شده.',
+      '#log-app': 'فیلتر گزارش اتصالات بر اساس یک برنامه خاص.',
+      '#log-status': 'فیلتر بر اساس وضعیت اتصال (فعال، پایان‌یافته، مسدود).',
+      '#log-route': 'فیلتر بر اساس مسیر انتخاب‌شده (پروکسی، مستقیم، مسدود).',
+      '#log-group': 'گروه‌بندی اتصالات هم‌نام بر اساس اپلیکیشن.',
+      '#log-pause': 'توقف موقت به‌روزرسانی جدول لاگ برای بررسی دقیق‌تر.',
+      '#log-export': 'دانلود گزارش اتصالات فعلی با فرمت CSV.',
+      '#log-clear': 'پاک‌سازی کامل تاریخچه لاگ‌های نشست فعلی.',
+      '#log-more': 'نمایش تعداد بیشتری از اتصالات قبلی.',
+
+      // Settings
+      '#set-theme-reset': 'بازگردانی تم، رنگ، شعاع گوشه‌ها و اندازه فونت به حالت پیش‌فرض.',
+      '[data-theme-preset]': 'اعمال این تم رنگی روی کل رابط برنامه و ذخیره خودکار.',
+      '#set-theme-accent': 'انتخاب رنگ تأکید (Accent) دلخواه برای دکمه‌ها و نشانگرهای فعال.',
+      '[data-theme-radius]': 'تنظیم میزان گردی گوشه‌های کارت‌ها و دکمه‌ها.',
+      '[data-theme-scale]': 'تنظیم اندازه فونت و تراکم نوشته‌ها.',
+      '[data-theme-surface]': 'تغییر جنس و ظاهر کارت‌ها: شیشه‌ای (Glass)، توپُر (Solid)، قاب‌دار (Bordered) یا تخت (Flat).',
+      '[data-theme-bgfx]': 'انتخاب بافت پس‌زمینه: ملایم، شبکه مهندسی (Grid)، شفق نورانی (Aurora) یا ساده.',
+      '[data-theme-density]': 'تنظیم فضای تنفس و فاصله کارت‌ها: فشرده، متعادل یا باز.',
+      '[data-theme-sidebar]': 'تغییر ساختار منوی کناری: ثابت (Dock)، شناور (Floating) یا مینیمال.',
+      '#set-lang': 'تغییر زبان رابط کاربری بین فارسی (RTL) و انگلیسی (LTR).',
+      '#set-core-type': 'انتخاب هسته پیش‌فرض اجرای اتصال (sing-box، Xray-core یا Mihomo).',
+      '#set-install-xray': 'دانلود و نصب داخلی باینری Xray-core.',
+      '#set-install-mihomo': 'دانلود و نصب داخلی باینری Mihomo (Clash Meta).',
+      '#set-port': 'پورت محلی Mixed (HTTP/SOCKS5) برای اتصال مرورگر و برنامه‌ها.',
+      '#set-check-port': 'بررسی آزاد یا اشغال بودن پورت محلی انتخاب‌شده.',
+      '#set-stack': 'پشته شبکه حالت TUN: mixed (متعادل)، gvisor (پایدارتر)، system (سریع‌ترین).',
+      '#set-port-fallback': 'انتخاب خودکار پورت جایگزین اگر پورت پیش‌فرض توسط برنامه دیگری اشغال باشد.',
+      '#set-dns': 'آدرس DNS راه دور برای حل نام دامنه‌ها از داخل تونل.',
+      '#set-testurl': 'آدرس سبک برای تست تأخیر واقعی سرورها (مثل generate_204).',
+      '#set-ipv6': 'فعال‌سازی پشتیبانی از IPv6 (در صورت پشتیبانی شبکه شما).',
+      '#set-lan': 'اشتراک‌گذاری اتصال VPN با گوشی و سایر دستگاه‌های هم‌شبکه (Wi-Fi / LAN).',
+      '#set-lan-btn': 'نمایش کد QR، آدرس پروکسی LAN و پورتال نصب موبایل.',
+      '#set-auth': 'فعال‌سازی نام کاربری و رمز عبور روی پورت محلی/LAN.',
+      '#set-frag': 'قطعه‌قطعه کردن بسته‌های TLS برای عبور از فیلترینگ SNI.',
+      '#set-frag-preset': 'انتخاب الگوی آماده Fragment متناسب با اپراتور شما.',
+      '#set-frag-delay': 'فاصله زمانی بین ارسال قطعات بسته (مثلاً 200ms).',
+      '#set-rec-frag': 'قطعه‌قطعه کردن رکورد TLS در کنار Fragment برای شبکه‌های سخت‌گیرتر.',
+      '#set-ts': 'شکل‌دهی ترافیک و ارسال نویز کنترل‌شده برای کاهش الگوی قابل‌تشخیص.',
+      '#set-stealth-sched': 'زمان‌بندی خودکار حالت مخفی‌سازی ترافیک (مثلاً ساعات اوج محدودیت).',
+      '#set-blackout': 'فعال‌سازی حالت بقای قطعی در شرایط محدودیت شدید پهنای باند.',
+      '#set-mux': 'تجمیع چند درخواست در یک اتصال برای کاهش تأخیر ایجاد نشست جدید.',
+      '#set-dns-prot': 'جلوگیری از نشت درخواست‌های DNS به خارج از تونل امن.',
+      '#set-failover': 'تغییر خودکار سرور فعال در صورت قطع یا خطای مداوم.',
+      '#set-micro-fo': 'سوئیچ سریع موازی روی بهترین سرور جایگزین با کمترین وقفه.',
+      '#set-cb-en': 'قطع موقت ارسال درخواست به سرورهای خراب برای جلوگیری از کندی کل سیستم.',
+      '#set-clean-rot': 'چرخش خودکار آی‌پی تمیز CDN در صورت افت کیفیت سرور.',
+      '#set-op-switch': 'تغییر هوشمند تنظیمات هنگام جابه‌جایی بین شبکه‌های مختلف (مثلاً Wi-Fi به موبایل).',
+      '#set-geo-isp': 'تشخیص خودکار اپراتور و پیشنهاد پروفایل بهینه.',
+      '#set-autostart': 'اجرای خودکار سایه‌بان هنگام روشن شدن سیستم.',
+      '#set-autoconn': 'اتصال خودکار به آخرین سرور سالم هنگام باز شدن برنامه.',
+      '#set-notify': 'نمایش اعلان‌های سیستمی برای تغییر وضعیت اتصال و هشدارها.',
+      '#set-clipmon': 'پایش اختیاری کلیپ‌بورد برای شناسایی خودکار لینک‌های جدید.',
+      '#set-fo-th': 'تعداد خطاهای متوالی قبل از جابه‌جایی خودکار به سرور بعدی.',
+      '#set-save': 'ذخیره تمام تنظیمات و اعمال خودکار روی هسته در حال اجرا.',
+      '#set-cleanup': 'پاک‌سازی کامل پروکسی سیستم‌عامل در صورت باقی ماندن تنظیمات قبلی.',
+      '#set-core-upd': 'به‌روزرسانی هسته داخلی و فایل‌های مورد نیاز.',
+      '#set-check-update': 'بررسی نسخه جدید برنامه و مقایسه با نسخه نصب‌شده فعلی.',
+      '#set-open-changelog': 'نمایش لیست کامل تغییرات هر نسخه در پنجره Changelog.',
+      '#bak-export': 'ذخیره نسخه پشتیبان رمزنگاری‌شده از سرورها، قوانین و تنظیمات.',
+      '#bak-file': 'بازیابی اطلاعات از فایل پشتیبان قبلی.',
+      '#bak-merge': 'ادغام فایل پشتیبان با لیست فعلی به جای جایگزینی کامل.',
+
+      // Pro Lab
+      '#pl-leak-btn': 'آزمایش هم‌زمان نشت DNS، نشت آی‌پی IPv6 و کاندیدهای واقعی WebRTC در مرورگر.',
+      '#pl-dpi-btn': 'تشخیص نوع محدودیت شبکه: مسموم‌سازی DNS، تزریق RST، فیلتر SNI یا افت سرعت.',
+      '#pl-cidr-btn': 'اسکن یک رنج کامل CIDR با بررسی واقعی TLS 1.3، جیتر و درصد از دست رفتن بسته.',
+      '#pl-jitter-toggle': 'پایش لحظه‌ای جیتر و نوسان پینگ با نمودار زنده (مناسب بازی، ترید و SSH).',
+      '#pl-lb-save': 'پخش خودکار اتصالات بین چند سرور انتخابی (کمترین پینگ یا چرخشی).',
+      '#pl-chain-apply': 'عبور ترافیک از چند لایه سرور به ترتیب دلخواه با بررسی جلوگیری از حلقه.',
+      '#pl-trace-btn': 'شبیه‌سازی مسیر یک دامنه/IP/برنامه و نمایش دقیق دلیل تصمیم‌گیری روتر.',
+      '#pl-prev-btn': 'نمایش خروجی واقعی پیکربندی تولیدشده (JSON/YAML) برای هسته انتخابی.',
+      '#pl-vps-btn': 'ساخت اسکریپت تک‌کلیکی نصب سرور شخصی (VLESS Reality، XHTTP، Hysteria2، TUIC).',
+      '#pl-rel-btn': 'ساخت اسکریپت تانل ایران ↔ خارج با gost، rathole، iptables یا sing-box.',
+      '#pl-lan-refresh': 'اسکن دستگاه‌های متصل به شبکه محلی (ARP) و شمارش اتصالات فعال هر دستگاه.',
+      '#pl-vault-lock': 'رمزنگاری کامل لیست سرورها با AES-256-GCM و قفل‌گذاری با رمز دلخواه.',
+      '#pl-panic-btn': 'قطع فوری تمام اتصال‌ها، پاک‌سازی پروکسی سیستم و تخلیه لاگ‌های نشست.',
+      '#pl-asn-scan-btn': 'تست و رتبه‌بندی آی‌پی‌های تمیز از استخر ASN/CDNهای مختلف و اعمال بهترین آی‌پی.',
+      '#pl-bench-run': 'اجرای فوری بنچمارک سلامت روی سرورهای فعال و ثبت نتیجه.',
+      '#pl-ssh-run': 'اجرای ایمن اسکریپت روی VPS از طریق OpenSSH محلی با نمایش زنده خروجی.',
+      '#pl-ssh-stop': 'متوقف کردن اجرای زنده فرمان SSH.',
+      '#pl-ssh-import': 'افزودن خودکار لینک‌های استخراج‌شده از خروجی SSH به لیست سرورها.',
+      '#pl-upd-check': 'بررسی انتشار نسخه جدید سایه‌بان.',
+      '#pl-upd-changelog': 'مشاهده تاریخچه تغییرات نسخه‌های سایه‌بان.',
+    },
+    en: {
+      '#brand-ver': 'Current Sayeban version — click to open the Changelog.',
+      '.nav-item[data-nav="dashboard"]': 'Main dashboard: quick connect, core switch, speed chart, and live traffic radar.',
+      '.nav-item[data-nav="configs"]': 'Manage configs, run VPN-free tests, pin servers, chain WARP, and scan clean IPs.',
+      '.nav-item[data-nav="subscriptions"]': 'Add, auto-update, and manage subscription URLs.',
+      '.nav-item[data-nav="rules"]': 'Routing rules, quick presets, Split-DNS profiles, and per-app routing.',
+      '.nav-item[data-nav="diagnostics"]': 'Diagnostics lab: DPI probe, CIDR sweep, jitter monitor, ISP presets, and SSH runner.',
+      '.nav-item[data-nav="logs"]': 'Live connection logs with domain, process, route, and volume details.',
+      '.nav-item[data-nav="extensions"]': 'Free tools: config harvester, VPNGate, Cloudflare Workers, WARP, Tor, Psiphon & DNSTT.',
+      '.nav-item[data-nav="settings"]': 'Theme, language, default core, local port, anti-censorship, backup & updates.',
+      '#sidebar-killswitch': 'Emergency Kill Switch: blocks all non-tunnel traffic and DNS leaks if VPN drops.',
+      '#sidebar-gaming': 'Gaming Mode: lower MTU, UDP priority, and faster switching for minimal latency/jitter.',
+      '#sidebar-blackout': 'Blackout Survival Mode: restricts heavy background traffic during severe outages.',
+      '#hero-power-btn': 'Start or stop the active proxy engine (sing-box / Xray / Mihomo).',
+      '[data-core-switch="sing-box"]': 'sing-box core: fast universal proxy with TUN, WireGuard, Hysteria2, TUIC & Split-DNS.',
+      '[data-core-switch="xray"]': 'Xray-core: ideal for VLESS Reality, XHTTP, and advanced TLS fragmentation.',
+      '[data-core-switch="mihomo"]': 'Mihomo (Clash Meta): YAML routing, native load-balancing, fake-ip & rich rule sets.',
+      '.radar-wrap': 'Live traffic radar: spins only while connected and plots real active/recent destinations.',
+      '.flow-graph-wrap': 'Live traffic flow diagram visualizing real App → Core → Route/Server → Destination paths.',
+      '#cfg-test-offline': 'Run v2rayN-style independent test (TCP + TLS + isolated real delay) without connecting VPN.',
+      '[data-act="offline-test"]': 'Test this node independently without connecting VPN (TCP + TLS + real delay).',
+      '#free-harvest-btn': 'Fetch and TCP-verify free servers across 6 public pools with jsDelivr mirrors.',
+      '#free-proxy-btn': 'Fetch and TCP-verify free public SOCKS5 & HTTP proxies from maintained pools.',
+      '#free-health-run': 'Run an immediate health sweep on free and VPNGate servers (skips pinned & active).',
+      '[data-install-sidecar="openvpn"]': 'Install OpenVPN binary inside Sayeban to connect directly to VPNGate relays.',
+      '#vpngate-fetch-btn': 'Fetch live VPNGate relays with mirror retry and disk cache fallback.',
+      '[data-imp-vg]': 'Import this sanitized VPNGate OpenVPN relay into your server list.',
+      '#psi-country-btn': 'Open Psiphon country picker with flags, search, and Test All & Recommend.',
+      '#psi-rec-btn': 'Probe regional anchors and recommend the lowest-latency exit country.',
+      '#rl-iran': 'Bypass Iran domains (.ir & domestic sites) directly without using VPN bandwidth.',
+      '#rl-ads': 'Block advertising and tracker domains for faster and cleaner browsing.',
+      '#rl-export-json': 'Export routing rules and Split-DNS as JSON.',
+      '#rl-import-json': 'Import routing rules and Split-DNS from a JSON file.',
+      '#set-check-update': 'Check if a newer version of Sayeban is available.',
+      '#set-open-changelog': 'View the full release history inside the app.',
+      '#tooltip-mode-btn': 'Tooltip mode: Full (all items), Medium (important controls), or Off.',
+      '#top-notif-btn': 'Notification Center: view alerts for 403 blocks, failover, updates, and health checks.',
+      '[data-core-switch="hysteria"]': 'Hysteria2 standalone core: ultra-fast QUIC/UDP tunnel ideal for high-loss links.',
+      '[data-core-switch="gost"]': 'GoST v3 core: versatile multi-hop tunnel and relay engine.',
+      '#cfg-check-google': 'Test Google, Gemini, ChatGPT, Claude & YouTube for HTTP 403, captcha, or geo-blocks.',
+      '[data-act="check-google"]': 'Check whether this node triggers Google/Gemini 403, captcha, or geo-blocks.',
+      '#cfg-npv-btn': 'Import or export NapsternetV (.npv / .npvt / .npvs) configs and Sayeban encrypted vaults.',
+      '#gfw-update-btn': 'Auto-update Iran direct domains, GFWList proxy domains, and Ads blocklist with mirrors.',
+      '#yt-preset-btn': 'One-click YouTube & Google Fast Preset: enables Fragment, Split-DNS, and optimized routing.',
+      '#free-catalog-refresh': 'Built-in free config catalog: quick access to all maintained anti-censorship sources.',
+      '#theme-custom-save': 'Save your current appearance, accent, surface, and sidebar setup as a reusable custom theme.',
+      '#auto-rule-add': 'Create an automation rule triggered by time window or Wi-Fi/network name.',
+    },
+  };
+
+  // Extra FA tips for v2.2 controls
+  Object.assign(TIPS.fa, {
+    '#tooltip-mode-btn': 'حالت راهنمای ابزار (Tooltip): کامل (همه گزینه‌ها)، متوسط (موارد مهم) یا غیرفعال.',
+    '#top-notif-btn': 'مرکز اعلان‌ها: نمایش هشدارهای 403 گوگل، قطع/وصل، آپدیت لیست GFW و سلامت سرورها.',
+    '[data-core-switch="hysteria"]': 'هسته مستقل Hysteria2: تونل فوق‌سریع مبتنی بر QUIC/UDP، عالی برای اینترنت‌های پراختلال.',
+    '[data-core-switch="gost"]': 'هسته GoST v3: موتور چندمنظوره تونل‌زنی و رله چندلایه (Chain).',
+    '#cfg-check-google': 'بررسی سرورها برای خطای 403 گوگل، محدودیت کشور جمینای، کپچا و دسترسی به ChatGPT/Claude/YouTube.',
+    '[data-act="check-google"]': 'تست دسترسی این سرور به گوگل و جمینای (تشخیص خطای 403 و کپچا).',
+    '#cfg-npv-btn': 'ورود و خروجی فایل‌های NapsternetV (.npv / .npvt / .npvs) و تبدیل به کانفیگ‌های سایه‌بان.',
+    '#gfw-update-btn': 'به‌روزرسانی خودکار دامنه‌های مستقیم ایران، لیست GFW و مسدودسازی تبلیغات از آینه‌های پایدار.',
+    '#yt-preset-btn': 'اعمال یک‌کلیکه پروفایل یوتیوب و گوگل: فعال‌سازی Fragment، Split-DNS و مسیریابی بهینه.',
+    '#theme-custom-save': 'ذخیره ظاهر فعلی (رنگ، بافت، فونت، سایدبار) به‌عنوان یک تم سفارشی قابل خروجی‌گرفتن.',
+    '#auto-rule-add': 'افزودن پروفایل اتوماسیون بر اساس ساعت شبانه‌روز یا نام شبکه/Wi-Fi.',
+  });
+
+  const MEDIUM_SELECTORS = [
+    '#sidebar-killswitch', '#sidebar-gaming', '#sidebar-blackout',
+    '#hero-power-btn', '[data-core-switch]', '#tooltip-mode-btn',
+    '#cfg-test-offline', '[data-act="offline-test"]',
+    '#cfg-check-google', '[data-act="check-google"]',
+    '#cfg-npv-btn', '#gfw-update-btn', '#yt-preset-btn',
+    '#free-harvest-btn', '#free-proxy-btn', '#free-health-run',
+    '[data-install-sidecar]', '#vpngate-fetch-btn', '[data-imp-vg]',
+    '#psi-country-btn', '#psi-rec-btn',
+    '#rl-iran', '#rl-ads', '#rl-export-json', '#rl-import-json',
+    '#set-check-update', '#theme-custom-save', '#auto-rule-add',
+    '#top-dns-btn', '#top-ping-btn', '#top-ip-btn',
+    '.radar-wrap', '.flow-graph-wrap',
+  ];
+
+  const LANDMARK_TAGS = new Set(['ASIDE', 'NAV', 'MAIN', 'HEADER', 'FOOTER', 'SECTION', 'ARTICLE', 'FORM', 'UL', 'OL', 'BODY', 'HTML']);
+  const GENERIC_LANDMARK_LABELS = new Set(['main navigation', 'navigation', 'primary navigation', 'sidebar', 'main']);
+  const STORAGE_KEY = 'sayeban_tooltip_mode';
+
+  function normalizeMode(m) {
+    return (m === 'medium' || m === 'off') ? m : 'full';
+  }
+
+  let tipMode = 'full';
+  try { tipMode = normalizeMode(localStorage.getItem(STORAGE_KEY)); } catch {}
+
+
+  let tipEl = null;
+  let activeTarget = null;
+  let hideTimer = null;
+
+  function ensureTipEl() {
+    if (tipEl) return tipEl;
+    tipEl = document.createElement('div');
+    tipEl.id = 'sb-tooltip';
+    tipEl.className = 'sb-tooltip';
+    tipEl.setAttribute('role', 'tooltip');
+    tipEl.hidden = true;
+    document.body.appendChild(tipEl);
+    return tipEl;
+  }
+
+  function getLang() {
+    return (document.documentElement.lang || 'fa').toLowerCase().startsWith('en') ? 'en' : 'fa';
+  }
+
+  function isMediumTarget(el) {
+    if (!el || !el.matches) return false;
+    for (const sel of MEDIUM_SELECTORS) {
+      try { if (el.matches(sel)) return true; } catch {}
+    }
+    return false;
+  }
+
+  function resolveText(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (tipMode === 'off') return '';
+    // Never show tooltips on structural landmark containers (fixes "Main navigation" unwanted tip)
+    if (LANDMARK_TAGS.has(el.tagName)) return '';
+
+    const explicit = el.getAttribute('data-tip');
+    if (explicit) {
+      if (tipMode === 'medium' && !isMediumTarget(el) && el.getAttribute('data-tip-level') !== 'important') return '';
+      return explicit;
+    }
+    const nativeTitle = el.getAttribute('title');
+    if (nativeTitle) {
+      el.setAttribute('data-tip', nativeTitle);
+      el.removeAttribute('title');
+      if (tipMode === 'medium' && !isMediumTarget(el) && el.getAttribute('data-tip-level') !== 'important') return '';
+      return nativeTitle;
+    }
+    const lang = getLang();
+    const map = TIPS[lang] || TIPS.fa;
+    const fallback = TIPS.fa;
+    for (const [sel, txt] of Object.entries(map)) {
+      if (el.matches && el.matches(sel)) {
+        if (tipMode === 'medium' && !isMediumTarget(el)) return '';
+        return txt;
+      }
+    }
+    if (lang !== 'fa') {
+      for (const [sel, txt] of Object.entries(fallback)) {
+        if (el.matches && el.matches(sel)) {
+          if (tipMode === 'medium' && !isMediumTarget(el)) return '';
+          return txt;
+        }
+      }
+    }
+    // Check inner input/select/textarea inside label.check-row or label.field
+    if (el.matches && (el.matches('label.check-row') || el.matches('label.field'))) {
+      const ctrl = el.querySelector('input[id], select[id], textarea[id]');
+      if (ctrl) {
+        const innerTip = resolveText(ctrl);
+        if (innerTip) return innerTip;
+      }
+    }
+    if (tipMode === 'medium') return '';
+    // Clean contextual fallback ONLY for interactive controls with meaningful aria-label or placeholder
+    if (el.matches && el.matches('button, a, input, select, textarea, [role="button"], [role="tab"]')) {
+      const aria = (el.getAttribute('aria-label') || '').trim();
+      if (aria && aria.length > 3 && !GENERIC_LANDMARK_LABELS.has(aria.toLowerCase())) return aria;
+    }
+    if (el.matches && el.matches('input[placeholder], textarea[placeholder]')) {
+      const ph = (el.getAttribute('placeholder') || '').trim();
+      if (ph && ph.length > 3) return ph;
+    }
+    return '';
+  }
+
+  function positionTip(el, tip) {
+    const rect = el.getBoundingClientRect();
+    tip.hidden = false;
+    tip.style.left = '0px';
+    tip.style.top = '0px';
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const pad = 10;
+    let top = rect.top - th - 8;
+    if (top < pad) top = rect.bottom + 8;
+    let left = rect.left + (rect.width - tw) / 2;
+    if (left < pad) left = pad;
+    if (left + tw > window.innerWidth - pad) left = window.innerWidth - tw - pad;
+    if (top + th > window.innerHeight - pad) top = window.innerHeight - th - pad;
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+    tip.classList.add('is-visible');
+  }
+
+  function showFor(el) {
+    if (tipMode === 'off') return;
+    const text = resolveText(el);
+    if (!text) return;
+    clearTimeout(hideTimer);
+    activeTarget = el;
+    const tip = ensureTipEl();
+    tip.textContent = text;
+    positionTip(el, tip);
+  }
+
+  function hideTip() {
+    if (!tipEl) return;
+    tipEl.classList.remove('is-visible');
+    hideTimer = setTimeout(() => {
+      if (tipEl && !tipEl.classList.contains('is-visible')) tipEl.hidden = true;
+    }, 120);
+    activeTarget = null;
+  }
+
+  function getMode() { return tipMode; }
+  function setMode(mode) {
+    tipMode = normalizeMode(mode);
+    try { localStorage.setItem(STORAGE_KEY, tipMode); } catch {}
+    document.documentElement.setAttribute('data-tooltip-mode', tipMode);
+    if (tipMode === 'off') hideTip();
+    return tipMode;
+  }
+  function cycleMode() {
+    const order = ['full', 'medium', 'off'];
+    return setMode(order[(order.indexOf(tipMode) + 1) % order.length]);
+  }
+  document.documentElement.setAttribute('data-tooltip-mode', tipMode);
+
+  function findTipHost(node) {
+    let cur = node;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 5) {
+      if (LANDMARK_TAGS.has(cur.tagName)) break;
+      if (resolveText(cur)) return cur;
+      cur = cur.parentElement;
+      depth += 1;
+    }
+    return null;
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    if (tipMode === 'off') { hideTip(); return; }
+    const host = findTipHost(e.target);
+    if (host && host !== activeTarget) showFor(host);
+    else if (!host && activeTarget) hideTip();
+  }, true);
+
+  document.addEventListener('focusin', (e) => {
+    if (tipMode === 'off') return;
+    const host = findTipHost(e.target);
+    if (host) showFor(host);
+  }, true);
+
+  document.addEventListener('mouseout', (e) => {
+    if (!activeTarget) return;
+    if (e.relatedTarget && activeTarget.contains(e.relatedTarget)) return;
+    hideTip();
+  }, true);
+
+  document.addEventListener('focusout', hideTip, true);
+  window.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+
+  window.SayebanTooltips = { TIPS, showFor, hideTip, getMode, setMode, cycleMode };
+})();

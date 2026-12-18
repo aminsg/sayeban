@@ -7,7 +7,7 @@
  */
 
 const UTLS_FINGERPRINTS = new Set([
-  'chrome', 'firefox', 'edge', 'safari', '360', 'qq', 'ios', 'android', 'random', 'randomized',
+  'chrome', 'firefox', 'edge', 'safari', '360', 'qq', 'ios', 'android', 'random', 'randomized', 'unsafe',
 ]);
 
 function safeDecode(value) {
@@ -61,8 +61,74 @@ function parseHostPort(hostport) {
 }
 
 function fingerprintOf(fp) {
-  const value = String(fp || '').toLowerCase();
+  const value = String(fp || '').toLowerCase().trim();
   return UTLS_FINGERPRINTS.has(value) ? value : 'chrome';
+}
+
+function parsePattNgExtras(params, jsonObj = null) {
+  const getP = (keys) => {
+    if (params && typeof params.get === 'function') {
+      for (const k of keys) {
+        const v = params.get(k);
+        if (v !== null && v !== undefined && String(v).trim() !== '') return String(v).trim();
+      }
+    }
+    if (jsonObj && typeof jsonObj === 'object') {
+      for (const k of keys) {
+        if (jsonObj[k] !== undefined && jsonObj[k] !== null && String(jsonObj[k]).trim() !== '') {
+          return typeof jsonObj[k] === 'string' ? jsonObj[k].trim() : jsonObj[k];
+        }
+      }
+    }
+    return '';
+  };
+
+  const fpRaw = getP(['fp', 'fingerprint']);
+  const unsafeFingerprint = String(fpRaw).toLowerCase() === 'unsafe';
+  const csRaw = getP(['cs', 'cipherSuites', 'cipher_suites', 'ciphersuites']);
+  const cipherSuites = csRaw
+    ? (Array.isArray(csRaw)
+      ? csRaw.map((x) => String(x).trim()).filter(Boolean)
+      : String(csRaw).split(/[:,;\s]+/).map((x) => x.trim()).filter(Boolean))
+    : [];
+  const fmRaw = getP(['fm', 'finalMask', 'finalmask']);
+  let finalMask = null;
+  if (fmRaw) {
+    if (typeof fmRaw === 'object') {
+      finalMask = fmRaw;
+    } else {
+      try {
+        finalMask = JSON.parse(fmRaw);
+      } catch {
+        try {
+          finalMask = JSON.parse(decodeBase64(fmRaw));
+        } catch {
+          finalMask = { raw: String(fmRaw).slice(0, 1024) };
+        }
+      }
+    }
+  }
+  const echConfig = getP(['ech', 'echConfig', 'ech_config']);
+  if (!unsafeFingerprint && !cipherSuites.length && !finalMask && !echConfig) return null;
+  return cleanObject({
+    ...(unsafeFingerprint ? { unsafeFingerprint: true } : {}),
+    ...(cipherSuites.length ? { cipherSuites } : {}),
+    ...(finalMask ? { finalMask } : {}),
+    ...(echConfig ? { echConfig: String(echConfig) } : {}),
+  });
+}
+
+function deriveFragmentFromFinalMask(finalMask) {
+  if (!finalMask || typeof finalMask !== 'object') return null;
+  const serialized = JSON.stringify(finalMask).toLowerCase();
+  if (/fragment|split|noise|tcp|tlshello/.test(serialized)) {
+    return {
+      enabled: true,
+      fallbackDelay: '150ms',
+      recordFragment: /record|tls/.test(serialized),
+    };
+  }
+  return null;
 }
 
 function buildTls(params, serverHost, opts = {}) {
@@ -77,7 +143,10 @@ function buildTls(params, serverHost, opts = {}) {
   };
   if (alpnRaw) tls.alpn = alpnRaw.split(',').map((v) => v.trim()).filter(Boolean);
   if (fp || security === 'reality' || opts.forceUtls) {
-    tls.utls = { enabled: true, fingerprint: fingerprintOf(fp) };
+    const chosenFp = fingerprintOf(fp);
+    tls.utls = chosenFp === 'unsafe'
+      ? { enabled: false, fingerprint: 'unsafe' }
+      : { enabled: true, fingerprint: chosenFp };
   }
   if (security === 'reality') {
     const pbk = params.get('pbk') || params.get('publicKey') || params.get('public_key') || '';
@@ -163,12 +232,16 @@ function parseVless(line) {
   }
   const transport = buildTransport(network, params, host);
   if (transport) out.transport = transport;
+  const pattng = parsePattNgExtras(params);
+  const fragHint = pattng && deriveFragmentFromFinalMask(pattng.finalMask);
   return {
     protocol: 'vless',
     name: nameFrom(url, `VLESS ${host}:${port}`),
     host,
     port,
     outbound: out,
+    ...(pattng ? { pattng } : {}),
+    ...(fragHint ? { fragment: fragHint } : {}),
   };
 }
 
@@ -211,12 +284,16 @@ function parseVmess(line) {
   if (json.type && String(json.type).toLowerCase() === 'http') transportParams.set('headerType', 'http');
   const transport = buildTransport(net, transportParams, host);
   if (transport) out.transport = transport;
+  const pattng = parsePattNgExtras(null, json);
+  const fragHint = pattng && deriveFragmentFromFinalMask(pattng.finalMask);
   return {
     protocol: 'vmess',
     name: String(json.ps || '').trim() || `VMess ${host}:${port}`,
     host,
     port,
     outbound: out,
+    ...(pattng ? { pattng } : {}),
+    ...(fragHint ? { fragment: fragHint } : {}),
   };
 }
 
@@ -236,12 +313,16 @@ function parseTrojan(line) {
   };
   const transport = buildTransport(network, params, host);
   if (transport) out.transport = transport;
+  const pattng = parsePattNgExtras(params);
+  const fragHint = pattng && deriveFragmentFromFinalMask(pattng.finalMask);
   return {
     protocol: 'trojan',
     name: nameFrom(url, `Trojan ${host}:${port}`),
     host,
     port,
     outbound: out,
+    ...(pattng ? { pattng } : {}),
+    ...(fragHint ? { fragment: fragHint } : {}),
   };
 }
 
@@ -513,6 +594,8 @@ function parseShareLink(input) {
     host: parsed.host,
     port: parsed.port,
     outbound: cleanObject(parsed.outbound),
+    ...(parsed.pattng ? { pattng: cleanObject(parsed.pattng) } : {}),
+    ...(parsed.fragment ? { fragment: cleanObject(parsed.fragment) } : {}),
     raw: line,
   };
 }

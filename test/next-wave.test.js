@@ -10,15 +10,32 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const { execFileSync } = require('node:child_process');
+
 const { Store } = require('../src/store');
 const { buildConfig } = require('../src/config');
-const { parseLinksText } = require('../src/parser');
+const { engineBinaryPath } = require('../src/paths');
+const { buildWarpInWarpOutbounds, generateWireGuardKeypair } = require('../src/warp');
+const { parseLinksText, parseShareLink } = require('../src/parser');
+const { outboundToShareLink } = require('../src/serializer');
+const { installSidecar, buildSidecarDownloadSpec } = require('../src/tools');
 const {
   TOR_BRIDGE_PRESETS,
+  AUTOPILOT_STAGES,
   harvestFreeConfigs,
   generateCloudflareWorkerBundle,
   FreeSidecarManager,
   runMagicFreeConnect,
+  setupWarpInWarp,
+  encodeAcousticWav,
+  decodeAcousticWav,
+  buildOfflineEmergencyDrop,
+  parseOfflineDropContent,
+  buildFriendPack,
+  applyAutopilotLevel,
+  runRacingConnect,
+  buildMobileSingBoxConfig,
+  buildMobileCompanionData,
 } = require('../src/free-access');
 const {
   DecoyChaffGenerator,
@@ -31,6 +48,11 @@ const {
   fetchSubscriptionWithMirrors,
   buildSpaPacket,
   sendSpaKnock,
+  scanRealitySniCandidates,
+  applyRealitySniToNode,
+  captureGeoIspProfile,
+  applyGeoIspProfileForNetwork,
+  fetchTelegramBotDrop,
 } = require('../src/circumvention-extra');
 const { createApp } = require('../src/server');
 
@@ -742,4 +764,562 @@ test('server API supports deno/hf worker bundles, ssconf import, warp amnezia-co
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('generateCloudflareWorkerBundle includes clear Persian and English deployment guides', () => {
+  const bundle = generateCloudflareWorkerBundle({ workerHost: 'guide-check.workers.dev', wsPath: '/ws' });
+  assert.ok(Array.isArray(bundle.stepsFa) && bundle.stepsFa.length >= 4);
+  assert.ok(Array.isArray(bundle.stepsEn) && bundle.stepsEn.length >= 4);
+  const faJoined = bundle.stepsFa.join('\n');
+  assert.ok(faJoined.includes('dash.cloudflare.com'));
+  assert.ok(faJoined.includes('Edit code'));
+  assert.ok(faJoined.includes('Deploy'));
+});
+
+test('buildWarpInWarpOutbounds emits chained warp -> warp2 endpoints and passes sing-box check when available', () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-wiw-'));
+  try {
+    const k1 = generateWireGuardKeypair();
+    const k2 = generateWireGuardKeypair();
+    const outerWarp = {
+      enabled: true,
+      registered: true,
+      privateKey: k1.privateKey,
+      peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+      endpoint: '162.159.192.1',
+      port: 2408,
+      addressV4: '172.16.0.2/32',
+      addressV6: '',
+      reserved: [1, 2, 3],
+      mtu: 1280,
+    };
+    const warpInWarp = {
+      enabled: true,
+      registered: true,
+      innerPrivateKey: k2.privateKey,
+      innerPeerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+      innerEndpoint: '162.159.195.1',
+      innerPort: 500,
+      innerAddressV4: '172.16.0.3/32',
+      innerAddressV6: '',
+      innerReserved: [4, 5, 6],
+      innerMtu: 1200,
+    };
+
+    const pair = buildWarpInWarpOutbounds(outerWarp, warpInWarp);
+    assert.ok(pair && pair.outer && pair.inner);
+    assert.equal(pair.outer.tag, 'warp');
+    assert.equal(pair.inner.tag, 'warp2');
+    assert.equal(pair.inner.detour, 'warp');
+
+    const cfg = buildConfig({
+      routingMode: 'smart',
+      settings: { mode: 'local', localPort: 2080, ipv6: false },
+      rules: { iranDirect: false, adBlock: false, directDomains: [], proxyDomains: [], blockDomains: [], appRules: [] },
+      nodes: [],
+    }, {
+      runtimeDir,
+      resourcesDir: path.resolve(__dirname, '..', 'resources'),
+      mixedPort: 2080,
+      apiPort: 19094,
+      apiSecret: 'sec',
+      nodeTags: [],
+      selectedTag: 'warp2',
+      warpOutbound: pair.outer,
+      warp2Outbound: pair.inner,
+    });
+
+    const epWarp = (cfg.endpoints || []).find((e) => e.tag === 'warp');
+    const epWarp2 = (cfg.endpoints || []).find((e) => e.tag === 'warp2');
+    assert.ok(epWarp && epWarp2);
+    assert.equal(epWarp2.detour, 'warp');
+    const proxySel = cfg.outbounds.find((o) => o.tag === 'proxy');
+    assert.ok(proxySel.outbounds.includes('warp') && proxySel.outbounds.includes('warp2'));
+
+    if (fs.existsSync(engineBinaryPath())) {
+      cfg.experimental.clash_api.external_controller = '127.0.0.1:0';
+      const cfgFile = path.join(runtimeDir, 'wiw.json');
+      fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+      execFileSync(engineBinaryPath(), ['check', '-c', cfgFile], { stdio: 'pipe' });
+    }
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+test('setupWarpInWarp populates outer + inner WARP accounts and selects warp2', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-setupwiw-'));
+  try {
+    const store = new Store(path.join(dataDir, 'store.json'));
+    let calls = 0;
+    const res = await setupWarpInWarp(store, {
+      scanWarpFn: async () => [
+        { host: '162.159.192.1', port: 2408, ok: true, ms: 20 },
+        { host: '162.159.195.1', port: 500, ok: true, ms: 25 },
+      ],
+      registerWarpFn: async ({ endpoint, port }) => {
+        calls += 1;
+        const kp = generateWireGuardKeypair();
+        return {
+          privateKey: kp.privateKey,
+          publicKey: kp.publicKey,
+          peerPublicKey: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+          endpoint,
+          port,
+          addressV4: `172.16.0.${calls + 1}/32`,
+          addressV6: '',
+          reserved: [1, 2, calls],
+        };
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(calls, 2);
+    assert.equal(store.get().selected, 'warp2');
+    assert.equal(store.get().settings.warpInWarp.enabled, true);
+    assert.equal(store.get().settings.warpInWarp.registered, true);
+    assert.equal(res.outerEndpoint, '162.159.192.1:2408');
+    assert.equal(res.innerEndpoint, '162.159.195.1:500');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('scanRealitySniCandidates ranks realityReady targets first and applyRealitySniToNode updates node TLS & raw link', async () => {
+  const scanRes = await scanRealitySniCandidates({
+    candidates: ['legacy.example', 'best.example', 'down.example'],
+    probeFn: async (sni) => {
+      if (sni === 'best.example') {
+        return { sni, ok: true, realityReady: true, tls13: true, h2: true, protocol: 'TLSv1.3', alpn: 'h2', ms: 42, score: 100 };
+      }
+      if (sni === 'legacy.example') {
+        return { sni, ok: false, realityReady: false, tls13: false, h2: false, protocol: 'TLSv1.2', alpn: 'http/1.1', ms: 18, score: 10 };
+      }
+      return { sni, ok: false, realityReady: false, tls13: false, h2: false, protocol: 'timeout', alpn: 'none', ms: null, score: 0 };
+    },
+  });
+  assert.equal(scanRes.best.sni, 'best.example');
+  assert.equal(scanRes.results[0].sni, 'best.example');
+  assert.equal(scanRes.results[0].realityReady, true);
+
+  const parsed = parseLinksText('vless://11111111-2222-3333-4444-555555555555@198.51.100.9:443?security=tls&sni=old.example#RealNode');
+  const node = { id: 'rn1', ...parsed.nodes[0] };
+  applyRealitySniToNode(node, 'best.example', { applyDest: true });
+  assert.equal(node.outbound.tls.server_name, 'best.example');
+  assert.equal(node.outbound.server, 'best.example');
+  assert.ok(node.raw.includes('sni=best.example'));
+});
+
+test('Acoustic FSK WAV and Offline Emergency Drop perform exact round-trip encode & decode', () => {
+  const payload = JSON.stringify({
+    v: 1,
+    links: ['vless://11111111-2222-3333-4444-555555555555@198.51.100.77:443?security=none#AcousticNode'],
+    bridges: 'snowflake 192.0.2.3:80',
+  });
+  const wav = encodeAcousticWav(payload);
+  assert.equal(wav.subarray(0, 4).toString('ascii'), 'RIFF');
+  const decoded = decodeAcousticWav(wav);
+  assert.equal(decoded, payload);
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-drop-'));
+  try {
+    const store = new Store(path.join(dataDir, 'store.json'));
+    const parsed = parseLinksText('vless://11111111-2222-3333-4444-555555555555@198.51.100.77:443?security=none#DropNode');
+    store.addNodes(parsed.nodes, {});
+    const drop = buildOfflineEmergencyDrop(store);
+    assert.ok(drop.htmlContent.includes('SAYEBAN_DROP_V1:'));
+    assert.equal(drop.linksCount, 1);
+
+    const extractedFromHtml = parseOfflineDropContent(drop.htmlContent);
+    assert.equal(extractedFromHtml.links.length, 1);
+    assert.ok(extractedFromHtml.links[0].includes('198.51.100.77'));
+
+    const extractedFromWav = parseOfflineDropContent(decodeAcousticWav(Buffer.from(drop.wavBase64, 'base64')));
+    assert.equal(extractedFromWav.links.length, 1);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('applyAutopilotLevel transitions cleanly across stages 0..4', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-ap-'));
+  try {
+    const store = new Store(path.join(dataDir, 'store.json'));
+    const parsed = parseLinksText('vless://11111111-2222-3333-4444-555555555555@198.51.100.12:443?security=none#ApNode');
+    store.addNodes(parsed.nodes, {});
+    store.update((s) => {
+      s.settings.warp = { ...s.settings.warp, registered: true, privateKey: 'k1', peerPublicKey: 'k2' };
+    });
+
+    assert.equal(AUTOPILOT_STAGES.length, 5);
+    const l1 = applyAutopilotLevel(store, 1);
+    assert.equal(l1.level, 1);
+    assert.equal(store.get().settings.fragmentEnabled, true);
+    assert.equal(store.get().settings.recordFragment, true);
+
+    const l2 = applyAutopilotLevel(store, 2);
+    assert.equal(l2.level, 2);
+    assert.equal(store.get().selected, 'warp');
+
+    const l3 = applyAutopilotLevel(store, 3, { tor: { status: 'running' } });
+    assert.equal(l3.level, 3);
+    assert.equal(store.get().selected, 'tor');
+    assert.equal(store.get().settings.tor.useBridges, true);
+
+    const l4 = applyAutopilotLevel(store, 4);
+    assert.equal(l4.level, 4);
+    assert.equal(store.get().settings.blackoutMode, true);
+
+    const l0 = applyAutopilotLevel(store, 0);
+    assert.equal(l0.level, 0);
+    assert.equal(store.get().settings.blackoutMode, false);
+    assert.equal(store.get().selected, 'auto');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('server API supports Friend Pack, Offline Drop HTML/WAV round-trip, Autopilot endpoints, and Reality scan', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-wave3-'));
+  const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-wave3-dst-'));
+
+  const seeded = new Store(dataDir);
+  seeded.ensureDefaults();
+  const parsed = parseLinksText('vless://11111111-2222-3333-4444-555555555599@198.51.100.88:443?security=none#FriendServer');
+  seeded.addNodes(parsed.nodes, {});
+  seeded.save();
+
+  const app = createApp({
+    dataDir,
+    resourcesDir: path.resolve(__dirname, '..', 'resources'),
+    publicDir: path.resolve(__dirname, '..', 'public'),
+    host: '127.0.0.1',
+    port: 0,
+  });
+  const dstApp = createApp({
+    dataDir: targetDir,
+    resourcesDir: path.resolve(__dirname, '..', 'resources'),
+    publicDir: path.resolve(__dirname, '..', 'public'),
+    host: '127.0.0.1',
+    port: 0,
+  });
+
+  const info = await app.listen();
+  const dstInfo = await dstApp.listen();
+  const call = async (baseUrl, method, p, body) => {
+    const res = await fetch(baseUrl + p, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  try {
+    // 1. Friend Pack generation + auto-import on destination Sayeban via /api/import
+    const fp = await call(info.url, 'POST', '/api/free/friend-pack', { label: 'My Friend', maxNodes: 3 });
+    assert.equal(fp.status, 200);
+    assert.ok(fp.json.inviteToken.startsWith('SAYEBAN-FRIEND-v1:'));
+    assert.equal(fp.json.linksCount, 1);
+
+    const impFriend = await call(dstInfo.url, 'POST', '/api/import', { text: fp.json.inviteToken });
+    assert.equal(impFriend.status, 200);
+    assert.equal(impFriend.json.added, 1);
+    assert.equal(impFriend.json.state.nodes[0].host, '198.51.100.88');
+
+    // 2. Offline Drop export (HTML + WAV) + WAV import back into a fresh instance
+    const dropRes = await call(info.url, 'POST', '/api/free/offline-drop', {});
+    assert.equal(dropRes.status, 200);
+    assert.ok(dropRes.json.htmlContent.includes('SAYEBAN_DROP_V1:'));
+    assert.ok(dropRes.json.wavBase64 && dropRes.json.wavBase64.length > 100);
+
+    // Clear dstApp nodes then restore from WAV audio payload
+    for (const n of (dstApp.store.get().nodes || [])) dstApp.store.removeNode(n.id);
+    dstApp.store.save();
+    const wavImp = await call(dstInfo.url, 'POST', '/api/free/offline-drop/import', {
+      wavBase64: dropRes.json.wavBase64,
+    });
+    assert.equal(wavImp.status, 200);
+    assert.equal(wavImp.json.added, 1);
+
+    // 3. Autopilot toggle, step, reset
+    const apTog = await call(info.url, 'POST', '/api/autopilot/toggle', { enabled: true });
+    assert.equal(apTog.status, 200);
+    assert.equal(apTog.json.autopilot.enabled, true);
+    assert.ok(Array.isArray(apTog.json.state.autopilotStages) && apTog.json.state.autopilotStages.length === 5);
+
+    const apStep = await call(info.url, 'POST', '/api/autopilot/step', {});
+    assert.equal(apStep.status, 200);
+    assert.equal(apStep.json.level, 1);
+
+    const apReset = await call(info.url, 'POST', '/api/autopilot/reset', {});
+    assert.equal(apReset.status, 200);
+    assert.equal(apReset.json.level, 0);
+
+    // 4. Reality scan endpoint against local closed port (fast deterministic offline check)
+    const closedSrv = net.createServer();
+    await new Promise((resolve) => closedSrv.listen(0, '127.0.0.1', resolve));
+    const closedPort = closedSrv.address().port;
+    await new Promise((resolve) => closedSrv.close(resolve));
+
+    const realRes = await call(info.url, 'POST', '/api/tools/reality-scan', {
+      host: '127.0.0.1',
+      port: closedPort,
+      candidates: ['www.microsoft.com'],
+      timeoutMs: 250,
+    });
+    assert.equal(realRes.status, 200);
+    assert.ok(Array.isArray(realRes.json.results) && realRes.json.results.length === 1);
+    assert.equal(realRes.json.results[0].sni, 'www.microsoft.com');
+    assert.equal(realRes.json.results[0].realityReady, false);
+  } finally {
+    await app.close().catch(() => {});
+    await dstApp.close().catch(() => {});
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(targetDir, { recursive: true, force: true });
+  }
+});
+
+test('PattNG extras: fp=unsafe, cs, fm, ech round-trip parse -> serialize -> valid sing-box config with detour', () => {
+  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-pattng-'));
+  try {
+    const fmRaw = JSON.stringify({ type: 'fragment', packets: 'tlshello', length: '10-20', interval: '5-10ms' });
+    const uri = `vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&sni=cdn.example.com&fp=unsafe&cs=${encodeURIComponent('TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256')}&fm=${encodeURIComponent(fmRaw)}&ech=cloudflare-ech.com#PattNG-Test`;
+    const parsed = parseShareLink(uri);
+    assert.ok(parsed.pattng);
+    assert.equal(parsed.pattng.unsafeFingerprint, true);
+    assert.deepEqual(parsed.pattng.cipherSuites, ['TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256', 'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256']);
+    assert.equal(parsed.pattng.finalMask.type, 'fragment');
+    assert.equal(parsed.pattng.echConfig, 'cloudflare-ech.com');
+    assert.ok(parsed.fragment && parsed.fragment.enabled);
+
+    const rebuilt = outboundToShareLink(parsed);
+    assert.ok(rebuilt.includes('fp=unsafe'));
+    assert.ok(rebuilt.includes('cs='));
+    assert.ok(rebuilt.includes('fm='));
+    assert.ok(rebuilt.includes('ech=cloudflare-ech.com'));
+
+    parsed.id = 'png1';
+    parsed.detourNodeId = 'psiphon';
+    const cfg = buildConfig({
+      routingMode: 'smart',
+      settings: { mode: 'local', localPort: 2080 },
+      rules: { iranDirect: false, adBlock: false, directDomains: [], proxyDomains: [], blockDomains: [], appRules: [] },
+      nodes: [parsed],
+    }, {
+      runtimeDir,
+      resourcesDir: path.resolve(__dirname, '..', 'resources'),
+      mixedPort: 2080,
+      apiPort: 19094,
+      apiSecret: 'sec',
+      nodeTags: ['node-png1'],
+      selectedTag: 'node-png1',
+      psiphonPort: 1081,
+    });
+
+    const nodeOb = cfg.outbounds.find((o) => o.tag === 'node-png1');
+    assert.ok(nodeOb);
+    assert.equal(nodeOb.detour, 'psiphon');
+    assert.equal(nodeOb.tls.utls, undefined);
+    assert.deepEqual(nodeOb.tls.cipher_suites, ['TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256', 'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256']);
+    assert.equal(nodeOb.tls.fragment, true);
+
+    const bin = engineBinaryPath();
+    if (fs.existsSync(bin)) {
+      const checkFile = path.join(runtimeDir, 'pattng-check.json');
+      fs.writeFileSync(checkFile, JSON.stringify(cfg, null, 2));
+      execFileSync(bin, ['check', '-c', checkFile], { stdio: 'pipe' });
+    }
+  } finally {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+  }
+});
+
+test('installSidecar & buildSidecarDownloadSpec install psiphon and dnstt binaries cleanly into resources/bin', async () => {
+  const resDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-res-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-sdata-'));
+  const prevRes = process.env.SAYEBAN_RESOURCES;
+  process.env.SAYEBAN_RESOURCES = resDir;
+  try {
+    for (const k of ['psiphon', 'dnstt', 'i2p', 'icmp', 'cloudflared']) {
+      const spec = buildSidecarDownloadSpec(k, 'win32', 'x64');
+      assert.ok(spec.binName.endsWith('.exe'));
+    }
+
+    const rPsi = await installSidecar('psiphon', {
+      downloadFn: async () => ({ buffer: Buffer.from('#!/bin/sh\necho psi\n'), url: 'https://example.com/psiphon' }),
+    });
+    assert.equal(rPsi.ok, true);
+    assert.ok(fs.existsSync(rPsi.target));
+
+    const rDnstt = await installSidecar('dnstt', {
+      downloadFn: async () => ({ buffer: Buffer.from('#!/bin/sh\necho dnstt\n'), url: 'https://example.com/dnstt' }),
+    });
+    assert.equal(rDnstt.ok, true);
+    assert.ok(fs.existsSync(rDnstt.target));
+
+    const mgr = new FreeSidecarManager({ dataDir, resourcesDir: resDir });
+    const st = mgr.statusInfo();
+    assert.equal(st.psiphon.binaryExists, true);
+    assert.equal(st.dnstt.binaryExists, true);
+    assert.equal(st.relay.cloudflaredExists, false);
+  } finally {
+    if (prevRes === undefined) delete process.env.SAYEBAN_RESOURCES;
+    else process.env.SAYEBAN_RESOURCES = prevRes;
+    fs.rmSync(resDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('runRacingConnect picks fastest candidate and stores winner', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-race-'));
+  try {
+    const store = new Store(path.join(dir, 'state.json'));
+    const [fastNode] = store.addNodes(parseLinksText('vless://11111111-2222-3333-4444-555555555555@198.51.100.11:443#SlowNode\nvless://11111111-2222-3333-4444-555555555555@198.51.100.22:443#FastNode').nodes);
+    assert.ok(fastNode);
+
+    const race = await runRacingConnect({
+      store,
+      connectEngine: false,
+      probeFn: async (host) => {
+        if (host === '198.51.100.22') return { ok: true, ms: 24 };
+        if (host === '198.51.100.11') return { ok: true, ms: 185 };
+        return { ok: false, ms: null };
+      },
+    });
+    assert.equal(race.ok, true);
+    assert.equal(race.winner.host, '198.51.100.22');
+    assert.equal(race.winner.ms, 24);
+    assert.equal(store.get().selected, race.selected);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Geo-ISP Auto Profile, stealthSchedule chaff, and Telegram Bot Dead-Drop work cleanly', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-geo-'));
+  try {
+    const store = new Store(dir);
+    store.update((s) => {
+      s.settings.fragmentEnabled = true;
+      s.settings.fragmentPreset = 'mci_aggressive';
+      s.settings.fragmentFallbackDelay = '100ms';
+      s.settings.recordFragment = true;
+      s.settings.trafficShaping.stealthSchedule = 'always_adaptive';
+    });
+
+    const prof = captureGeoIspProfile(store, { networkKey: 'mci-4g', iface: 'wwan0' });
+    assert.equal(prof.networkKey, 'mci-4g');
+    assert.equal(prof.fragmentPreset, 'mci_aggressive');
+
+    // Mutate settings and verify applyGeoIspProfileForNetwork restores MCI profile
+    store.update((s) => {
+      s.settings.fragmentEnabled = false;
+      s.settings.fragmentPreset = 'standard';
+      s.settings.recordFragment = false;
+    });
+    const resApply = applyGeoIspProfileForNetwork(store, { networkKey: 'mci-4g', iface: 'wwan0' });
+    assert.equal(resApply.applied, true);
+    assert.equal(store.get().settings.fragmentEnabled, true);
+    assert.equal(store.get().settings.fragmentPreset, 'mci_aggressive');
+    assert.equal(store.get().settings.trafficShaping.stealthSchedule, 'always_adaptive');
+
+    const chaff = new DecoyChaffGenerator({ enabled: false, stealthSchedule: 'always_adaptive' });
+    const st = chaff.status();
+    assert.equal(st.stealthSchedule, 'always_adaptive');
+
+    const tgRes = await fetchTelegramBotDrop({
+      botToken: '123:test',
+      chatId: '-10099',
+      fetchFn: async () => ({
+        ok: true,
+        result: [
+          { update_id: 10, message: { chat: { id: -10099 }, text: 'hello world' } },
+          { update_id: 11, message: { chat: { id: -10055 }, text: 'vless://11111111-2222-3333-4444-555555555555@198.51.100.99:443#WrongChat' } },
+          { update_id: 12, message: { chat: { id: -10099 }, text: 'vless://11111111-2222-3333-4444-555555555555@198.51.100.77:443#TelegramNode' } },
+        ],
+      }),
+    });
+    assert.equal(tgRes.messagesFound, 1);
+    assert.equal(tgRes.maxUpdateId, 12);
+    assert.ok(tgRes.combinedText.includes('198.51.100.77'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP server serves PWA manifest/sw/icons, /mobile portal, mobile APIs, and /api/geo-isp', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-pwa-'));
+  const seeded = new Store(dataDir);
+  seeded.addNodes(parseLinksText('vless://11111111-2222-3333-4444-555555555555@198.51.100.66:443?security=tls&sni=cdn.example.com&fp=unsafe#MobileNode').nodes);
+  seeded.save();
+
+  const app = createApp({
+    dataDir,
+    resourcesDir: path.resolve(__dirname, '..', 'resources'),
+    publicDir: path.resolve(__dirname, '..', 'public'),
+    host: '127.0.0.1',
+    port: 0,
+  });
+  const info = await app.listen();
+
+  try {
+    const manifestRes = await fetch(`${info.url}/manifest.json`);
+    assert.equal(manifestRes.status, 200);
+    const manifest = await manifestRes.json();
+    assert.equal(manifest.display, 'standalone');
+    assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+
+    const swRes = await fetch(`${info.url}/sw.js`);
+    assert.equal(swRes.status, 200);
+    const swTxt = await swRes.text();
+    assert.ok(swTxt.includes('CACHE_NAME'));
+
+    const appleIconRes = await fetch(`${info.url}/icons/apple-touch-icon.png`);
+    assert.equal(appleIconRes.status, 200);
+    assert.equal(appleIconRes.headers.get('content-type'), 'image/png');
+
+    const mobHtmlRes = await fetch(`${info.url}/mobile`);
+    assert.equal(mobHtmlRes.status, 200);
+    const mobHtml = await mobHtmlRes.text();
+    assert.ok(mobHtml.includes('v2rayng://'));
+
+    const bundleRes = await fetch(`${info.url}/api/mobile/bundle`);
+    assert.equal(bundleRes.status, 200);
+    const bundle = await bundleRes.json();
+    assert.equal(bundle.linksCount, 1);
+    assert.ok(bundle.appDeepLinks.singbox.startsWith('sing-box://'));
+
+    const subRes = await fetch(`${info.url}/api/mobile/sub?raw=1`);
+    assert.equal(subRes.status, 200);
+    const subTxt = await subRes.text();
+    assert.ok(subTxt.includes('198.51.100.66'));
+
+    const sbRes = await fetch(`${info.url}/api/mobile/singbox-profile`);
+    assert.equal(sbRes.status, 200);
+    const sbCfg = await sbRes.json();
+    assert.ok(sbCfg.outbounds.some((o) => o.server === '198.51.100.66' && !o.tls.utls));
+
+    const capRes = await fetch(`${info.url}/api/geo-isp/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ networkKey: 'test-wifi' }),
+    });
+    assert.equal(capRes.status, 200);
+    const capJson = await capRes.json();
+    assert.equal(capJson.profile.networkKey, 'test-wifi');
+
+    const appRes = await fetch(`${info.url}/api/geo-isp/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ networkKey: 'test-wifi' }),
+    });
+    assert.equal(appRes.status, 200);
+    const appJson = await appRes.json();
+    assert.equal(appJson.applied, true);
+  } finally {
+    await app.close().catch(() => {});
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
 

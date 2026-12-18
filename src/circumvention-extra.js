@@ -61,6 +61,9 @@ class DecoyChaffGenerator extends EventEmitter {
     this.enabled = false;
     this.intensity = 'low';
     this.humanBurst = false;
+    this.stealthSchedule = ['off', 'night_strict', 'always_adaptive'].includes(opts.stealthSchedule)
+      ? opts.stealthSchedule
+      : 'off'; // off | night_strict | always_adaptive
     this.targets = ['www.aparat.com', 'www.digikala.com', 'www.cloudflare.com'];
     this.probeFn = typeof opts.probeFn === 'function' ? opts.probeFn : defaultDecoyProbe;
     this.timer = null;
@@ -75,9 +78,21 @@ class DecoyChaffGenerator extends EventEmitter {
     };
   }
 
+  _isStealthWindow(date = new Date()) {
+    if (this.stealthSchedule === 'always_adaptive') return true;
+    if (this.stealthSchedule === 'night_strict') {
+      const hr = date.getHours();
+      return hr >= 20 || hr < 6;
+    }
+    return false;
+  }
+
   configure(cfg = {}) {
     if (cfg.intensity && INTENSITY_PRESETS[cfg.intensity]) this.intensity = cfg.intensity;
     if (cfg.humanBurst !== undefined) this.humanBurst = Boolean(cfg.humanBurst);
+    if (['off', 'night_strict', 'always_adaptive'].includes(cfg.stealthSchedule)) {
+      this.stealthSchedule = cfg.stealthSchedule;
+    }
     if (Array.isArray(cfg.targets)) {
       const cleaned = cfg.targets.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 12);
       if (cleaned.length) this.targets = cleaned;
@@ -111,14 +126,17 @@ class DecoyChaffGenerator extends EventEmitter {
     if (!this.running) return;
     if (this.timer) clearTimeout(this.timer);
     const preset = INTENSITY_PRESETS[this.intensity] || INTENSITY_PRESETS.low;
+    const stealthActive = this._isStealthWindow();
     const delay = explicitDelayMs != null
       ? explicitDelayMs
-      : (this.humanBurst
-        ? crypto.randomInt(3200, 13500) // Human think/reading pause between page bursts
-        : crypto.randomInt(preset.minDelayMs, preset.maxDelayMs + 1));
+      : (stealthActive
+        ? crypto.randomInt(4200, 18500) // Low-entropy randomized night/adaptive timing
+        : (this.humanBurst
+          ? crypto.randomInt(3200, 13500)
+          : crypto.randomInt(preset.minDelayMs, preset.maxDelayMs + 1)));
     this.timer = setTimeout(async () => {
       if (!this.running) return;
-      if (this.humanBurst) await this.triggerHumanBurst().catch(() => {});
+      if (this.humanBurst || stealthActive) await this.triggerHumanBurst().catch(() => {});
       else await this.triggerBurst().catch(() => {});
       this._scheduleNext();
     }, delay);
@@ -158,6 +176,8 @@ class DecoyChaffGenerator extends EventEmitter {
       running: this.running,
       intensity: this.intensity,
       humanBurst: this.humanBurst,
+      stealthSchedule: this.stealthSchedule,
+      stealthWindowActive: this._isStealthWindow(),
       targets: [...this.targets],
       ...this.stats,
     };
@@ -928,6 +948,281 @@ async function sendSpaKnock(spaConfig = {}, host = '') {
   return { sent: true, mode: 'spa', host, knockPort, bytes: packet.length };
 }
 
+/* -------------------------------------------------------------------------- */
+/* 10. Auto-Reality SNI Scanner (TLSv1.3 + HTTP/2 Target Finder)              */
+/* -------------------------------------------------------------------------- */
+
+const REALITY_SNI_CANDIDATES = [
+  'www.microsoft.com',
+  'www.apple.com',
+  'dl.google.com',
+  'cdn.cloudflare.net',
+  'aws.amazon.com',
+  'www.samsung.com',
+  'addons.mozilla.org',
+  'swdist.apple.com',
+  'www.yahoo.com',
+  'www.speedtest.net',
+];
+
+function probeRealitySni(sni, { host = '', port = 443, timeoutMs = 2400 } = {}) {
+  const targetSni = String(sni || '').trim();
+  const connectHost = String(host || targetSni).trim();
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let settled = false;
+    let sock = null;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      try { if (sock) sock.destroy(); } catch {}
+      resolve(res);
+    };
+    try {
+      sock = tls.connect({
+        host: connectHost,
+        port: Number(port) || 443,
+        servername: targetSni,
+        ALPNProtocols: ['h2', 'http/1.1'],
+        minVersion: 'TLSv1.3',
+        rejectUnauthorized: false,
+      }, () => {
+        const ms = Date.now() - started;
+        const proto = typeof sock.getProtocol === 'function' ? sock.getProtocol() : '';
+        const alpn = sock.alpnProtocol || '';
+        const cert = typeof sock.getPeerCertificate === 'function' ? sock.getPeerCertificate(false) : {};
+        const subject = (cert && cert.subject && cert.subject.CN) || '';
+        const tls13 = proto === 'TLSv1.3';
+        const h2 = alpn === 'h2';
+        const realityReady = Boolean(tls13 && h2);
+        finish({
+          sni: targetSni,
+          host: connectHost,
+          port: Number(port) || 443,
+          ok: tls13,
+          realityReady,
+          protocol: proto || 'unknown',
+          tlsVersion: proto || 'unknown',
+          tls13,
+          alpn: alpn || 'none',
+          h2,
+          certCn: subject,
+          ms,
+          score: (tls13 ? 60 : 0) + (h2 ? 30 : 0) + Math.max(0, 10 - Math.floor(ms / 150)),
+        });
+      });
+      sock.setTimeout(timeoutMs, () => {
+        finish({
+          sni: targetSni,
+          host: connectHost,
+          port: Number(port) || 443,
+          ok: false,
+          realityReady: false,
+          protocol: 'timeout',
+          tlsVersion: 'timeout',
+          tls13: false,
+          alpn: 'none',
+          h2: false,
+          certCn: '',
+          ms: null,
+          score: 0,
+        });
+      });
+      sock.on('error', () => {
+        finish({
+          sni: targetSni,
+          host: connectHost,
+          port: Number(port) || 443,
+          ok: false,
+          realityReady: false,
+          protocol: 'reset',
+          tlsVersion: 'reset',
+          tls13: false,
+          alpn: 'none',
+          h2: false,
+          certCn: '',
+          ms: null,
+          score: 0,
+        });
+      });
+    } catch {
+      finish({
+        sni: targetSni,
+        host: connectHost,
+        port: Number(port) || 443,
+        ok: false,
+        realityReady: false,
+        protocol: 'error',
+        tlsVersion: 'error',
+        tls13: false,
+        alpn: 'none',
+        h2: false,
+        certCn: '',
+        ms: null,
+        score: 0,
+      });
+    }
+  });
+}
+
+async function scanRealitySniCandidates({
+  host = '',
+  port = 443,
+  candidates = REALITY_SNI_CANDIDATES,
+  timeoutMs = 2400,
+  probeFn = null,
+} = {}) {
+  const list = Array.from(new Set((Array.isArray(candidates) && candidates.length ? candidates : REALITY_SNI_CANDIDATES).map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 20);
+  const prober = probeFn || probeRealitySni;
+  const results = [];
+  for (let i = 0; i < list.length; i += 5) {
+    const batch = list.slice(i, i + 5);
+    const out = await Promise.all(batch.map((sni) => prober(sni, { host, port, timeoutMs }).catch(() => ({
+      sni, host: host || sni, port: Number(port) || 443, ok: false, realityReady: false, tls13: false, h2: false, ms: null, score: 0,
+    }))));
+    results.push(...out.map((item) => ({
+      ...item,
+      realityReady: item.realityReady !== undefined ? Boolean(item.realityReady) : Boolean(item.tls13 && item.h2),
+      protocol: item.protocol || item.tlsVersion || (item.tls13 ? 'TLSv1.3' : ''),
+    })));
+  }
+  results.sort((a, b) => {
+    if (Boolean(a.realityReady) !== Boolean(b.realityReady)) return a.realityReady ? -1 : 1;
+    if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
+    if (a.ok !== b.ok) return a.ok ? -1 : 1;
+    return (a.ms || 99999) - (b.ms || 99999);
+  });
+  return {
+    host: host || null,
+    port: Number(port) || 443,
+    best: results.find((r) => r.realityReady) || results.find((r) => r.ok) || results[0] || null,
+    results,
+  };
+}
+
+function applyRealitySniToNode(node, sniOrOpts, extraOpts = {}) {
+  if (!node || !node.outbound) throw new Error('ساختار نود معتبر نیست');
+  const opts = typeof sniOrOpts === 'string'
+    ? { sni: sniOrOpts, server: extraOpts && extraOpts.applyDest ? sniOrOpts : (extraOpts && extraOpts.server) }
+    : (sniOrOpts || {});
+  const sni = String(opts.sni || '').trim();
+  const server = String(opts.server || (opts.applyDest ? sni : '')).trim();
+  const ob = JSON.parse(JSON.stringify(node.outbound));
+  if (server) {
+    ob.server = server;
+    node.host = server;
+  }
+  if (!ob.tls) ob.tls = { enabled: true };
+  ob.tls.enabled = true;
+  if (sni) ob.tls.server_name = sni;
+  if (ob.tls.reality && ob.tls.reality.handshake && server) {
+    ob.tls.reality.handshake.server = server;
+  }
+  if (!ob.tls.utls) ob.tls.utls = { enabled: true, fingerprint: 'chrome' };
+  node.outbound = ob;
+  node.raw = outboundToShareLink(node);
+  return node;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 11. Geo-ISP Auto Profile Manager & Telegram Bot Dead-Drop Pull             */
+/* -------------------------------------------------------------------------- */
+
+function captureGeoIspProfile(store, ctxOverride = null) {
+  const ctx = ctxOverride || detectNetworkContext();
+  const st = store.get();
+  if (!st.settings.geoIspProfiles || typeof st.settings.geoIspProfiles !== 'object') {
+    st.settings.geoIspProfiles = {};
+  }
+  const profile = {
+    networkKey: ctx.networkKey,
+    iface: ctx.iface || 'unknown',
+    selected: st.selected || 'auto',
+    fragmentEnabled: Boolean(st.settings.fragmentEnabled),
+    fragmentPreset: st.settings.fragmentPreset || 'standard',
+    fragmentFallbackDelay: st.settings.fragmentFallbackDelay || '200ms',
+    recordFragment: Boolean(st.settings.recordFragment),
+    remoteDns: st.settings.remoteDns || '1.1.1.1',
+    stealthSchedule: (st.settings.trafficShaping && st.settings.trafficShaping.stealthSchedule) || 'off',
+    updatedAt: Date.now(),
+  };
+  st.settings.geoIspProfiles[ctx.networkKey] = profile;
+  store.addEvent('geo-isp', `پروفایل شبکه «${ctx.networkKey}» ذخیره شد`, { ok: true });
+  store.save();
+  return profile;
+}
+
+function applyGeoIspProfileForNetwork(store, ctxOverride = null) {
+  const ctx = ctxOverride || detectNetworkContext();
+  const st = store.get();
+  const profiles = st.settings && st.settings.geoIspProfiles;
+  const profile = profiles && profiles[ctx.networkKey];
+  if (!profile) return { applied: false, networkKey: ctx.networkKey, profile: null };
+
+  const nodeExists = profile.selected === 'auto'
+    || ['warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(profile.selected)
+    || (st.nodes || []).some((n) => n.id === profile.selected);
+
+  st.settings.fragmentEnabled = Boolean(profile.fragmentEnabled);
+  st.settings.fragmentPreset = profile.fragmentPreset || 'standard';
+  st.settings.fragmentFallbackDelay = profile.fragmentFallbackDelay || '200ms';
+  st.settings.recordFragment = Boolean(profile.recordFragment);
+  if (profile.remoteDns) st.settings.remoteDns = profile.remoteDns;
+  if (profile.stealthSchedule) {
+    st.settings.trafficShaping = { ...(st.settings.trafficShaping || {}), stealthSchedule: profile.stealthSchedule };
+  }
+  if (nodeExists && profile.selected) {
+    st.selected = profile.selected;
+  }
+  store.addEvent('geo-isp', `پروفایل ذخیره‌شده شبکه «${ctx.networkKey}» اعمال شد`, { ok: true });
+  store.save();
+  return { applied: true, networkKey: ctx.networkKey, profile };
+}
+
+async function fetchTelegramBotDrop({
+  botToken = '',
+  chatId = '',
+  offset = 0,
+  fetchFn = null,
+} = {}) {
+  const token = String(botToken || '').trim();
+  if (!token) throw new Error('توکن ربات تلگرام (Bot Token) وارد نشده است');
+  const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/getUpdates?limit=25${offset ? `&offset=${Number(offset) + 1}` : ''}`;
+  const fetcher = fetchFn || (async (u) => {
+    const res = await fetch(u, { signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error(`Telegram HTTP ${res.status}`);
+    return await res.json();
+  });
+  const data = await fetcher(url);
+  if (!data || !data.ok || !Array.isArray(data.result)) {
+    throw new Error('پاسخ معتبر از Telegram Bot API دریافت نشد');
+  }
+
+  const texts = [];
+  let maxUpdateId = Number(offset) || 0;
+  const targetChat = String(chatId || '').trim();
+
+  for (const upd of data.result) {
+    if (upd.update_id && upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
+    const msg = upd.message || upd.channel_post || upd.edited_message;
+    if (!msg || !msg.text) continue;
+    if (targetChat && String(msg.chat && msg.chat.id) !== targetChat && `@${String(msg.chat && msg.chat.username || '')}` !== targetChat) {
+      continue;
+    }
+    const txt = String(msg.text).trim();
+    if (/((?:vless|vmess|trojan|ss|hysteria2|hy2|tuic|anytls|wireguard|wg):\/\/|SAYEBAN_DROP_V1:|SAYEBAN-FRIEND-v1:)/i.test(txt)) {
+      texts.push(txt);
+    }
+  }
+
+  return {
+    ok: true,
+    messagesFound: texts.length,
+    maxUpdateId,
+    combinedText: texts.join('\n'),
+  };
+}
+
 module.exports = {
   INTENSITY_PRESETS,
   DecoyChaffGenerator,
@@ -951,4 +1246,11 @@ module.exports = {
   fetchSubscriptionWithMirrors,
   buildSpaPacket,
   sendSpaKnock,
+  REALITY_SNI_CANDIDATES,
+  probeRealitySni,
+  scanRealitySniCandidates,
+  applyRealitySniToNode,
+  captureGeoIspProfile,
+  applyGeoIspProfileForNetwork,
+  fetchTelegramBotDrop,
 };

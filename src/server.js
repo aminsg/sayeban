@@ -16,10 +16,34 @@ const { parseAnyContent, parseSsConfPayload, resolveSsConfLink } = require('./im
 const { analyzeNode, nodeKey } = require('./analyzer');
 const { Tester } = require('./tester');
 const { capabilities, isAdmin } = require('./platform');
+const { DpiUnblocker, DPI_PRESETS, DOH_ENDPOINTS } = require('./dpi-unblocker');
 const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
-const { engineBinaryPath, ensureDir } = require('./paths');
-const { getLatestRelease, installUpdate, installEngine, installTor, httpGetBuffer, CURRENT_VERSION } = require('./tools');
-const { REMOTE_RULESETS, findLocalRuleSet } = require('./config');
+const { engineBinaryPath, xrayBinaryPath, mihomoBinaryPath, hysteriaBinaryPath, gostBinaryPath, ensureDir } = require('./paths');
+const { getLatestRelease, installUpdate, installEngine, installXray, installMihomo, installTor, SIDECAR_INSTALLERS, installSidecar, httpGetBuffer, CURRENT_VERSION } = require('./tools');
+const { REMOTE_RULESETS, findLocalRuleSet, buildConfig } = require('./config');
+const { buildXrayConfig } = require('./xray-config');
+const { buildMihomoConfig } = require('./mihomo-config');
+const { runCidrSweep, runActiveDpiLab, runFullLeakAudit, summarizeJitterSamples } = require('./forensics');
+const {
+  traceRouteForTarget,
+  generateVpsProvisionScript,
+  generateRelayScripts,
+  getLanDevices,
+  getVaultStatus,
+  lockVault,
+  unlockVault,
+  sendWebhookNotification,
+} = require('./ops-tools');
+const { APP_VERSION, CHANGELOG } = require('./version');
+const {
+  RULE_PRESETS,
+  normalizeSplitDns,
+  ISP_NETWORK_PRESETS,
+  ASN_IP_POOLS,
+  scanAsnIpPool,
+  SshLiveRunner,
+  checkForAppUpdate,
+} = require('./pro-suite');
 const {
   detectNetworkContext,
   probeDpiProfile,
@@ -43,16 +67,37 @@ const {
   applyFrontingToNode,
   fetchSubscriptionWithMirrors,
   sendSpaKnock,
+  scanRealitySniCandidates,
+  applyRealitySniToNode,
+  captureGeoIspProfile,
+  applyGeoIspProfileForNetwork,
+  fetchTelegramBotDrop,
 } = require('./circumvention-extra');
 const {
   PUBLIC_FREE_FEEDS,
   TOR_BRIDGE_PRESETS,
+  AUTOPILOT_STAGES,
+  PSIPHON_COUNTRIES,
   harvestFreeConfigs,
+  harvestFreeProxies,
+  runFreeHealthSweep,
   generateCloudflareWorkerBundle,
   generateCloudServerlessBundle,
+  sanitizeOvpnConfig,
   fetchVpnGateRelays,
+  recommendPsiphonCountries,
   FreeSidecarManager,
   runMagicFreeConnect,
+  setupWarpInWarp,
+  decodeAcousticWav,
+  buildOfflineEmergencyDrop,
+  parseOfflineDropContent,
+  buildFriendPack,
+  applyAutopilotLevel,
+  runRacingConnect,
+  buildMobileSingBoxConfig,
+  buildMobileCompanionData,
+  renderMobileHotspotHtml,
 } = require('./free-access');
 const {
   createBackupEnvelope,
@@ -68,12 +113,28 @@ const {
   removeElevatedTask,
   runRouteBenchmark,
 } = require('./backup');
+const {
+  checkGoogleAiAccess,
+  parseNapsternetContent,
+  exportToNapsternetFormat,
+  buildHysteriaConfigYaml,
+  buildGostConfigJson,
+  updateGfwRuleLists,
+  YOUTUBE_GOOGLE_PRESET,
+  BUILTIN_FREE_CATALOG,
+  recordUsageSample,
+  summarizeUsageReport,
+  recordNodeStability,
+  computeStabilityStats,
+  evaluateAutomationRules,
+} = require('./v22-suite');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -119,16 +180,56 @@ function createApp(options = {}) {
 
   const tor = new TorManager({ dataDir });
   const sidecars = new FreeSidecarManager({ dataDir });
+  const unblocker = new DpiUnblocker({ dataDir });
   const engine = new EngineManager({
     dataDir,
     resourcesDir,
     binaryPath: engineBinaryPath(),
+    xrayBinaryPath: xrayBinaryPath(),
+    mihomoBinaryPath: mihomoBinaryPath(),
+    hysteriaBinaryPath: hysteriaBinaryPath(),
+    gostBinaryPath: gostBinaryPath(),
     torManager: tor,
     sidecarManager: sidecars,
   });
 
-  const tester = new Tester({ dataDir, resourcesDir, binaryPath: engineBinaryPath(), store, engine });
-  tester.on('job', (job) => { if (closed) return; broadcast('job', job, 0); if (job && job.running === false) broadcastState(); });
+  const tester = new Tester({
+    dataDir,
+    resourcesDir,
+    binaryPath: engineBinaryPath(),
+    xrayBinaryPath: xrayBinaryPath(),
+    mihomoBinaryPath: mihomoBinaryPath(),
+    store,
+    engine,
+  });
+  tester.on('job', (job) => {
+    if (closed) return;
+    broadcast('job', job, 0);
+    if (job && job.running === false) {
+      try {
+        const st = store.get();
+        const resMap = st.results || {};
+        const hist = { ...((st.settings && st.settings.nodeHistory) || {}) };
+        let changed = false;
+        for (const n of (st.nodes || [])) {
+          const r = resMap[n.id];
+          if (!r || !r.testedAt) continue;
+          const ok = r.status === 'ok' || (typeof r.tcpMs === 'number' && r.tcpMs > 0);
+          const ms = r.delayMs || r.tcpMs || null;
+          const last = Array.isArray(hist[n.id]) && hist[n.id].length ? hist[n.id][hist[n.id].length - 1] : null;
+          if (!last || last.t < r.testedAt) {
+            recordNodeStability(hist, n.id, { ok, ms, ts: r.testedAt });
+            changed = true;
+          }
+        }
+        if (changed) {
+          store.update((s) => { s.settings.nodeHistory = hist; });
+        }
+      } catch {}
+      broadcastState();
+    }
+  });
+  const sshRunner = new SshLiveRunner();
 
   const chaff = new DecoyChaffGenerator();
   const p2p = new P2PShareManager();
@@ -139,9 +240,11 @@ function createApp(options = {}) {
     targets: initChaff.targets,
     enabled: Boolean(initChaff.enabled),
     humanBurst: Boolean(initChaff.humanBurst || initTs.humanBurst),
+    stealthSchedule: initTs.stealthSchedule || 'off',
   });
   chaff.on('status', () => { if (!closed) broadcastState(); });
   sidecars.on('state', () => { if (!closed) broadcastState(); });
+  unblocker.on('state', () => { if (!closed) broadcastState(); });
 
   let lastNetworkKey = detectNetworkContext().networkKey;
   let lastNetworkSwitchCheck = 0;
@@ -231,6 +334,13 @@ function createApp(options = {}) {
         const prevNet = lastNetworkKey;
         lastNetworkKey = ctxNow.networkKey;
         store.addEvent('network-shift', `تغییر شبکه تشخیص داده شد: ${prevNet} -> ${ctxNow.networkKey}`, { ok: true });
+        if (st.settings && st.settings.geoIspAutoProfile) {
+          const geoRes = applyGeoIspProfileForNetwork(store, ctxNow);
+          if (geoRes.applied && engine.status === 'running') {
+            restartIfRunning().catch(() => {});
+          }
+          broadcastState();
+        }
         if (st.settings && st.settings.operatorAutoSwitch) {
           const sla = computeOperatorSlaReport(store, ctxNow.networkKey);
           let needRestart = false;
@@ -265,14 +375,29 @@ function createApp(options = {}) {
     }
 
     // Zero-Drop Staggered Probing Micro-Failover on stalled connections
+    const stalled = engine.stalledConnectionsCount();
+    const stallLimit = Math.max(2, Number(st.settings.stallThreshold) || 3);
     if (st.settings.microFailover && st.selected !== 'auto') {
-      const stalled = engine.stalledConnectionsCount();
-      const stallLimit = Math.max(2, Number(st.settings.stallThreshold) || 3);
       if (stalled >= stallLimit && now - lastMicroFailoverAt > 20000) {
         lastMicroFailoverAt = now;
-        await triggerParallelRaceSwitch('micro-failover').catch(() => {});
-        return;
+        const switched = await triggerParallelRaceSwitch('micro-failover').catch(() => null);
+        if (switched) return;
       }
+    }
+
+    // Adaptive Censorship Autopilot escalation ladder on persistent stalls
+    const ap = st.settings.autopilot || {};
+    if (ap.enabled && stalled >= stallLimit && now - (ap.lastEscalatedAt || 0) >= 45000 && (ap.level || 0) < 4) {
+      const resAp = applyAutopilotLevel(store, (ap.level || 0) + 1, { tor, sidecars });
+      broadcastState();
+      emitNotify({
+        kind: 'autopilot',
+        title: 'نگهبان خودکار سانسور (Autopilot)',
+        body: `ارتقا به سطح ${resAp.level}: ${resAp.stage.nameFa}`,
+        level: 'warn',
+      });
+      if (resAp.needsRestart) restartIfRunning().catch(() => {});
+      return;
     }
 
     if (!st.settings.autoFailover || st.selected === 'auto') { failoverFailures = 0; return; }
@@ -288,7 +413,18 @@ function createApp(options = {}) {
       failoverFailures += 1;
       if (failoverFailures >= (st.settings.failoverThreshold || 3)) {
         failoverFailures = 0;
-        await triggerParallelRaceSwitch('failover');
+        const switched = await triggerParallelRaceSwitch('failover');
+        if (!switched && ap.enabled && now - (ap.lastEscalatedAt || 0) >= 45000 && (ap.level || 0) < 4) {
+          const resAp = applyAutopilotLevel(store, (ap.level || 0) + 1, { tor, sidecars });
+          broadcastState();
+          emitNotify({
+            kind: 'autopilot',
+            title: 'نگهبان خودکار سانسور (Autopilot)',
+            body: `ارتقا به سطح ${resAp.level}: ${resAp.stage.nameFa}`,
+            level: 'warn',
+          });
+          if (resAp.needsRestart) restartIfRunning().catch(() => {});
+        }
       }
     } catch { /* ignore */ }
   }, 5000);
@@ -345,6 +481,81 @@ function createApp(options = {}) {
   }, 5 * 60 * 1000);
   if (quarantineRecoveryTimer.unref) quarantineRecoveryTimer.unref();
 
+  let benchmarkRunning = false;
+  async function runScheduledBenchmark(force = false) {
+    if (benchmarkRunning || closed) return null;
+    const st = store.get();
+    const hb = (st.settings && st.settings.healthBenchmark) || {};
+    if (!force && !hb.enabled) return null;
+    const intervalMs = Math.max(5, Number(hb.intervalMin || 15)) * 60 * 1000;
+    if (!force && hb.lastRunAt && (Date.now() - hb.lastRunAt) < intervalMs) return null;
+    const nodes = (st.nodes || []).filter((n) => !n.quarantine).slice(0, 8);
+    if (!nodes.length) return null;
+    benchmarkRunning = true;
+    try {
+      const results = [];
+      for (const n of nodes) {
+        const res = await tester.offlineTestNode(n, { realDelay: false, timeoutMs: 3000 });
+        const r = store.getResult(n.id);
+        r.tcp = res.tcp;
+        r.tcpAt = Date.now();
+        results.push({ id: n.id, name: n.name, ok: res.ok, tcp: res.tcp, tlsMs: res.tlsMs });
+      }
+      const reachable = results.filter((x) => x.ok);
+      reachable.sort((a, b) => (a.tcp || 9999) - (b.tcp || 9999));
+      const best = reachable[0] || null;
+      const summary = {
+        at: Date.now(),
+        total: results.length,
+        reachable: reachable.length,
+        bestId: best ? best.id : null,
+        bestName: best ? best.name : null,
+        bestMs: best ? best.tcp : null,
+        results,
+      };
+      store.update((s) => {
+        s.settings.healthBenchmark = { ...(s.settings.healthBenchmark || {}), lastRunAt: summary.at, lastSummary: summary };
+      });
+      if (hb.webhookSummary && st.settings.webhooks && st.settings.webhooks.enabled && st.settings.webhooks.url) {
+        sendWebhookNotification(st.settings.webhooks.url, { event: 'health_benchmark', summary }).catch(() => {});
+      }
+      broadcastState();
+      return summary;
+    } finally {
+      benchmarkRunning = false;
+    }
+  }
+  const healthBenchmarkTimer = setInterval(() => {
+    runScheduledBenchmark(false).catch(() => {});
+  }, 60 * 1000);
+  if (healthBenchmarkTimer.unref) healthBenchmarkTimer.unref();
+
+  let freeHealthRunning = false;
+  async function runScheduledFreeHealth(force = false) {
+    if (freeHealthRunning) return null;
+    const st = store.get();
+    const cfg = (st.settings && st.settings.freeHealthMonitor) || {};
+    if (!force) {
+      if (!cfg.enabled) return null;
+      const intervalMs = Math.max(15, Number(cfg.intervalMinutes) || 180) * 60 * 1000;
+      if (Date.now() - Number(cfg.lastRunAt || 0) < intervalMs) return null;
+    }
+    freeHealthRunning = true;
+    try {
+      const summary = await runFreeHealthSweep(store, {
+        action: cfg.action === 'delete' ? 'delete' : 'quarantine',
+      });
+      broadcastState();
+      return summary;
+    } finally {
+      freeHealthRunning = false;
+    }
+  }
+  const freeHealthMonitorTimer = setInterval(() => {
+    runScheduledFreeHealth(false).catch(() => {});
+  }, 60 * 1000);
+  if (freeHealthMonitorTimer.unref) freeHealthMonitorTimer.unref();
+
   let lastDnsLeak = null;
   let lastAdvPing = null;
   let admin = false;
@@ -391,14 +602,18 @@ function createApp(options = {}) {
       operatorSlaSummary: computeOperatorSlaReport(store),
       timelineCount: (rawState.timeline || []).length,
       engine: engine.statusInfo(),
+      unblocker: unblocker.statusInfo(),
+      vault: getVaultStatus(dataDir),
       tor: tor.statusInfo(),
       sidecars: sidecars.statusInfo(),
+      sidecarInstallers: Object.keys(SIDECAR_INSTALLERS),
       torBridgePresets: Object.values(TOR_BRIDGE_PRESETS).map((p) => ({ id: p.id, nameFa: p.nameFa, nameEn: p.nameEn })),
+      autopilotStages: AUTOPILOT_STAGES,
       freeFeedsCount: PUBLIC_FREE_FEEDS.length,
       installer,
       app: {
         name: 'Sayeban',
-        version: options.version || '1.0.0',
+        version: options.version || APP_VERSION,
         platform: process.platform,
         arch: process.arch,
         capabilities: capabilities(),
@@ -495,15 +710,72 @@ function createApp(options = {}) {
     }
   }
 
-  engine.on('state', () => broadcastState());
+  function pushNotification(title, body, level = 'info') {
+    const entry = {
+      id: randomId('ntf'),
+      title: String(title || '').slice(0, 120),
+      body: String(body || '').slice(0, 320),
+      level: ['info', 'ok', 'warn', 'bad'].includes(level) ? level : 'info',
+      ts: Date.now(),
+    };
+    store.update((s) => {
+      const cur = Array.isArray(s.settings.notifications) ? s.settings.notifications : [];
+      s.settings.notifications = [entry, ...cur].slice(0, 40);
+    });
+    if (typeof options.onNotify === 'function') {
+      try { options.onNotify(entry); } catch {}
+    }
+    broadcast('notification', entry, 0);
+    return entry;
+  }
+
+  let prevDownTotal = 0;
+  let prevUpTotal = 0;
+  let lastUsageSaveAt = 0;
+
+  engine.on('state', () => {
+    if (engine.status !== 'running') {
+      prevDownTotal = 0;
+      prevUpTotal = 0;
+    }
+    broadcastState();
+  });
   engine.on('connections', () => broadcast('connections', { active: engine.activeList() }, 40));
-  engine.on('traffic', (data) => broadcast('traffic', data, 40));
+  engine.on('traffic', (data) => {
+    broadcast('traffic', data, 40);
+    try {
+      const curDown = Number(data && data.downloadTotal) || 0;
+      const curUp = Number(data && data.uploadTotal) || 0;
+      const downDelta = curDown >= prevDownTotal ? curDown - prevDownTotal : 0;
+      const upDelta = curUp >= prevUpTotal ? curUp - prevUpTotal : 0;
+      prevDownTotal = curDown;
+      prevUpTotal = curUp;
+      const nowTs = Date.now();
+      if ((downDelta > 0 || upDelta > 0) && nowTs - lastUsageSaveAt >= 15000) {
+        lastUsageSaveAt = nowTs;
+        const st = store.get();
+        const activeNode = (st.nodes || []).find((n) => n.id === st.selected);
+        const activeList = engine.activeList ? engine.activeList() : [];
+        const topApp = (activeList[0] && (activeList[0].process || activeList[0].processPath)) || '';
+        const updated = recordUsageSample(st.settings && st.settings.usageStats, {
+          downDelta,
+          upDelta,
+          app: topApp ? path.basename(String(topApp)) : '',
+          nodeName: activeNode ? activeNode.name : String(st.selected || ''),
+          country: activeNode ? (activeNode.country || '') : '',
+          ts: nowTs,
+        });
+        store.update((s) => { s.settings.usageStats = updated; });
+      }
+    } catch {}
+  });
   engine.on('history', (item) => broadcast('history:add', item));
   engine.on('history-cleared', () => broadcast('history-cleared', {}));
   engine.on('circuit-open', ({ nodeId, reason }) => {
     const st = store.get();
     const n = st.nodes.find((x) => x.id === nodeId);
     store.addEvent('circuit-breaker', `مدار قطع‌کن برای «${n ? n.name : nodeId}» فعال شد (${reason})`, { ok: false });
+    pushNotification('مدار قطع‌کن فعال شد', `سرور «${n ? n.name : nodeId}» به‌علت ${reason} موقتاً خارج شد.`, 'warn');
     store.save();
     if (st.selected === nodeId && (st.settings.autoFailover || st.settings.microFailover)) {
       triggerParallelRaceSwitch('circuit-breaker').catch(() => {});
@@ -723,6 +995,18 @@ function createApp(options = {}) {
       return;
     }
 
+    if (resource === 'connect' && rest[0] === 'race' && method === 'POST') {
+      try {
+        const result = await runRacingConnect({ store, engine, connectEngine: true });
+        broadcastState();
+        sendJson(res, 200, { ...result, state: publicState() });
+      } catch (err) {
+        broadcastState();
+        httpError(res, 400, err.userMessage || err.message || 'مسابقه اتصال ناموفق بود');
+      }
+      return;
+    }
+
     if (resource === 'connect' && method === 'POST') {
       const body = await readBody(req);
       if (body.mode) {
@@ -734,7 +1018,15 @@ function createApp(options = {}) {
         broadcastState();
       }
       try {
-        await engine.start(store.get());
+        const curSt = store.get();
+        const activeNode = (curSt.nodes || []).find((n) => n.id === curSt.selected);
+        if (activeNode && activeNode.protocol === 'openvpn' && activeNode.ovpnConfig) {
+          await sidecars.startOpenVpn({ ovpnConfig: activeNode.ovpnConfig, name: activeNode.name });
+          store.addEvent('openvpn', `اتصال OpenVPN به «${activeNode.name}» شروع شد`, { ok: true });
+          broadcastState();
+          return sendJson(res, 200, { ok: true, mode: 'openvpn', state: publicState() });
+        }
+        await engine.start(curSt);
         broadcastState();
         sendJson(res, 200, { ok: true, state: publicState() });
       } catch (err) {
@@ -746,6 +1038,9 @@ function createApp(options = {}) {
 
     if (resource === 'disconnect' && method === 'POST') {
       const info = await engine.stop();
+      if (sidecars.openvpn && sidecars.openvpn.status === 'running') {
+        await sidecars.stopSidecar('openvpn').catch(() => {});
+      }
       broadcastState();
       sendJson(res, 200, { ok: true, state: publicState(), warning: info.warning || null });
       return;
@@ -755,11 +1050,16 @@ function createApp(options = {}) {
       const body = await readBody(req);
       const id = String(body.id || 'auto');
       const state = store.get();
-      const special = ['auto', 'warp', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(id);
+      const special = ['auto', 'warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(id);
       if (!special && !state.nodes.some((n) => n.id === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
       state.selected = id;
       store.save();
       try {
+        const pickedNode = (state.nodes || []).find((n) => n.id === id);
+        if (pickedNode && pickedNode.protocol === 'openvpn' && pickedNode.ovpnConfig) {
+          broadcastState();
+          return sendJson(res, 200, { ok: true, openvpnNode: true, state: publicState() });
+        }
         await engine.selectNode(state, id);
       } catch (err) {
         return httpError(res, 400, `تغییر کانفیگ فعال ناموفق بود: ${err.message}`);
@@ -792,6 +1092,19 @@ function createApp(options = {}) {
     if (resource === 'import' && method === 'POST') {
       const body = await readBody(req);
       let text = String(body.text || body.content || '');
+      if (/SAYEBAN_DROP_V1:|SAYEBAN-FRIEND-v1:/.test(text)) {
+        try {
+          const dropParsed = parseOfflineDropContent(text);
+          if (dropParsed.links && dropParsed.links.length) {
+            text = `${dropParsed.links.join('\n')}\n${text}`;
+          }
+          if (dropParsed.bridges) {
+            store.update((s) => {
+              s.settings.tor = { ...(s.settings.tor || {}), useBridges: true, bridges: dropParsed.bridges };
+            });
+          }
+        } catch {}
+      }
       const ssconfMatches = text.match(/ssconf:\/\/[^\s"'<>`]+/gi) || [];
       const extraSsNodes = [];
       for (const scUrl of ssconfMatches.slice(0, 5)) {
@@ -852,6 +1165,7 @@ function createApp(options = {}) {
         detourNodeId: built.detourNodeId,
         fragment: built.fragment,
         mux: built.mux,
+        pattng: built.pattng,
       });
       store.save();
       store.addEvent('config', `کانفیگ «${added.name}» ایجاد شد`, { ok: true });
@@ -865,7 +1179,7 @@ function createApp(options = {}) {
       const body = await readBody(req);
       const node = store.findNode(rest[0]);
       if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
-      const hasConfigFields = body.outbound || body.host !== undefined || body.port !== undefined || body.protocol !== undefined || body.detourNodeId !== undefined || body.fragment !== undefined || body.mux !== undefined;
+      const hasConfigFields = body.outbound || body.host !== undefined || body.port !== undefined || body.protocol !== undefined || body.detourNodeId !== undefined || body.fragment !== undefined || body.mux !== undefined || body.pattng !== undefined;
       if (hasConfigFields) {
         let built;
         try {
@@ -878,6 +1192,7 @@ function createApp(options = {}) {
             detourNodeId: body.detourNodeId !== undefined ? body.detourNodeId : node.detourNodeId,
             fragment: body.fragment !== undefined ? body.fragment : node.fragment,
             mux: body.mux !== undefined ? body.mux : node.mux,
+            pattng: body.pattng !== undefined ? body.pattng : node.pattng,
           });
         } catch (err) {
           return httpError(res, 400, err.message);
@@ -892,6 +1207,8 @@ function createApp(options = {}) {
         node.detourNodeId = built.detourNodeId || '';
         node.fragment = built.fragment;
         node.mux = built.mux;
+        if (built.pattng) node.pattng = built.pattng;
+        else delete node.pattng;
         if (body.note !== undefined) node.note = String(body.note || '').slice(0, 500);
         if (body.pinned !== undefined) node.pinned = Boolean(body.pinned);
         if (body.favorite !== undefined) node.favorite = Boolean(body.favorite);
@@ -1105,7 +1422,12 @@ function createApp(options = {}) {
       if (body.pinned !== undefined) node.pinned = Boolean(body.pinned);
       if (body.quarantine !== undefined) node.quarantine = Boolean(body.quarantine);
       if (body.detourNodeId !== undefined) {
-        node.detourNodeId = String(body.detourNodeId || '').trim();
+        const nextDetour = String(body.detourNodeId || '').trim();
+        const curWarpDetour = store.get().settings && store.get().settings.warp && store.get().settings.warp.detourNodeId;
+        if (curWarpDetour === node.id && (nextDetour === 'warp' || nextDetour === 'warp2')) {
+          return httpError(res, 400, 'این سرور هم‌اکنون به عنوان زیرساخت WARP معکوس تنظیم شده است؛ ابتدا مسیر WARP را تغییر دهید');
+        }
+        node.detourNodeId = nextDetour;
         needsRestart = true;
       }
       if (body.fragment !== undefined) {
@@ -1190,6 +1512,35 @@ function createApp(options = {}) {
       const warning = await restartIfRunning();
       broadcastState();
       return sendJson(res, 200, { ok: true, node, state: publicState(), warning });
+    }
+
+    if (resource === 'nodes' && rest[0] && rest[1] === 'offline-test' && method === 'POST') {
+      const node = store.findNode(rest[0]);
+      if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const result = await tester.offlineTestNode(node, {
+          realDelay: body.realDelay !== false,
+          coreType: body.coreType || '',
+          timeoutMs: body.timeoutMs,
+          testUrl: body.testUrl,
+        });
+        const r = store.getResult(node.id);
+        const now = Date.now();
+        if (result.tcp !== undefined) { r.tcp = result.tcp; r.tcpAt = now; }
+        if (result.realDelay !== null) {
+          r.realDelay = result.realDelay;
+          r.ok = result.ok;
+          r.status = result.status || null;
+          r.error = result.error || null;
+          r.checkedAt = now;
+        }
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, result, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
     }
 
     if (resource === 'nodes' && rest[0] && rest[1] === 'ping' && method === 'POST') {
@@ -1557,6 +1908,32 @@ function createApp(options = {}) {
         const endpoints = await scanWarpEndpoints();
         return sendJson(res, 200, { ok: true, endpoints });
       }
+      if (rest[0] === 'chain' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const nodeId = String(body.nodeId || '').trim();
+        const st = store.get();
+        if (nodeId) {
+          const target = (st.nodes || []).find((n) => n.id === nodeId);
+          if (!target) return httpError(res, 404, 'سرور انتخاب‌شده پیدا نشد');
+          if (target.detourNodeId === 'warp' || target.detourNodeId === 'warp2') {
+            target.detourNodeId = '';
+          }
+        }
+        store.update((s) => {
+          s.settings.warp = {
+            ...s.settings.warp,
+            detourNodeId: nodeId,
+            ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : (nodeId ? { enabled: true } : {})),
+          };
+          if (body.selectWarp && s.settings.warp.enabled && s.settings.warp.privateKey) {
+            s.selected = (s.settings.warpInWarp && s.settings.warpInWarp.enabled) ? 'warp2' : 'warp';
+          }
+        });
+        store.addEvent('warp', nodeId ? 'مسیر WARP روی کانفیگ شخصی تنظیم شد' : 'مسیر WARP به حالت مستقل بازگشت', { ok: true });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, warp: store.get().settings.warp, state: publicState(), warning });
+      }
     }
 
     if (resource === 'tor') {
@@ -1777,6 +2154,10 @@ function createApp(options = {}) {
         }
         next.mode = patch.mode;
       }
+      if (patch.coreType !== undefined) {
+        if (!['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'].includes(patch.coreType)) return httpError(res, 400, 'نوع هسته نامعتبر است');
+        next.coreType = patch.coreType;
+      }
       if (patch.localPort !== undefined) {
         const p = Number(patch.localPort);
         if (!Number.isInteger(p) || p < 1024 || p > 65535) return httpError(res, 400, 'شماره پورت باید بین ۱۰۲۴ تا ۶۵۵۳۵ باشد');
@@ -1848,6 +2229,10 @@ function createApp(options = {}) {
       if (patch.killSwitch !== undefined) next.killSwitch = Boolean(patch.killSwitch);
       if (patch.gamingMode !== undefined) next.gamingMode = Boolean(patch.gamingMode);
       if (patch.compactMode !== undefined) next.compactMode = Boolean(patch.compactMode);
+      if (patch.tooltipMode !== undefined) {
+        if (!['full', 'medium', 'off'].includes(patch.tooltipMode)) return httpError(res, 400, 'حالت راهنمای ابزار نامعتبر است');
+        next.tooltipMode = patch.tooltipMode;
+      }
       if (patch.autoStart !== undefined) next.autoStart = Boolean(patch.autoStart);
       if (patch.autoConnect !== undefined) next.autoConnect = Boolean(patch.autoConnect);
       if (patch.autoPortFallback !== undefined) next.autoPortFallback = Boolean(patch.autoPortFallback);
@@ -1877,6 +2262,17 @@ function createApp(options = {}) {
           if (Number.isInteger(wm) && wm >= 576 && wm <= 9000) next.warp.mtu = wm;
         }
         if (patch.warp.licenseKey !== undefined) next.warp.licenseKey = String(patch.warp.licenseKey || '').trim().slice(0, 64);
+        if (patch.warp.detourNodeId !== undefined) {
+          const dNode = String(patch.warp.detourNodeId || '').trim();
+          if (dNode) {
+            const target = (store.get().nodes || []).find((n) => n.id === dNode);
+            if (!target) return httpError(res, 400, 'سرور زیرساخت WARP پیدا نشد');
+            if (target.detourNodeId === 'warp' || target.detourNodeId === 'warp2') {
+              return httpError(res, 400, 'سرور انتخابی هم‌اکنون از WARP عبور می‌کند و برای جلوگیری از حلقه نمی‌تواند میزبان WARP شود');
+            }
+          }
+          next.warp.detourNodeId = dNode;
+        }
       }
       if (patch.tor && typeof patch.tor === 'object') {
         next.tor = { ...next.tor };
@@ -1918,15 +2314,30 @@ function createApp(options = {}) {
         next.blackoutMode = Boolean(patch.blackoutMode);
       }
       if (patch.trafficShaping && typeof patch.trafficShaping === 'object') {
-        const curTs = next.trafficShaping || { enabled: false, humanBurst: false };
+        const curTs = next.trafficShaping || { enabled: false, humanBurst: false, stealthSchedule: 'off' };
+        const sched = ['off', 'night_strict', 'always_adaptive'].includes(patch.trafficShaping.stealthSchedule)
+          ? patch.trafficShaping.stealthSchedule
+          : (curTs.stealthSchedule || 'off');
         next.trafficShaping = {
           enabled: patch.trafficShaping.enabled !== undefined ? Boolean(patch.trafficShaping.enabled) : Boolean(curTs.enabled),
           humanBurst: patch.trafficShaping.humanBurst !== undefined ? Boolean(patch.trafficShaping.humanBurst) : Boolean(curTs.humanBurst),
+          stealthSchedule: sched,
         };
         chaff.configure({
           ...(next.chaff || {}),
           humanBurst: Boolean((next.chaff && next.chaff.humanBurst) || next.trafficShaping.humanBurst),
+          stealthSchedule: sched,
         });
+      }
+      if (patch.geoIspAutoProfile !== undefined) {
+        next.geoIspAutoProfile = Boolean(patch.geoIspAutoProfile);
+      }
+      if (patch.telegramDeadDrop && typeof patch.telegramDeadDrop === 'object') {
+        next.telegramDeadDrop = {
+          ...(next.telegramDeadDrop || {}),
+          ...(patch.telegramDeadDrop.botToken !== undefined ? { botToken: String(patch.telegramDeadDrop.botToken || '').trim().slice(0, 128) } : {}),
+          ...(patch.telegramDeadDrop.chatId !== undefined ? { chatId: String(patch.telegramDeadDrop.chatId || '').trim().slice(0, 64) } : {}),
+        };
       }
       if (patch.dnstt && typeof patch.dnstt === 'object') {
         next.dnstt = {
@@ -1951,8 +2362,122 @@ function createApp(options = {}) {
           bulkDomains: patch.flowRouting.bulkDomains !== undefined ? cleanLines(patch.flowRouting.bulkDomains, 1000) : (curFlow.bulkDomains || []),
         };
       }
+      if (patch.warpInWarp && typeof patch.warpInWarp === 'object') {
+        next.warpInWarp = { ...(next.warpInWarp || {}), ...patch.warpInWarp };
+      }
+      if (patch.autopilot && typeof patch.autopilot === 'object') {
+        const curAp = next.autopilot || { enabled: false, level: 0, lastStageName: 'normal', allowWarpFallback: true, allowTorFallback: true };
+        next.autopilot = {
+          ...curAp,
+          ...(patch.autopilot.enabled !== undefined ? { enabled: Boolean(patch.autopilot.enabled) } : {}),
+          ...(patch.autopilot.allowWarpFallback !== undefined ? { allowWarpFallback: Boolean(patch.autopilot.allowWarpFallback) } : {}),
+          ...(patch.autopilot.allowTorFallback !== undefined ? { allowTorFallback: Boolean(patch.autopilot.allowTorFallback) } : {}),
+        };
+      }
 
-      const uiOnlyKeys = new Set(['language', 'compactMode', 'autoStart', 'autoConnect', 'desktopNotifications', 'clipboardMonitor', 'chaff', 'operatorAutoSwitch', 'dnstt', 'psiphon']);
+      if (patch.dpiUnblocker && typeof patch.dpiUnblocker === 'object') {
+        const curU = next.dpiUnblocker || { preset: 'balanced', port: 2089, dohServer: '1.1.1.1', setSystemProxy: false };
+        const up = Number(patch.dpiUnblocker.port);
+        next.dpiUnblocker = {
+          preset: DPI_PRESETS[patch.dpiUnblocker.preset] ? patch.dpiUnblocker.preset : (curU.preset || 'balanced'),
+          port: (Number.isInteger(up) && up >= 1024 && up <= 65535) ? up : (curU.port || 2089),
+          dohServer: DOH_ENDPOINTS[patch.dpiUnblocker.dohServer] ? patch.dpiUnblocker.dohServer : (curU.dohServer || '1.1.1.1'),
+          setSystemProxy: patch.dpiUnblocker.setSystemProxy !== undefined ? Boolean(patch.dpiUnblocker.setSystemProxy) : Boolean(curU.setSystemProxy),
+        };
+      }
+      if (patch.theme && typeof patch.theme === 'object') {
+        const curTh = next.theme || {
+          preset: 'midnight-teal', accent: '#2dd4bf', radius: 'balanced', fontScale: 'normal',
+          surface: 'glass', density: 'normal', bgFx: 'subtle', sidebar: 'dock',
+        };
+        const presetList = [
+          'midnight-teal', 'obsidian-violet', 'emerald-cyber', 'amber-carbon', 'daylight-crisp',
+          'aero-glass', 'paper-editorial', 'bento-brutal', 'hud-command', 'nordic-soft',
+          'synthwave-grid', 'matrix-mono', 'swiss-bauhaus', 'royal-obsidian', 'oceanic-depth',
+          'solarized-warm', 'sakura-mist', 'blueprint-cad', 'clay-neumorph', 'stealth-oled',
+        ];
+        const customIds = (next.customThemes || []).map((t) => `custom:${t.id}`);
+        const requestedPreset = String(patch.theme.preset || '');
+        const validPreset = presetList.includes(requestedPreset) || customIds.includes(requestedPreset) || requestedPreset.startsWith('custom:');
+        const accentRaw = String(patch.theme.accent || curTh.accent || '#2dd4bf').trim();
+        const accentClean = /^#[0-9a-fA-F]{6}$/.test(accentRaw) ? accentRaw : (curTh.accent || '#2dd4bf');
+        next.theme = {
+          preset: validPreset ? requestedPreset : (curTh.preset || 'midnight-teal'),
+          accent: accentClean,
+          radius: ['sharp', 'balanced', 'soft'].includes(patch.theme.radius) ? patch.theme.radius : (curTh.radius || 'balanced'),
+          fontScale: ['compact', 'normal', 'comfortable'].includes(patch.theme.fontScale) ? patch.theme.fontScale : (curTh.fontScale || 'normal'),
+          surface: ['glass', 'solid', 'bordered', 'flat'].includes(patch.theme.surface) ? patch.theme.surface : (curTh.surface || 'glass'),
+          density: ['compact', 'normal', 'spacious'].includes(patch.theme.density) ? patch.theme.density : (curTh.density || 'normal'),
+          bgFx: ['subtle', 'grid', 'aurora', 'none'].includes(patch.theme.bgFx) ? patch.theme.bgFx : (curTh.bgFx || 'subtle'),
+          sidebar: ['dock', 'floating', 'minimal'].includes(patch.theme.sidebar) ? patch.theme.sidebar : (curTh.sidebar || 'dock'),
+        };
+      }
+      if (patch.freeHealthMonitor && typeof patch.freeHealthMonitor === 'object') {
+        const curFm = next.freeHealthMonitor || { enabled: false, intervalMinutes: 180, action: 'quarantine', lastRunAt: 0, lastSummary: null };
+        const iv = Number(patch.freeHealthMonitor.intervalMinutes);
+        next.freeHealthMonitor = {
+          ...curFm,
+          enabled: patch.freeHealthMonitor.enabled !== undefined ? Boolean(patch.freeHealthMonitor.enabled) : Boolean(curFm.enabled),
+          intervalMinutes: (Number.isFinite(iv) && iv >= 15 && iv <= 1440) ? Math.round(iv) : (curFm.intervalMinutes || 180),
+          action: ['quarantine', 'delete'].includes(patch.freeHealthMonitor.action) ? patch.freeHealthMonitor.action : (curFm.action || 'quarantine'),
+        };
+      }
+
+      if (patch.loadBalance && typeof patch.loadBalance === 'object') {
+        const curLb = next.loadBalance || { enabled: false, strategy: 'least_ping', nodeIds: [] };
+        next.loadBalance = {
+          enabled: patch.loadBalance.enabled !== undefined ? Boolean(patch.loadBalance.enabled) : Boolean(curLb.enabled),
+          strategy: ['least_ping', 'round_robin'].includes(patch.loadBalance.strategy) ? patch.loadBalance.strategy : (curLb.strategy || 'least_ping'),
+          nodeIds: Array.isArray(patch.loadBalance.nodeIds)
+            ? patch.loadBalance.nodeIds.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20)
+            : (curLb.nodeIds || []),
+        };
+      }
+      if (Array.isArray(patch.blockedLanIps)) {
+        next.blockedLanIps = patch.blockedLanIps
+          .map((x) => String(x || '').trim())
+          .filter((x) => x && /^[0-9a-fA-F.:/]+$/.test(x))
+          .slice(0, 64);
+      }
+      if (patch.webhooks && typeof patch.webhooks === 'object') {
+        const curWh = next.webhooks || { enabled: false, url: '', events: ['disconnect', 'failover', 'panic'] };
+        next.webhooks = {
+          enabled: patch.webhooks.enabled !== undefined ? Boolean(patch.webhooks.enabled) : Boolean(curWh.enabled),
+          url: patch.webhooks.url !== undefined ? String(patch.webhooks.url || '').trim().slice(0, 500) : (curWh.url || ''),
+          events: Array.isArray(patch.webhooks.events) ? patch.webhooks.events.map(String).slice(0, 10) : (curWh.events || ['disconnect', 'failover', 'panic']),
+        };
+      }
+      if (patch.panicShortcut !== undefined) {
+        next.panicShortcut = String(patch.panicShortcut || 'Ctrl+Shift+X').trim().slice(0, 32);
+      }
+      if (Array.isArray(patch.chainHops)) {
+        next.chainHops = patch.chainHops.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8);
+      }
+      if (patch.activeIspPreset !== undefined) {
+        next.activeIspPreset = String(patch.activeIspPreset || '').trim().slice(0, 40);
+      }
+      if (patch.splitDns && typeof patch.splitDns === 'object') {
+        next.splitDns = normalizeSplitDns(patch.splitDns, next.splitDns);
+      }
+      if (patch.healthBenchmark && typeof patch.healthBenchmark === 'object') {
+        const curHb = next.healthBenchmark || {};
+        next.healthBenchmark = {
+          ...curHb,
+          enabled: patch.healthBenchmark.enabled !== undefined ? Boolean(patch.healthBenchmark.enabled) : Boolean(curHb.enabled),
+          intervalMin: Math.max(5, Math.min(240, Number(patch.healthBenchmark.intervalMin || curHb.intervalMin || 15))),
+          autoSwitchOnDrop: patch.healthBenchmark.autoSwitchOnDrop !== undefined ? Boolean(patch.healthBenchmark.autoSwitchOnDrop) : Boolean(curHb.autoSwitchOnDrop),
+          webhookSummary: patch.healthBenchmark.webhookSummary !== undefined ? Boolean(patch.healthBenchmark.webhookSummary) : Boolean(curHb.webhookSummary),
+        };
+      }
+
+      const uiOnlyKeys = new Set([
+        'language', 'compactMode', 'tooltipMode', 'autoStart', 'autoConnect',
+        'desktopNotifications', 'clipboardMonitor', 'chaff', 'operatorAutoSwitch',
+        'geoIspAutoProfile', 'telegramDeadDrop', 'dnstt', 'psiphon', 'autopilot',
+        'theme', 'customThemes', 'automationRules', 'gfwRulesMeta', 'notifications',
+        'freeHealthMonitor', 'dpiUnblocker', 'webhooks', 'panicShortcut',
+        'healthBenchmark', 'activeIspPreset',
+      ]);
       const needsEngineRestart = Object.keys(patch).some((k) => !uiOnlyKeys.has(k));
       store.update((s) => { s.settings = next; });
       if (typeof options.onSettingsChanged === 'function') {
@@ -2076,6 +2601,64 @@ function createApp(options = {}) {
       });
     }
 
+    if (resource === 'rules' && rest[0] === 'presets' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, presets: Object.values(RULE_PRESETS) });
+    }
+
+    if (resource === 'rules' && rest[0] === 'apply-preset' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const preset = RULE_PRESETS[String(body.id || '')];
+      if (!preset) return httpError(res, 404, 'قالب قانون پیدا نشد');
+      const targetKey = preset.action === 'direct' ? 'directDomains' : (preset.action === 'block' ? 'blockDomains' : 'proxyDomains');
+      const st = store.get();
+      const cur = Array.isArray(st.rules[targetKey]) ? st.rules[targetKey] : [];
+      st.rules[targetKey] = cleanLines([...cur, ...preset.domains], 4000);
+      store.addEvent('rules', `قالب قانون «${preset.nameFa}» اعمال شد (${preset.domains.length} دامنه)`, { ok: true });
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, preset, state: publicState(), warning });
+    }
+
+    if (resource === 'rules' && rest[0] === 'export' && method === 'GET') {
+      const st = store.get();
+      return sendJson(res, 200, {
+        ok: true,
+        data: {
+          routingMode: st.routingMode,
+          rules: st.rules,
+          splitDns: st.settings.splitDns,
+          exportedAt: new Date().toISOString(),
+          version: APP_VERSION,
+        },
+      });
+    }
+
+    if (resource === 'rules' && rest[0] === 'import' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const data = body.data && typeof body.data === 'object' ? body.data : body;
+      const incoming = data.rules && typeof data.rules === 'object' ? data.rules : null;
+      if (!incoming) return httpError(res, 400, 'ساختار JSON قوانین نامعتبر است');
+      const st = store.get();
+      if (data.routingMode && ['smart', 'global', 'direct'].includes(data.routingMode)) st.routingMode = data.routingMode;
+      st.rules = {
+        ...st.rules,
+        iranDirect: incoming.iranDirect !== undefined ? Boolean(incoming.iranDirect) : st.rules.iranDirect,
+        adBlock: incoming.adBlock !== undefined ? Boolean(incoming.adBlock) : st.rules.adBlock,
+        directDomains: incoming.directDomains ? cleanLines(incoming.directDomains, 4000) : st.rules.directDomains,
+        proxyDomains: incoming.proxyDomains ? cleanLines(incoming.proxyDomains, 4000) : st.rules.proxyDomains,
+        blockDomains: incoming.blockDomains ? cleanLines(incoming.blockDomains, 4000) : st.rules.blockDomains,
+        appRules: Array.isArray(incoming.appRules) ? incoming.appRules.slice(0, 200) : st.rules.appRules,
+      };
+      if (data.splitDns && typeof data.splitDns === 'object') {
+        st.settings.splitDns = normalizeSplitDns(data.splitDns, st.settings.splitDns);
+      }
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, state: publicState(), warning });
+    }
+
     if (resource === 'rules' && method === 'POST') {
       const body = await readBody(req);
       const state = store.get();
@@ -2157,13 +2740,22 @@ function createApp(options = {}) {
     if (resource === 'tools' && rest.length === 0 && method === 'POST') {
       const body = await readBody(req).catch(() => ({}));
       const action = body && body.action ? body.action : 'update';
-      if (!['update', 'install-engine', 'install-tor'].includes(action)) return httpError(res, 400, 'عملیات نامعتبر');
+      const sidecarKindMatch = String(action).match(/^install-(psiphon|dnstt|i2p|icmp|cloudflared|openvpn|hysteria|gost)$/);
+      if (!['update', 'install-engine', 'install-xray', 'install-mihomo', 'install-tor'].includes(action) && !sidecarKindMatch) {
+        return httpError(res, 400, 'عملیات نامعتبر');
+      }
       if (installer.running) return httpError(res, 409, 'یک دانلود دیگر در حال انجام است.');
-      if ((action === 'update' || action === 'install-engine') && engine.status === 'running') {
+      if ((action === 'update' || action === 'install-engine' || action === 'install-xray' || action === 'install-mihomo') && engine.status === 'running') {
         return httpError(res, 400, 'ابتدا اتصال را قطع کنید، سپس عملیات را اجرا کنید.');
       }
       if (action === 'install-tor' && (tor.status === 'running' || tor.status === 'bootstrapping')) {
         return httpError(res, 400, 'ابتدا Tor را متوقف کنید.');
+      }
+      if (sidecarKindMatch) {
+        const scKind = sidecarKindMatch[1] === 'cloudflared' ? 'relay' : sidecarKindMatch[1];
+        if (sidecars[scKind] && (sidecars[scKind].status === 'running' || sidecars[scKind].status === 'starting')) {
+          await sidecars.stopSidecar(scKind).catch(() => {});
+        }
       }
       // If the VPN is already up (GitHub / torproject often blocked) tunnel the download through it.
       const proxyPort = engine.status === 'running' && engine.mixedPort && !engine.auth ? engine.mixedPort : null;
@@ -2180,6 +2772,15 @@ function createApp(options = {}) {
         if (action === 'install-tor') {
           result = await installTor({ proxyPort, onStatus });
           message = `Tor ${result.version} نصب شد.`;
+        } else if (action === 'install-xray') {
+          result = await installXray({ proxyPort, onStatus });
+          message = `Xray-core (${result.version}) نصب شد.`;
+        } else if (action === 'install-mihomo') {
+          result = await installMihomo({ proxyPort, onStatus });
+          message = `Mihomo (${result.version}) نصب شد.`;
+        } else if (sidecarKindMatch) {
+          result = await installSidecar(sidecarKindMatch[1], { proxyPort, onStatus });
+          message = `${SIDECAR_INSTALLERS[sidecarKindMatch[1]].label} نصب شد.`;
         } else if (action === 'install-engine') {
           result = await installEngine({ mode: 'pinned', proxyPort, onStatus });
           message = `sing-box ${result.version} نصب شد.`;
@@ -2189,7 +2790,7 @@ function createApp(options = {}) {
         }
         installer = { running: false, kind: action, message, error: null, finishedAt: Date.now() };
         broadcastState();
-        sendJson(res, 200, { ok: true, message, ...result });
+        sendJson(res, 200, { ok: true, message, ...result, sidecars: sidecars.statusInfo() });
       } catch (err) {
         installer = { running: false, kind: action, message: '', error: err.message || 'عملیات ناموفق بود', finishedAt: Date.now() };
         broadcastState();
@@ -2307,6 +2908,49 @@ function createApp(options = {}) {
         const warning = await restartIfRunning();
         broadcastState();
         return sendJson(res, 200, { ok: true, rotated, state: publicState(), warning });
+      }
+    }
+
+    if (resource === 'unblocker') {
+      if (rest[0] === 'status' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, unblocker: unblocker.statusInfo() });
+      }
+      if (rest[0] === 'start' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const st = store.get();
+        const cur = (st.settings && st.settings.dpiUnblocker) || { preset: 'balanced', port: 2089, dohServer: '1.1.1.1', setSystemProxy: false };
+        const p = body.port !== undefined ? Number(body.port) : Number(cur.port || 2089);
+        if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+          return httpError(res, 400, 'پورت باید بین ۱۰۲۴ تا ۶۵۵۳۵ باشد');
+        }
+        const cfg = {
+          preset: DPI_PRESETS[body.preset] ? body.preset : (cur.preset || 'balanced'),
+          port: p,
+          dohServer: DOH_ENDPOINTS[body.dohServer] ? body.dohServer : (cur.dohServer || '1.1.1.1'),
+          setSystemProxy: body.setSystemProxy !== undefined ? Boolean(body.setSystemProxy) : Boolean(cur.setSystemProxy),
+        };
+        if (cfg.setSystemProxy && engine.status === 'running' && engine.mode === 'system') {
+          cfg.setSystemProxy = false;
+        }
+        store.update((s) => { s.settings.dpiUnblocker = cfg; });
+        try {
+          if (unblocker.status === 'running') await unblocker.stop();
+          const info = await unblocker.start(cfg);
+          store.addEvent('dpi-unblocker', `بازکننده مستقیم بدون VPN روی پورت ${info.port} روشن شد (${cfg.preset})`, { ok: true });
+          store.save();
+          broadcastState();
+          return sendJson(res, 200, { ok: true, unblocker: info, state: publicState() });
+        } catch (err) {
+          broadcastState();
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'stop' && method === 'POST') {
+        const info = await unblocker.stop();
+        store.addEvent('dpi-unblocker', 'بازکننده مستقیم بدون VPN متوقف شد', { ok: true });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, unblocker: info, state: publicState() });
       }
     }
 
@@ -2656,10 +3300,41 @@ function createApp(options = {}) {
       if (rest[0] === 'harvest' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
         try {
-          const result = await harvestFreeConfigs(store, { limit: Number(body.limit) || 10 });
+          const result = await harvestFreeConfigs(store, {
+            limit: Number(body.limit) || 10,
+            allowUnprobedFallback: Boolean(body.allowUnprobedFallback),
+          });
           const warning = result.added > 0 ? await restartIfRunning() : null;
           broadcastState();
           return sendJson(res, 200, { ok: true, ...result, warning, state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'harvest-proxies' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const type = ['all', 'socks5', 'http'].includes(body.type) ? body.type : 'all';
+          const result = await harvestFreeProxies(store, {
+            type,
+            limit: Number(body.limit) || 10,
+            allowUnprobedFallback: Boolean(body.allowUnprobedFallback),
+          });
+          const warning = result.added > 0 ? await restartIfRunning() : null;
+          broadcastState();
+          return sendJson(res, 200, { ok: true, ...result, warning, state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'health-sweep' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const curFm = (store.get().settings && store.get().settings.freeHealthMonitor) || {};
+          const action = ['quarantine', 'delete'].includes(body.action) ? body.action : (curFm.action || 'quarantine');
+          const summary = await runFreeHealthSweep(store, { action });
+          broadcastState();
+          return sendJson(res, 200, { ok: true, ...summary, state: publicState() });
         } catch (err) {
           return httpError(res, 400, err.message);
         }
@@ -2704,14 +3379,55 @@ function createApp(options = {}) {
           return httpError(res, 400, err.message);
         }
       }
+      if (rest[0] === 'vpngate' && rest[1] === 'import' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const rawOvpn = String(body.ovpnConfig || '').trim();
+        const ip = String(body.ip || '').trim();
+        const port = Number(body.port) || 443;
+        const countryShort = String(body.countryShort || 'XX').trim().toUpperCase().slice(0, 2);
+        const countryLong = String(body.countryLong || '').trim().slice(0, 48);
+        if (!rawOvpn || !ip) return httpError(res, 400, 'اطلاعات رله VPNGate ناقص است');
+        const safeOvpn = sanitizeOvpnConfig(rawOvpn);
+        const name = String(body.name || `VPNGate [${countryShort}] ${countryLong || ip}`).slice(0, 64);
+        const node = store.addNode({
+          name,
+          protocol: 'openvpn',
+          host: ip,
+          port,
+          country: countryShort,
+          outbound: null,
+          ovpnConfig: safeOvpn,
+          raw: '',
+          tags: ['vpngate', 'openvpn'],
+        }, { subscriptionId: 'vpngate' });
+        if (body.tcpMs != null) {
+          const r = store.getResult(node.id);
+          r.tcp = Number(body.tcpMs);
+          r.tcpAt = Date.now();
+        }
+        store.addEvent('vpngate-import', `رله VPNGate «${node.name}» به لیست سرورها اضافه شد`, { ok: true });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, {
+          ok: true,
+          node,
+          openvpnBinaryExists: Boolean(sidecars.openvpnBin()),
+          state: publicState(),
+        });
+      }
       if (rest[0] === 'vpngate' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
         try {
           const resVg = await fetchVpnGateRelays({
             limit: Number(body.limit) || 12,
             probeTcp: body.probeTcp !== false,
+            dataDir,
           });
-          return sendJson(res, 200, { ok: true, ...resVg });
+          return sendJson(res, 200, {
+            ok: true,
+            ...resVg,
+            openvpnBinaryExists: Boolean(sidecars.openvpnBin()),
+          });
         } catch (err) {
           return httpError(res, 400, err.message);
         }
@@ -2794,10 +3510,68 @@ function createApp(options = {}) {
       if (rest[0] === 'status' && method === 'GET') {
         return sendJson(res, 200, { ok: true, sidecars: sidecars.statusInfo() });
       }
+      if (rest[0] === 'openvpn' && rest[1] === 'start' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          let ovpnConfig = String(body.ovpnConfig || '');
+          let name = String(body.name || 'VPNGate');
+          if (body.nodeId) {
+            const node = store.findNode(String(body.nodeId));
+            if (!node || !node.ovpnConfig) return httpError(res, 404, 'پروفایل OpenVPN پیدا نشد');
+            ovpnConfig = node.ovpnConfig;
+            name = node.name;
+          }
+          const info = await sidecars.startOpenVpn({ ovpnConfig, name });
+          store.addEvent('openvpn', `اتصال OpenVPN به «${name}» شروع شد`, { ok: true });
+          broadcastState();
+          return sendJson(res, 200, { ok: true, openvpn: info, sidecars: sidecars.statusInfo(), state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'openvpn' && rest[1] === 'stop' && method === 'POST') {
+        await sidecars.stopSidecar('openvpn');
+        broadcastState();
+        return sendJson(res, 200, { ok: true, sidecars: sidecars.statusInfo(), state: publicState() });
+      }
+      if (rest[0] === 'psiphon' && rest[1] === 'countries' && method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          countries: PSIPHON_COUNTRIES,
+          selected: (store.get().settings.psiphon && store.get().settings.psiphon.region) || '',
+        });
+      }
+      if (rest[0] === 'psiphon' && rest[1] === 'region' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const code = String(body.region || '').trim().toUpperCase().slice(0, 2);
+        if (code && !PSIPHON_COUNTRIES.some((c) => c.code === code)) {
+          return httpError(res, 400, 'کد کشور سایفون نامعتبر است');
+        }
+        store.update((s) => {
+          s.settings.psiphon = { ...(s.settings.psiphon || {}), region: code };
+        });
+        store.addEvent('psiphon', code ? `کشور خروجی سایفون روی ${code} تنظیم شد` : 'کشور خروجی سایفون روی حالت خودکار تنظیم شد', { ok: true });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, region: code, state: publicState() });
+      }
+      if (rest[0] === 'psiphon' && rest[1] === 'recommend' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const rec = await recommendPsiphonCountries({
+            realTunnel: Boolean(body.realTunnel),
+            psiphonBin: sidecars.psiphonBin(),
+            dataDir,
+            codes: Array.isArray(body.codes) ? body.codes.map((x) => String(x || '').toUpperCase().slice(0, 2)).filter(Boolean) : null,
+          });
+          return sendJson(res, 200, rec);
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
       if (rest[0] === 'psiphon' && rest[1] === 'start' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
         store.update((s) => {
-          s.settings.psiphon = { region: String(body.region || '').trim().slice(0, 16) };
+          s.settings.psiphon = { region: String(body.region || '').trim().toUpperCase().slice(0, 16) };
         });
         try {
           const info = await sidecars.startPsiphon(store.get().settings.psiphon);
@@ -2904,6 +3678,33 @@ function createApp(options = {}) {
         broadcastState();
         return sendJson(res, 200, { ok: true, sidecars: sidecars.statusInfo(), state: publicState() });
       }
+      if (SIDECAR_INSTALLERS[rest[0]] && rest[1] === 'install' && method === 'POST') {
+        const kind = rest[0];
+        if (installer.running) return httpError(res, 409, 'یک دانلود دیگر در حال انجام است.');
+        const scSlot = kind === 'cloudflared' ? 'relay' : kind;
+        if (sidecars[scSlot] && (sidecars[scSlot].status === 'running' || sidecars[scSlot].status === 'starting')) {
+          await sidecars.stopSidecar(scSlot).catch(() => {});
+        }
+        const proxyPort = engine.status === 'running' && engine.mixedPort && !engine.auth ? engine.mixedPort : null;
+        installer = { running: true, kind: `install-${kind}`, message: 'در حال شروع...', error: null, finishedAt: null };
+        broadcastState();
+        const onStatus = (message) => {
+          if (installer.message === message) return;
+          installer.message = message;
+          broadcastState();
+        };
+        try {
+          const result = await installSidecar(kind, { proxyPort, onStatus });
+          const message = `${SIDECAR_INSTALLERS[kind].label} نصب شد.`;
+          installer = { running: false, kind: `install-${kind}`, message, error: null, finishedAt: Date.now() };
+          broadcastState();
+          return sendJson(res, 200, { ok: true, message, ...result, sidecars: sidecars.statusInfo(), state: publicState() });
+        } catch (err) {
+          installer = { running: false, kind: `install-${kind}`, message: '', error: err.message || 'نصب ناموفق بود', finishedAt: Date.now() };
+          broadcastState();
+          return httpError(res, 500, installer.error);
+        }
+      }
     }
 
     if (resource === 'blackout' && rest[0] === 'toggle' && method === 'POST') {
@@ -2988,6 +3789,886 @@ function createApp(options = {}) {
       } catch (err) {
         return httpError(res, 400, err.message);
       }
+    }
+
+    if (resource === 'warp' && rest[0] === 'in-warp' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const resWarp = await setupWarpInWarp(store, { licenseKey: body.licenseKey || '' });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...resWarp, warning, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'tools' && rest[0] === 'reality-scan' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const candidates = Array.isArray(body.candidates) && body.candidates.length
+        ? body.candidates.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20)
+        : undefined;
+      try {
+        const scanRes = await scanRealitySniCandidates({
+          host: body.host ? String(body.host).trim() : '',
+          candidates,
+          port: Number(body.port) || 443,
+          timeoutMs: Number(body.timeoutMs) || 2600,
+        });
+        const results = Array.isArray(scanRes) ? scanRes : (scanRes.results || []);
+        const best = (scanRes && scanRes.best) || results.find((r) => r.realityReady || r.ok) || results[0] || null;
+        let appliedNode = null;
+        let warning = null;
+        if (body.applyNodeId) {
+          const node = store.findNode(String(body.applyNodeId));
+          if (!node) return httpError(res, 404, 'نود برای اعمال Reality SNI پیدا نشد');
+          const chosen = body.sni
+            ? (results.find((r) => r.sni === body.sni) || { sni: String(body.sni).trim() })
+            : best;
+          if (chosen && chosen.sni) {
+            applyRealitySniToNode(node, {
+              sni: chosen.sni,
+              server: body.applyDest ? chosen.sni : undefined,
+            });
+            node.key = nodeKey(node);
+            store.addEvent('reality-sni', `دامنه Reality SNI «${node.name}» روی ${chosen.sni} تنظیم شد`, { ok: true });
+            store.save();
+            appliedNode = node;
+            warning = await restartIfRunning();
+            broadcastState();
+          }
+        }
+        return sendJson(res, 200, { ok: true, results, best, appliedNode, warning, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'free' && rest[0] === 'offline-drop' && !rest[1] && method === 'POST') {
+      try {
+        const drop = buildOfflineEmergencyDrop(store);
+        store.addEvent('offline-drop', `بسته اضطراری آفلاین (${drop.linksCount} مسیر + فایل صوتی WAV) تولید شد`, { ok: true });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...drop, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'free' && rest[0] === 'offline-drop' && rest[1] === 'import' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        let rawText = String(body.content || '');
+        if (body.wavBase64) {
+          const b64 = String(body.wavBase64).replace(/^data:audio\/[^;]+;base64,/i, '');
+          rawText = decodeAcousticWav(Buffer.from(b64, 'base64'));
+        }
+        let drop = { links: [], bridges: '' };
+        try {
+          drop = parseOfflineDropContent(rawText);
+        } catch {
+          // treat as plain share links text if not wrapped
+        }
+        const linksText = (drop.links && drop.links.length) ? drop.links.join('\n') : rawText;
+        const parsed = parseAnyContent(linksText);
+        const existingKeys = new Set((store.get().nodes || []).map((n) => n.key || nodeKey(n)));
+        const toAdd = (parsed.nodes || []).filter((n) => !existingKeys.has(nodeKey(n)));
+        let added = [];
+        if (toAdd.length) {
+          added = store.addNodes(toAdd, {});
+        }
+        if (drop.bridges) {
+          store.update((s) => {
+            s.settings.tor = { ...(s.settings.tor || {}), useBridges: true, bridges: drop.bridges };
+          });
+        }
+        store.addEvent('offline-drop-import', `بسته آفلاین بازیابی شد (${added.length} سرور جدید)`, { ok: true });
+        store.save();
+        const warning = added.length ? await restartIfRunning() : null;
+        broadcastState();
+        return sendJson(res, 200, {
+          ok: true,
+          added: added.length,
+          found: (parsed.nodes || []).length,
+          bridgesApplied: Boolean(drop.bridges),
+          warning,
+          state: publicState(),
+        });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'free' && rest[0] === 'friend-pack' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const pack = buildFriendPack(store, { label: body.label || 'Sayeban Friend Pack', maxNodes: body.maxNodes || 3 });
+        store.addEvent('friend-pack', `پک اشتراک سریع دوستان (${pack.linksCount} مسیر) آماده شد`, { ok: true });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...pack, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'autopilot') {
+      if (rest[0] === 'toggle' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const st = store.get();
+        const cur = st.settings.autopilot || { enabled: false, level: 0, lastStageName: 'normal', lastEscalatedAt: 0, allowWarpFallback: true, allowTorFallback: true };
+        const nextEnabled = body.enabled !== undefined ? Boolean(body.enabled) : !Boolean(cur.enabled);
+        st.settings.autopilot = {
+          ...cur,
+          enabled: nextEnabled,
+          ...(body.allowWarpFallback !== undefined ? { allowWarpFallback: Boolean(body.allowWarpFallback) } : {}),
+          ...(body.allowTorFallback !== undefined ? { allowTorFallback: Boolean(body.allowTorFallback) } : {}),
+        };
+        store.addEvent('autopilot', `نگهبان خودکار سانسور ${nextEnabled ? 'فعال' : 'غیرفعال'} شد`, { ok: true });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, autopilot: st.settings.autopilot, state: publicState() });
+      }
+      if (rest[0] === 'step' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const st = store.get();
+        const curLevel = Number((st.settings.autopilot && st.settings.autopilot.level) || 0);
+        const target = body.level !== undefined ? Number(body.level) : Math.min(4, curLevel + 1);
+        const resAp = applyAutopilotLevel(store, target, { tor, sidecars });
+        const warning = resAp.needsRestart ? await restartIfRunning() : null;
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...resAp, warning, state: publicState() });
+      }
+      if (rest[0] === 'reset' && method === 'POST') {
+        const resAp = applyAutopilotLevel(store, 0, { tor, sidecars });
+        const warning = resAp.needsRestart ? await restartIfRunning() : null;
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...resAp, warning, state: publicState() });
+      }
+    }
+
+    if (resource === 'geo-isp') {
+      if (rest[0] === 'capture' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const profile = captureGeoIspProfile(store, body.networkKey ? { networkKey: String(body.networkKey) } : null);
+        broadcastState();
+        return sendJson(res, 200, { ok: true, profile, state: publicState() });
+      }
+      if (rest[0] === 'apply' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const resGeo = applyGeoIspProfileForNetwork(store, body.networkKey ? { networkKey: String(body.networkKey) } : null);
+        if (!resGeo.applied) return httpError(res, 404, 'پروفایل ذخیره‌شده برای این شبکه پیدا نشد');
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, ...resGeo, warning, state: publicState() });
+      }
+    }
+
+    if (resource === 'dead-drop' && rest[0] === 'telegram' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const curTg = (store.get().settings && store.get().settings.telegramDeadDrop) || {};
+      const botToken = String(body.botToken !== undefined ? body.botToken : (curTg.botToken || '')).trim();
+      const chatId = String(body.chatId !== undefined ? body.chatId : (curTg.chatId || '')).trim();
+      try {
+        const dropRes = await fetchTelegramBotDrop({
+          botToken,
+          chatId,
+          offset: body.ignoreOffset ? 0 : (curTg.lastUpdateId || 0),
+        });
+        let expandedText = dropRes.combinedText || '';
+        if (/SAYEBAN_DROP_V1:|SAYEBAN-FRIEND-v1:/.test(expandedText)) {
+          try {
+            const inner = parseOfflineDropContent(expandedText);
+            if (inner.links && inner.links.length) expandedText = `${inner.links.join('\n')}\n${expandedText}`;
+          } catch {}
+        }
+        const parsed = expandedText ? parseAnyContent(expandedText) : { nodes: [] };
+        const existingKeys = new Set((store.get().nodes || []).map((n) => n.key || nodeKey(n)));
+        const toAdd = (parsed.nodes || []).filter((n) => !existingKeys.has(nodeKey(n)));
+        const added = toAdd.length ? store.addNodes(toAdd, {}) : [];
+        store.update((s) => {
+          s.settings.telegramDeadDrop = { botToken, chatId, lastUpdateId: dropRes.maxUpdateId || curTg.lastUpdateId || 0 };
+        });
+        if (added.length) store.addEvent('telegram-drop', `${added.length} کانفیگ از Dead-Drop تلگرام دریافت شد`, { ok: true });
+        store.save();
+        const warning = added.length ? await restartIfRunning() : null;
+        broadcastState();
+        return sendJson(res, 200, {
+          ok: true,
+          messagesFound: dropRes.messagesFound,
+          added: added.length,
+          warning,
+          state: publicState(),
+        });
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    if (resource === 'mobile') {
+      const st = store.get();
+      const reqHost = String(req.headers.host || '127.0.0.1').split(':')[0];
+      const activePort = engine.status === 'running' && engine.mixedPort ? engine.mixedPort : ((st.settings && st.settings.localPort) || 2080);
+      const lan = getLanInfo(activePort, Boolean(st.settings && st.settings.allowLan), { enabled: false });
+      const lanIp = (lan.ips && lan.ips[0] && lan.ips[0].ip) || reqHost || '127.0.0.1';
+      if (rest[0] === 'bundle' && method === 'GET') {
+        const companion = buildMobileCompanionData(store, {
+          lanIp,
+          webPort: port,
+          proxyPort: activePort,
+          allowLan: Boolean(st.settings && st.settings.allowLan),
+        });
+        return sendJson(res, 200, { ok: true, ...companion });
+      }
+      if (rest[0] === 'sub' && method === 'GET') {
+        const links = (st.nodes || []).filter((n) => !n.quarantine && n.raw).map((n) => n.raw).join('\n');
+        const payload = url.searchParams.get('raw') === '1'
+          ? links
+          : Buffer.from(links, 'utf8').toString('base64');
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': Buffer.byteLength(payload),
+          'Cache-Control': 'no-store',
+        });
+        res.end(payload);
+        return;
+      }
+      if (rest[0] === 'singbox-profile' && method === 'GET') {
+        const cfgJson = JSON.stringify(buildMobileSingBoxConfig(store), null, 2);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="sayeban-mobile-singbox.json"',
+          'Content-Length': Buffer.byteLength(cfgJson),
+          'Cache-Control': 'no-store',
+        });
+        res.end(cfgJson);
+        return;
+      }
+    }
+
+    if (resource === 'forensics') {
+      if (rest[0] === 'leak-test' && (method === 'GET' || method === 'POST')) {
+        const audit = await runFullLeakAudit({ engine, store });
+        lastDnsLeak = audit.dns;
+        return sendJson(res, 200, { ok: true, ...audit });
+      }
+      if (rest[0] === 'cidr-sweep' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const sweep = await runCidrSweep({
+            cidrs: body.cidrs || ['104.16.132.0/24'],
+            port: Number(body.port || 443),
+            sni: String(body.sni || 'www.cloudflare.com').trim(),
+            maxPerCidr: Number(body.maxPerCidr || 24),
+            concurrency: Number(body.concurrency || 12),
+            timeoutMs: Number(body.timeoutMs || 1800),
+            rounds: Number(body.rounds || 2),
+          });
+          if (body.applyBestNodeId && sweep.best) {
+            const target = store.findNode(String(body.applyBestNodeId));
+            if (target) {
+              target.host = sweep.best.ip;
+              if (target.outbound) target.outbound.server = sweep.best.ip;
+              store.save();
+              await restartIfRunning();
+              broadcastState();
+            }
+          }
+          return sendJson(res, 200, { ok: true, ...sweep });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'dpi-lab' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const lab = await runActiveDpiLab({
+            domain: body.domain || 'www.youtube.com',
+            port: Number(body.port || 443),
+            timeoutMs: Number(body.timeoutMs || 3000),
+          });
+          return sendJson(res, 200, { ok: true, ...lab });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'jitter-sample' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const st = store.get();
+        const activeNode = st.nodes.find((n) => n.id === st.selected) || st.nodes[0] || null;
+        let sample = { t: Date.now(), ok: false, ms: null };
+        if (activeNode) {
+          const tcpMs = await tester.tcpPing(activeNode.host, activeNode.port, 2000).catch(() => null);
+          sample = { t: Date.now(), ok: typeof tcpMs === 'number', ms: typeof tcpMs === 'number' ? tcpMs : null, host: activeNode.host };
+        }
+        const prev = Array.isArray(body.history) ? body.history : [];
+        return sendJson(res, 200, { ok: true, sample, summary: summarizeJitterSamples([...prev, sample]) });
+      }
+    }
+
+    if (resource === 'engineering') {
+      if (rest[0] === 'config-preview' && method === 'GET') {
+        const st = store.get();
+        const core = ['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'].includes(url.searchParams.get('core'))
+          ? url.searchParams.get('core')
+          : ((st.settings && st.settings.coreType) || 'sing-box');
+        const warpSet = (st.settings && st.settings.warp) || {};
+        const warpOutbound = warpSet.enabled && warpSet.privateKey ? buildWarpOutbound(warpSet, 'warp') : null;
+        const selectedTag = st.selected === 'auto' ? 'auto' : (['warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(st.selected) ? st.selected : `node-${st.selected}`);
+        if (core === 'xray') {
+          const built = buildXrayConfig(st, { resourcesDir, assetDirs: [path.dirname(xrayBinaryPath())], mixedPort: (st.settings && st.settings.localPort) || 2080, selectedTag, warpOutbound });
+          return sendJson(res, 200, { ok: true, core, format: 'json', content: JSON.stringify(built.config, null, 2), unsupportedProtocols: built.unsupportedProtocols });
+        }
+        if (core === 'mihomo') {
+          const built = buildMihomoConfig(st, { resourcesDir, mixedPort: (st.settings && st.settings.localPort) || 2080, selectedTag, warpOutbound });
+          return sendJson(res, 200, { ok: true, core, format: 'yaml', content: built.yaml, unsupportedProtocols: built.unsupportedProtocols });
+        }
+        if (core === 'hysteria') {
+          const picked = (st.nodes || []).find((n) => n.id === st.selected) || (st.nodes || []).find((n) => String(n.protocol || '').startsWith('hysteria')) || (st.nodes || [])[0];
+          const yaml = picked ? buildHysteriaConfigYaml(picked, st.settings || {}) : '# ابتدا یک سرور Hysteria2 اضافه کنید';
+          return sendJson(res, 200, { ok: true, core, format: 'yaml', content: yaml, unsupportedProtocols: [] });
+        }
+        if (core === 'gost') {
+          const picked = (st.nodes || []).find((n) => n.id === st.selected) || (st.nodes || [])[0] || null;
+          const cfgGost = buildGostConfigJson(picked, st.settings || {});
+          return sendJson(res, 200, { ok: true, core, format: 'json', content: JSON.stringify(cfgGost, null, 2), unsupportedProtocols: [] });
+        }
+        const cfg = buildConfig(st, {
+          runtimeDir: path.join(dataDir, 'runtime'),
+          resourcesDir,
+          mixedPort: (st.settings && st.settings.localPort) || 2080,
+          apiPort: 9090,
+          apiSecret: '***',
+          nodeTags: (st.nodes || []).filter((n) => n && n.outbound).map((n) => `node-${n.id}`),
+          selectedTag,
+          warpOutbound,
+          skipRemoteRuleSets: true,
+        });
+        return sendJson(res, 200, { ok: true, core, format: 'json', content: JSON.stringify(cfg, null, 2), unsupportedProtocols: [] });
+      }
+      if (rest[0] === 'route-trace' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const trace = traceRouteForTarget(store.get(), body);
+        return sendJson(res, 200, { ok: true, ...trace });
+      }
+      if (rest[0] === 'chain-apply' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const hops = Array.isArray(body.hops) ? body.hops.map((h) => String(h || '').trim()).filter(Boolean) : [];
+        if (hops.length < 2) return httpError(res, 400, 'برای ساخت زنجیره حداقل ۲ گام انتخاب کنید');
+        const unique = new Set(hops);
+        if (unique.size !== hops.length) return httpError(res, 400, 'امکان انتخاب تکراری یک سرور در زنجیره وجود ندارد');
+        const st = store.get();
+        const isSpecial = (id) => ['warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(id);
+        for (const h of hops) {
+          if (!isSpecial(h) && !st.nodes.some((n) => n.id === h)) {
+            return httpError(res, 400, `سرور «${h}» پیدا نشد`);
+          }
+        }
+        // Apply order: hops[0] is exit (client -> hops[last] -> ... -> hops[0] -> internet)
+        store.update((s) => {
+          s.settings.chainHops = hops;
+          for (let i = 0; i < hops.length - 1; i++) {
+            const curr = hops[i];
+            const prev = hops[i + 1];
+            if (curr === 'warp') {
+              s.settings.warp = { ...s.settings.warp, detourNodeId: isSpecial(prev) ? '' : prev, enabled: true };
+            } else if (!isSpecial(curr)) {
+              const node = s.nodes.find((n) => n.id === curr);
+              if (node) node.detourNodeId = prev;
+            }
+          }
+          s.selected = hops[0];
+        });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, hops, selected: store.get().selected, state: publicState(), warning });
+      }
+      if (rest[0] === 'load-balance' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        store.update((s) => {
+          s.settings.loadBalance = {
+            enabled: Boolean(body.enabled),
+            strategy: ['least_ping', 'round_robin'].includes(body.strategy) ? body.strategy : 'least_ping',
+            nodeIds: Array.isArray(body.nodeIds) ? body.nodeIds.map(String).filter(Boolean).slice(0, 20) : [],
+          };
+          if (s.settings.loadBalance.enabled && s.settings.loadBalance.nodeIds.length >= 2) {
+            s.selected = 'auto';
+          }
+        });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, loadBalance: store.get().settings.loadBalance, state: publicState(), warning });
+      }
+    }
+
+    if (resource === 'ops') {
+      if (rest[0] === 'provision-script' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const resObj = generateVpsProvisionScript({
+          protocol: body.protocol || 'vless-reality',
+          serverIp: body.serverIp || 'YOUR_SERVER_IP',
+          port: body.port || 443,
+          sni: body.sni || 'www.microsoft.com',
+          wsPath: body.wsPath || '/sayeban-xhttp',
+          label: body.label || 'Sayeban-VPS',
+        });
+        return sendJson(res, 200, { ok: true, ...resObj });
+      }
+      if (rest[0] === 'relay-script' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const resObj = generateRelayScripts({
+          tool: body.tool || 'gost',
+          iranIp: body.iranIp || 'IRAN_SERVER_IP',
+          foreignIp: body.foreignIp || 'FOREIGN_SERVER_IP',
+          listenPort: body.listenPort || 443,
+          targetPort: body.targetPort || 443,
+          tunnelPort: body.tunnelPort || 2333,
+        });
+        return sendJson(res, 200, { ok: true, ...resObj });
+      }
+      if (rest[0] === 'lan-devices' && method === 'GET') {
+        const st = store.get();
+        const blocked = (st.settings && st.settings.blockedLanIps) || [];
+        const info = await getLanDevices(blocked, engine.activeList());
+        return sendJson(res, 200, { ok: true, ...info });
+      }
+      if (rest[0] === 'lan-block' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const ip = String(body.ip || '').trim();
+        if (!ip || !/^[0-9a-fA-F.:/]+$/.test(ip)) return httpError(res, 400, 'آدرس IP نامعتبر است');
+        store.update((s) => {
+          const cur = Array.isArray(s.settings.blockedLanIps) ? s.settings.blockedLanIps : [];
+          if (body.blocked === false) s.settings.blockedLanIps = cur.filter((x) => x !== ip);
+          else if (!cur.includes(ip)) s.settings.blockedLanIps = [...cur, ip].slice(0, 64);
+        });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, blockedLanIps: store.get().settings.blockedLanIps, warning });
+      }
+      if (rest[0] === 'vault') {
+        if (rest[1] === 'status' && method === 'GET') {
+          return sendJson(res, 200, { ok: true, ...getVaultStatus(dataDir) });
+        }
+        if (rest[1] === 'lock' && method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          try {
+            if (engine.status === 'running') await engine.stop();
+            const info = lockVault(dataDir, store, body.password);
+            broadcastState();
+            return sendJson(res, 200, { ok: true, ...info, state: publicState() });
+          } catch (err) {
+            return httpError(res, 400, err.message);
+          }
+        }
+        if (rest[1] === 'unlock' && method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          try {
+            const info = unlockVault(dataDir, store, body.password);
+            broadcastState();
+            return sendJson(res, 200, { ok: true, ...info, state: publicState() });
+          } catch (err) {
+            return httpError(res, 400, err.message);
+          }
+        }
+      }
+      if (rest[0] === 'panic' && method === 'POST') {
+        await engine.stop().catch(() => {});
+        await unblocker.stop().catch(() => {});
+        await tor.stop().catch(() => {});
+        await sidecars.stopAll().catch(() => {});
+        engine.clearHistory();
+        store.update((s) => { s.timeline = []; });
+        try { await disableSystemProxy(process.platform, engine.backupFile, { force: true }); } catch {}
+        const wh = store.get().settings && store.get().settings.webhooks;
+        if (wh && wh.enabled && wh.url) {
+          sendWebhookNotification(wh.url, { event: 'panic', message: 'Sayeban Panic Mode triggered' }).catch(() => {});
+        }
+        broadcastState();
+        return sendJson(res, 200, { ok: true, message: 'حالت اضطراری اجرا شد: اتصال قطع، پروکسی پاک‌سازی و لاگ‌ها تخلیه شدند.', state: publicState() });
+      }
+      if (rest[0] === 'webhook' && rest[1] === 'test' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const whUrl = String(body.url || (store.get().settings && store.get().settings.webhooks && store.get().settings.webhooks.url) || '').trim();
+        if (!whUrl) return httpError(res, 400, 'آدرس WebHook وارد نشده است');
+        try {
+          const out = await sendWebhookNotification(whUrl, { event: 'test', message: 'Sayeban webhook test ping' }, { allowLocalTest: Boolean(body.allowLocalTest) });
+          return sendJson(res, 200, { ok: true, ...out });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+    }
+
+    if (resource === 'version' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, version: options.version || APP_VERSION, name: 'Sayeban' });
+    }
+
+    if (resource === 'changelog' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, version: options.version || APP_VERSION, entries: CHANGELOG });
+    }
+
+    if (resource === 'app-update' && rest[0] === 'check' && method === 'GET') {
+      const repo = url.searchParams.get('repo') || process.env.SAYEBAN_UPDATE_REPO || '';
+      const info = await checkForAppUpdate({ repo });
+      return sendJson(res, 200, info);
+    }
+
+    if (resource === 'pro') {
+      if (rest[0] === 'asn-pools' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, pools: ASN_IP_POOLS });
+      }
+      if (rest[0] === 'asn-scan' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const scan = await scanAsnIpPool({
+          asn: body.asn || 'ALL',
+          sni: body.sni || 'www.cloudflare.com',
+          port: body.port || 443,
+          customIps: body.customIps || [],
+        });
+        let appliedNodeId = null;
+        if (body.applyBestNodeId && scan.best && scan.best.ip) {
+          const node = store.findNode(body.applyBestNodeId);
+          if (node) {
+            const oldHost = node.outbound.server || node.host;
+            if (node.outbound.tls && node.outbound.tls.enabled && !node.outbound.tls.server_name && oldHost && !/^\d+\.\d+\.\d+\.\d+$/.test(oldHost)) {
+              node.outbound.tls.server_name = oldHost;
+            }
+            node.outbound.server = scan.best.ip;
+            node.host = scan.best.ip;
+            node.raw = outboundToShareLink(node);
+            node.key = nodeKey(node);
+            store.save();
+            appliedNodeId = node.id;
+            await restartIfRunning();
+            broadcastState();
+          }
+        }
+        return sendJson(res, 200, { ok: true, ...scan, appliedNodeId });
+      }
+      if (rest[0] === 'isp-presets' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, presets: ISP_NETWORK_PRESETS, activePreset: store.get().settings.activeIspPreset || '' });
+      }
+      if (rest[0] === 'isp-apply' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const preset = ISP_NETWORK_PRESETS.find((p) => p.id === body.id);
+        if (!preset) return httpError(res, 404, 'پروفایل اپراتور پیدا نشد');
+        store.update((s) => {
+          const nextSettings = { ...s.settings, ...preset.settings };
+          if (preset.settings.warp) nextSettings.warp = { ...s.settings.warp, ...preset.settings.warp };
+          nextSettings.activeIspPreset = preset.id;
+          s.settings = nextSettings;
+          if (preset.routingMode) s.routingMode = preset.routingMode;
+        });
+        store.addEvent('isp-profile', `پروفایل اپراتور «${preset.nameFa}» اعمال شد`, { ok: true });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, preset, state: publicState(), warning });
+      }
+      if (rest[0] === 'split-dns' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        store.update((s) => {
+          s.settings.splitDns = normalizeSplitDns(body, s.settings.splitDns);
+        });
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, splitDns: store.get().settings.splitDns, state: publicState(), warning });
+      }
+      if (rest[0] === 'benchmark' && rest[1] === 'run' && method === 'POST') {
+        const summary = await runScheduledBenchmark(true);
+        return sendJson(res, 200, { ok: true, summary, state: publicState() });
+      }
+      if (rest[0] === 'ssh') {
+        if (rest[1] === 'jobs' && !rest[2] && method === 'GET') {
+          return sendJson(res, 200, { ok: true, jobs: sshRunner.listJobs() });
+        }
+        if (rest[1] === 'jobs' && rest[2] && method === 'GET') {
+          const job = sshRunner.getJob(rest[2]);
+          if (!job) return httpError(res, 404, 'کار SSH پیدا نشد');
+          return sendJson(res, 200, { ok: true, job });
+        }
+        if (rest[1] === 'run' && method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          try {
+            const job = sshRunner.startJob({
+              host: body.host,
+              user: body.user || 'root',
+              port: body.port || 22,
+              keyPath: body.keyPath || '',
+              command: body.command || '',
+            });
+            return sendJson(res, 200, { ok: true, job });
+          } catch (err) {
+            return httpError(res, 400, err.message);
+          }
+        }
+        if (rest[1] === 'stop' && method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          const stopped = sshRunner.stopJob(String(body.id || ''));
+          return sendJson(res, 200, { ok: true, stopped });
+        }
+      }
+    }
+
+    /* ---------------------- v2.2 Suite Endpoints ---------------------- */
+
+    if (resource === 'nodes' && rest[0] === 'check-google' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const nodeId = String(body.nodeId || '').trim();
+      const proxyPort = (engine.status === 'running' && engine.mixedPort && !engine.auth) ? engine.mixedPort : null;
+      const report = await checkGoogleAiAccess({
+        proxyPort,
+        timeoutMs: Math.min(12000, Math.max(2500, Number(body.timeoutMs) || 6500)),
+      });
+      const targetId = nodeId || (store.get().selected && !['auto', 'warp', 'warp2', 'tor', 'psiphon'].includes(store.get().selected) ? store.get().selected : '');
+      if (targetId && store.findNode(targetId)) {
+        store.update((s) => {
+          s.results[targetId] = {
+            ...(s.results[targetId] || {}),
+            googleCheck: {
+              verdict: report.verdict,
+              okCount: report.okCount,
+              total: report.total,
+              viaProxy: report.viaProxy,
+              summaryFa: report.summaryFa,
+              checkedAt: report.checkedAt,
+              results: report.results,
+            },
+          };
+        });
+      }
+      if (report.verdict === 'blocked_403' || report.verdict === 'geo_blocked' || report.verdict === 'captcha') {
+        pushNotification('بررسی گوگل/جمینای', report.summaryFa, 'warn');
+      }
+      broadcastState();
+      return sendJson(res, 200, { ...report, nodeId: targetId || null });
+    }
+
+    if (resource === 'npv') {
+      if (rest[0] === 'import' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const parsed = parseNapsternetContent(body.content || '', {
+            filename: String(body.filename || ''),
+            passphrase: String(body.passphrase || ''),
+          });
+          if (!parsed.ok) {
+            return sendJson(res, parsed.locked ? 422 : 400, parsed);
+          }
+          let added = 0;
+          let skipped = 0;
+          for (const rawNode of parsed.nodes) {
+            const addedRes = store.addNode(rawNode);
+            if (addedRes && addedRes.added) added += 1;
+            else skipped += 1;
+          }
+          store.save();
+          if (added > 0) {
+            pushNotification('ورود فایل NapsternetV', `${added} کانفیگ از فایل ${body.filename || parsed.format} اضافه شد.`, 'ok');
+          }
+          broadcastState();
+          return sendJson(res, 200, {
+            ok: true,
+            added,
+            skipped,
+            format: parsed.format,
+            decodedMethod: parsed.decodedMethod || 'direct',
+            decrypted: Boolean(parsed.decrypted),
+            state: publicState(),
+          });
+        } catch (err) {
+          return httpError(res, 400, err.message || 'خطا در رمزگشایی فایل NapsternetV');
+        }
+      }
+      if (rest[0] === 'export' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const format = ['npv', 'npvt', 'npvs'].includes(body.format) ? body.format : 'npvt';
+        const nodeIds = Array.isArray(body.nodeIds) && body.nodeIds.length ? new Set(body.nodeIds.map(String)) : null;
+        const nodes = (store.get().nodes || []).filter((n) => !nodeIds || nodeIds.has(n.id));
+        const out = exportToNapsternetFormat(nodes, { format, passphrase: String(body.passphrase || '') });
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+    }
+
+    if (resource === 'gfw') {
+      if (rest[0] === 'status' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, meta: (store.get().settings && store.get().settings.gfwRulesMeta) || null });
+      }
+      if (rest[0] === 'update' && method === 'POST') {
+        const out = await updateGfwRuleLists({ dataDir, maxPerList: 250 });
+        store.update((s) => {
+          s.rules = s.rules || {};
+          if (out.extracted.directDomains.length) {
+            s.rules.directDomains = Array.from(new Set([...(s.rules.directDomains || []), ...out.extracted.directDomains])).slice(0, 3000);
+          }
+          if (out.extracted.proxyDomains.length) {
+            s.rules.proxyDomains = Array.from(new Set([...(s.rules.proxyDomains || []), ...out.extracted.proxyDomains])).slice(0, 3000);
+          }
+          if (out.extracted.blockDomains.length) {
+            s.rules.blockDomains = Array.from(new Set([...(s.rules.blockDomains || []), ...out.extracted.blockDomains])).slice(0, 3000);
+          }
+          s.settings.gfwRulesMeta = out.meta;
+        });
+        pushNotification('آپدیت خودکار GFW', `${out.meta.okCount} از ${out.meta.total} لیست قوانین با موفقیت به‌روزرسانی شد.`, out.meta.okCount > 0 ? 'ok' : 'warn');
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, meta: out.meta, warning, state: publicState() });
+      }
+    }
+
+    if (resource === 'free' && rest[0] === 'youtube-preset' && method === 'POST') {
+      store.update((s) => {
+        s.rules = s.rules || {};
+        s.rules.proxyDomains = Array.from(new Set([...(s.rules.proxyDomains || []), ...YOUTUBE_GOOGLE_PRESET.proxyDomains])).slice(0, 3000);
+        s.settings.fragmentEnabled = true;
+        s.settings.fragmentPreset = YOUTUBE_GOOGLE_PRESET.fragmentPreset;
+        s.settings.recordFragment = true;
+        s.settings.dnsLeakProtection = true;
+        s.settings.splitDns = normalizeSplitDns(YOUTUBE_GOOGLE_PRESET.splitDns, s.settings.splitDns);
+      });
+      pushNotification('پروفایل یوتیوب و گوگل فعال شد', 'Fragment، Split-DNS و دامنه‌های بهینه YouTube/Gemini اعمال شدند.', 'ok');
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, preset: YOUTUBE_GOOGLE_PRESET, warning, state: publicState() });
+    }
+
+    if (resource === 'free' && rest[0] === 'catalog' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, items: BUILTIN_FREE_CATALOG });
+    }
+
+    if (resource === 'themes' && rest[0] === 'custom' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const action = String(body.action || 'save');
+      if (action === 'delete') {
+        const id = String(body.id || '').trim();
+        store.update((s) => {
+          s.settings.customThemes = (s.settings.customThemes || []).filter((t) => t.id !== id);
+          if (s.settings.theme && s.settings.theme.preset === `custom:${id}`) {
+            s.settings.theme.preset = 'midnight-teal';
+          }
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, customThemes: store.get().settings.customThemes, state: publicState() });
+      }
+      if (action === 'import') {
+        const incoming = Array.isArray(body.themes) ? body.themes : (body.theme ? [body.theme] : []);
+        if (!incoming.length) return httpError(res, 400, 'داده‌ای برای ورود تم یافت نشد');
+        const cleaned = incoming
+          .filter((t) => t && typeof t === 'object' && t.name)
+          .slice(0, 15)
+          .map((t) => ({
+            id: String(t.id || randomId('cth')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || randomId('cth'),
+            name: String(t.name).trim().slice(0, 48),
+            basePreset: String(t.basePreset || 'midnight-teal').slice(0, 32),
+            accent: /^#[0-9a-fA-F]{6}$/.test(String(t.accent || '')) ? t.accent : '#2dd4bf',
+            radius: ['sharp', 'balanced', 'soft'].includes(t.radius) ? t.radius : 'balanced',
+            fontScale: ['compact', 'normal', 'comfortable'].includes(t.fontScale) ? t.fontScale : 'normal',
+            surface: ['glass', 'solid', 'bordered', 'flat'].includes(t.surface) ? t.surface : 'glass',
+            density: ['compact', 'normal', 'spacious'].includes(t.density) ? t.density : 'normal',
+            bgFx: ['subtle', 'grid', 'aurora', 'none'].includes(t.bgFx) ? t.bgFx : 'subtle',
+            sidebar: ['dock', 'floating', 'minimal'].includes(t.sidebar) ? t.sidebar : 'dock',
+            createdAt: Date.now(),
+          }));
+        store.update((s) => {
+          const map = new Map((s.settings.customThemes || []).map((x) => [x.id, x]));
+          for (const c of cleaned) map.set(c.id, c);
+          s.settings.customThemes = Array.from(map.values()).slice(0, 25);
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, imported: cleaned.length, customThemes: store.get().settings.customThemes, state: publicState() });
+      }
+      // save
+      const name = String(body.name || '').trim().slice(0, 48);
+      if (!name) return httpError(res, 400, 'نام تم سفارشی الزامی است');
+      const curTh = (store.get().settings && store.get().settings.theme) || {};
+      const src = body.theme && typeof body.theme === 'object' ? body.theme : curTh;
+      const item = {
+        id: randomId('cth'),
+        name,
+        basePreset: String(src.basePreset || (String(src.preset || '').startsWith('custom:') ? 'midnight-teal' : (src.preset || 'midnight-teal'))).slice(0, 32),
+        accent: /^#[0-9a-fA-F]{6}$/.test(String(src.accent || '')) ? src.accent : '#2dd4bf',
+        radius: ['sharp', 'balanced', 'soft'].includes(src.radius) ? src.radius : 'balanced',
+        fontScale: ['compact', 'normal', 'comfortable'].includes(src.fontScale) ? src.fontScale : 'normal',
+        surface: ['glass', 'solid', 'bordered', 'flat'].includes(src.surface) ? src.surface : 'glass',
+        density: ['compact', 'normal', 'spacious'].includes(src.density) ? src.density : 'normal',
+        bgFx: ['subtle', 'grid', 'aurora', 'none'].includes(src.bgFx) ? src.bgFx : 'subtle',
+        sidebar: ['dock', 'floating', 'minimal'].includes(src.sidebar) ? src.sidebar : 'dock',
+        createdAt: Date.now(),
+      };
+      store.update((s) => {
+        s.settings.customThemes = [item, ...(s.settings.customThemes || [])].slice(0, 25);
+      });
+      broadcastState();
+      return sendJson(res, 200, { ok: true, theme: item, customThemes: store.get().settings.customThemes, state: publicState() });
+    }
+
+    if (resource === 'usage' && method === 'GET') {
+      return sendJson(res, 200, { ok: true, ...summarizeUsageReport(store.get().settings && store.get().settings.usageStats) });
+    }
+
+    if (resource === 'notifications') {
+      if (rest.length === 0 && method === 'GET') {
+        const list = (store.get().settings && store.get().settings.notifications) || [];
+        return sendJson(res, 200, { ok: true, items: list });
+      }
+      if (rest[0] === 'clear' && method === 'POST') {
+        store.update((s) => { s.settings.notifications = []; });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, items: [] });
+      }
+    }
+
+    if (resource === 'automation' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const action = String(body.action || 'save');
+      if (action === 'delete') {
+        const id = String(body.id || '');
+        store.update((s) => { s.settings.automationRules = (s.settings.automationRules || []).filter((r) => r.id !== id); });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, rules: store.get().settings.automationRules, state: publicState() });
+      }
+      if (action === 'toggle') {
+        const id = String(body.id || '');
+        store.update((s) => {
+          s.settings.automationRules = (s.settings.automationRules || []).map((r) => (r.id === id ? { ...r, enabled: body.enabled !== undefined ? Boolean(body.enabled) : !r.enabled } : r));
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, rules: store.get().settings.automationRules, state: publicState() });
+      }
+      if (action === 'evaluate') {
+        const ctx = detectNetworkContext();
+        const sig = String(body.networkSignature || ctx.interfaceName || ctx.networkKey || '');
+        const matched = evaluateAutomationRules(store.get().settings.automationRules || [], { networkSignature: sig });
+        return sendJson(res, 200, { ok: true, networkSignature: sig, matched });
+      }
+      const name = String(body.name || '').trim().slice(0, 64);
+      if (!name) return httpError(res, 400, 'نام پروفایل اتوماسیون الزامی است');
+      const rule = {
+        id: randomId('auto'),
+        name,
+        enabled: true,
+        triggerType: body.triggerType === 'network' ? 'network' : 'time',
+        startTime: String(body.startTime || '22:00').slice(0, 5),
+        endTime: String(body.endTime || '07:00').slice(0, 5),
+        networkMatch: String(body.networkMatch || '').trim().slice(0, 48),
+        actionType: ['theme', 'gaming', 'blackout', 'killswitch'].includes(body.actionType) ? body.actionType : 'theme',
+        actionValue: String(body.actionValue || 'stealth-oled').slice(0, 48),
+        createdAt: Date.now(),
+      };
+      store.update((s) => {
+        s.settings.automationRules = [rule, ...(s.settings.automationRules || [])].slice(0, 20);
+      });
+      broadcastState();
+      return sendJson(res, 200, { ok: true, rule, rules: store.get().settings.automationRules, state: publicState() });
+    }
+
+    if (resource === 'stability' && method === 'GET') {
+      const nodeId = url.searchParams.get('nodeId') || '';
+      const hist = (store.get().settings && store.get().settings.nodeHistory) || {};
+      if (nodeId) return sendJson(res, 200, { ok: true, nodeId, ...computeStabilityStats(hist[nodeId] || []) });
+      const summary = {};
+      for (const [id, arr] of Object.entries(hist)) summary[id] = computeStabilityStats(arr);
+      return sendJson(res, 200, { ok: true, summary });
     }
 
     httpError(res, 404, 'مسیر API پیدا نشد');
@@ -3105,6 +4786,29 @@ function createApp(options = {}) {
       return;
     }
 
+    if (pathname === '/mobile' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const st = store.get();
+      const reqHost = String(req.headers.host || '127.0.0.1').split(':')[0];
+      const activePort = engine.status === 'running' && engine.mixedPort ? engine.mixedPort : ((st.settings && st.settings.localPort) || 2080);
+      const lan = getLanInfo(activePort, Boolean(st.settings && st.settings.allowLan), { enabled: false });
+      const lanIp = (lan.ips && lan.ips[0] && lan.ips[0].ip) || reqHost || '127.0.0.1';
+      const companion = buildMobileCompanionData(store, {
+        lanIp,
+        webPort: port,
+        proxyPort: activePort,
+        allowLan: Boolean(st.settings && st.settings.allowLan),
+      });
+      const html = renderMobileHotspotHtml(companion);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': Buffer.byteLength(html),
+        'Cache-Control': 'no-store',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      res.end(html);
+      return;
+    }
+
     serveStatic(req, res, url);
   });
 
@@ -3116,6 +4820,12 @@ function createApp(options = {}) {
       } catch {
         // ignore recovery errors
       }
+    }
+    if (fs.existsSync(unblocker.backupFile)) {
+      try {
+        await unblocker.recoverFromCrash();
+        recoveredFromCrash = true;
+      } catch {}
     }
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -3145,6 +4855,8 @@ function createApp(options = {}) {
     clearInterval(failoverTimer);
     clearInterval(autoUpdateTimer);
     clearInterval(quarantineRecoveryTimer);
+    clearInterval(healthBenchmarkTimer);
+    clearInterval(freeHealthMonitorTimer);
     clearInterval(heartbeat);
     for (const timer of debounceTimers.values()) clearTimeout(timer);
     debounceTimers.clear();
@@ -3162,6 +4874,11 @@ function createApp(options = {}) {
       // ignore
     }
     try {
+      await unblocker.stop();
+    } catch {
+      // ignore
+    }
+    try {
       await tor.stop();
     } catch {
       // ignore
@@ -3174,7 +4891,7 @@ function createApp(options = {}) {
     await new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, engine, tor, sidecars, store, chaff, p2p, listen, close, publicState, get port() { return port; } };
+  return { server, engine, unblocker, tor, sidecars, store, chaff, p2p, listen, close, publicState, get port() { return port; } };
 }
 
 module.exports = { createApp };

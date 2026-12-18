@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { EventEmitter } = require('events');
 const { spawn, execFile } = require('child_process');
 
@@ -13,6 +14,7 @@ const { nodeKey } = require('./analyzer');
 const { buildNodeFromEditor } = require('./serializer');
 const {
   registerWarp,
+  buildWarpShareLink,
   scanWarpEndpoints,
   scanCleanCloudflareIps,
   CLOUDFLARE_CDN_IPS,
@@ -24,26 +26,63 @@ const {
 
 const PUBLIC_FREE_FEEDS = [
   {
-    id: 'barry-far',
-    nameFa: 'استخر عمومی V2Ray (Barry-Far)',
-    nameEn: 'Public V2Ray Pool (Barry-Far)',
+    id: 'barry-far-sub1',
+    nameFa: 'استخر عمومی V2Ray (Barry-Far Sub1)',
+    nameEn: 'Public V2Ray Pool (Barry-Far Sub1)',
     url: 'https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub1.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Sub1.txt',
+      'https://fastly.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Sub1.txt',
+    ],
+  },
+  {
+    id: 'barry-far-splitted',
+    nameFa: 'سرورهای VLESS عمومی (Barry-Far)',
+    nameEn: 'Public VLESS Pool (Barry-Far)',
+    url: 'https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Splitted-By-Protocol/vless.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Splitted-By-Protocol/vless.txt',
+    ],
   },
   {
     id: 'ebrasha',
     nameFa: 'سرورهای رایگان تست‌شده (Ebrasha)',
     nameEn: 'Tested Free Nodes (Ebrasha)',
     url: 'https://raw.githubusercontent.com/ebrasha/free-v2ray-public-list/main/all_extracted_configs.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/ebrasha/free-v2ray-public-list@main/all_extracted_configs.txt',
+    ],
+  },
+  {
+    id: 'epodonios',
+    nameFa: 'استخر ضدسانسور عمومی (Epodonios)',
+    nameEn: 'Anti-Censorship Pool (Epodonios)',
+    url: 'https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/Epodonios/v2ray-configs@main/All_Configs_Sub.txt',
+    ],
+  },
+  {
+    id: 'mahdibland',
+    nameFa: 'تجمیع سرورهای آزاد (Mahdibland)',
+    nameEn: 'Aggregated Free Pool (Mahdibland)',
+    url: 'https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/mahdibland/V2RayAggregator@master/Eternity',
+    ],
   },
   {
     id: 'yebekhe',
     nameFa: 'مخزن ضدسانسور عمومی (Yebekhe)',
     nameEn: 'Anti-Censorship Public Feed (Yebekhe)',
     url: 'https://raw.githubusercontent.com/yebekhe/TVC/main/subscriptions/xray/normal/mix',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/yebekhe/TVC@main/subscriptions/xray/normal/mix',
+    ],
   },
 ];
 
-function quickTcpProbe(host, port, timeoutMs = 2200) {
+function quickTcpProbe(host, port, timeoutMs = 2400) {
   return new Promise((resolve) => {
     const started = Date.now();
     const sock = new net.Socket();
@@ -66,53 +105,131 @@ function quickTcpProbe(host, port, timeoutMs = 2200) {
   });
 }
 
+function isUsableFreeCandidate(n) {
+  if (!n || !n.host || !n.port) return false;
+  const host = String(n.host).trim().toLowerCase();
+  const port = Number(n.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  if (host === '127.0.0.1' || host === '0.0.0.0' || host === 'localhost' || host.startsWith('192.168.') || host.startsWith('10.')) return false;
+  return true;
+}
+
+function shuffleSlice(arr, maxCount) {
+  const copy = arr.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, maxCount);
+}
+
+async function fetchWithMirrors(feed, fetcher) {
+  const urls = [feed.url, ...(Array.isArray(feed.mirrors) ? feed.mirrors : [])].filter(Boolean);
+  let lastErr = null;
+  for (const u of urls) {
+    try {
+      const text = await fetcher(u);
+      if (text && String(text).trim().length > 16) {
+        return { text, usedUrl: u };
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('fetch failed');
+}
+
 async function harvestFreeConfigs(store, {
   feeds = PUBLIC_FREE_FEEDS,
   limit = 10,
-  probeTimeoutMs = 2000,
+  probeTimeoutMs = 2600,
+  allowUnprobedFallback = false,
   fetchFn = null,
   probeFn = null,
 } = {}) {
   const fetcher = fetchFn || (async (url) => {
     const res = await fetch(url, {
       redirect: 'follow',
-      headers: { 'User-Agent': 'Sayeban/1.0' },
-      signal: AbortSignal.timeout(7000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 Sayeban/2.0',
+        Accept: 'text/plain, */*;q=0.8',
+      },
+      signal: AbortSignal.timeout(9000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
   const prober = probeFn || quickTcpProbe;
+  const maxAdd = Math.max(1, Math.min(25, Number(limit) || 10));
 
   const existingKeys = new Set((store.get().nodes || []).map((n) => n.key || nodeKey(n)));
-  const candidates = [];
+  const perFeedBuckets = [];
   const seenKeys = new Set();
   const feedResults = [];
+  let parsedTotal = 0;
 
   await Promise.all(feeds.map(async (f) => {
     try {
-      const text = await fetcher(f.url);
+      const { text, usedUrl } = await fetchWithMirrors(f, fetcher);
       const parsed = parseAnyContent(text);
-      let matched = 0;
-      for (const n of parsed.nodes || []) {
+      const rawNodes = (parsed.nodes || []).filter((n) => (fetchFn ? Boolean(n && n.host && n.port) : isUsableFreeCandidate(n)));
+      parsedTotal += rawNodes.length;
+      const bucket = [];
+      // Prefer fresh/diverse sample from the entire feed instead of only first 45 stale lines
+      const pool = rawNodes.length > 60 ? shuffleSlice(rawNodes, 60) : rawNodes;
+      for (const n of pool) {
         const k = nodeKey(n);
         if (existingKeys.has(k) || seenKeys.has(k)) continue;
         seenKeys.add(k);
-        candidates.push({ ...n, key: k, feedId: f.id });
-        matched += 1;
-        if (candidates.length >= 45) break;
+        bucket.push({ ...n, key: k, feedId: f.id });
+        if (bucket.length >= 24) break;
       }
-      feedResults.push({ id: f.id, ok: true, parsed: (parsed.nodes || []).length, matched });
+      if (bucket.length) perFeedBuckets.push(bucket);
+      feedResults.push({
+        id: f.id,
+        nameFa: f.nameFa || f.id,
+        nameEn: f.nameEn || f.id,
+        ok: true,
+        source: usedUrl,
+        parsed: rawNodes.length,
+        matched: bucket.length,
+      });
     } catch (err) {
-      feedResults.push({ id: f.id, ok: false, error: err && err.message ? err.message : 'fetch failed' });
+      feedResults.push({
+        id: f.id,
+        nameFa: f.nameFa || f.id,
+        nameEn: f.nameEn || f.id,
+        ok: false,
+        parsed: 0,
+        matched: 0,
+        error: err && err.message ? err.message : 'fetch failed',
+      });
     }
   }));
 
-  // Probe up to 36 unique candidates in batches of 8 for fast verification
-  const toProbe = candidates.slice(0, 36);
+  // Interleave round-robin across all working feeds so no single feed dominates
+  const candidates = [];
+  let idx = 0;
+  while (candidates.length < 72) {
+    let addedInRound = false;
+    for (const bucket of perFeedBuckets) {
+      if (idx < bucket.length) {
+        candidates.push(bucket[idx]);
+        addedInRound = true;
+        if (candidates.length >= 72) break;
+      }
+    }
+    if (!addedInRound) break;
+    idx += 1;
+  }
+
+  // Probe up to 60 candidates in batches of 12; stop early when we already have enough healthy nodes
+  const toProbe = candidates.slice(0, 60);
   const verified = [];
-  for (let i = 0; i < toProbe.length; i += 8) {
-    const batch = toProbe.slice(i, i + 8);
+  let probedCount = 0;
+  for (let i = 0; i < toProbe.length; i += 12) {
+    const batch = toProbe.slice(i, i + 12);
+    probedCount += batch.length;
     const resBatch = await Promise.all(batch.map(async (node) => {
       const r = await prober(node.host, node.port, probeTimeoutMs).catch(() => ({ ok: false, ms: null }));
       return { node, ok: Boolean(r && r.ok), ms: r ? r.ms : null };
@@ -120,33 +237,69 @@ async function harvestFreeConfigs(store, {
     for (const item of resBatch) {
       if (item.ok) verified.push(item);
     }
+    if (verified.length >= maxAdd * 2) break;
   }
 
   verified.sort((a, b) => (a.ms || 9999) - (b.ms || 9999));
-  const picked = verified.slice(0, Math.max(1, Math.min(25, Number(limit) || 10)));
+  let picked = verified.slice(0, maxAdd);
+  let usedUnprobedFallback = false;
+
+  if (!picked.length && allowUnprobedFallback && candidates.length) {
+    usedUnprobedFallback = true;
+    picked = candidates.slice(0, maxAdd).map((node) => ({ node, ok: false, ms: null }));
+  }
 
   const addedNodes = [];
   for (const item of picked) {
-    const cleanName = item.node.name && item.node.name.length > 2
-      ? item.node.name.slice(0, 64)
-      : `Free ${String(item.node.protocol || '').toUpperCase()} (${item.ms}ms)`;
+    const baseName = item.node.name && item.node.name.length > 2
+      ? item.node.name.slice(0, 56)
+      : `Free ${String(item.node.protocol || '').toUpperCase()}`;
+    const cleanName = item.ms != null
+      ? baseName
+      : `${baseName} [Untested]`;
     const added = store.addNode({ ...item.node, name: cleanName }, { subscriptionId: 'free-community' });
-    added.tags = Array.from(new Set([...(added.tags || []), 'free-auto']));
+    added.tags = Array.from(new Set([...(added.tags || []), usedUnprobedFallback ? 'free-untested' : 'free-auto']));
     const r = store.getResult(added.id);
-    r.tcp = item.ms;
-    r.tcpAt = Date.now();
+    if (item.ms != null) {
+      r.tcp = item.ms;
+      r.tcpAt = Date.now();
+    }
     addedNodes.push(added);
   }
   if (addedNodes.length) {
-    store.addEvent('free-harvest', `${addedNodes.length} سرور رایگان سالم یافت و اضافه شد`, { ok: true });
+    store.addEvent(
+      'free-harvest',
+      usedUnprobedFallback
+        ? `${addedNodes.length} سرور رایگان (تست‌نشده) از منابع عمومی اضافه شد`
+        : `${addedNodes.length} سرور رایگان سالم یافت و اضافه شد`,
+      { ok: true },
+    );
     store.save();
+  }
+
+  const okFeeds = feedResults.filter((f) => f.ok).length;
+  let hint = '';
+  if (!addedNodes.length) {
+    if (okFeeds === 0) {
+      hint = 'دسترسی به هیچ‌یک از منابع عمومی رایگان برقرار نشد. از Cloudflare WARP یا Tor داخلی استفاده کنید یا ابتدا به شبکه دیگری متصل شوید.';
+    } else if (parsedTotal === 0) {
+      hint = 'منابع باز شدند اما لینک معتبری استخراج نشد.';
+    } else {
+      hint = `${parsedTotal} کانفیگ از ${okFeeds} منبع یافت شد اما هیچ‌کدام در تست TCP مستقیم پاسخ ندادند. می‌توانید گزینه «افزودن بدون تست TCP» را بزنید یا از WARP/Tor استفاده کنید.`;
+    }
   }
 
   return {
     added: addedNodes.length,
     nodes: addedNodes,
-    probed: toProbe.length,
+    parsedTotal,
+    uniqueCandidates: candidates.length,
+    probed: probedCount,
     reachable: verified.length,
+    usedUnprobedFallback,
+    okFeeds,
+    totalFeeds: feeds.length,
+    hint,
     feedResults,
   };
 }
@@ -242,6 +395,19 @@ function generateCloudflareWorkerBundle({ workerHost = '', uuid = '', cleanIp = 
     shareLink = nodeBuilt.raw;
   }
 
+  const stepsFa = [
+    '۱) وارد dash.cloudflare.com شوید (اکانت رایگان کافی است) و از منو Workers & Pages > Create > Create Worker را بزنید.',
+    '۲) نامی دلخواه انتخاب کرده و روی Deploy بزنید، سپس دکمه Edit code را بزنید.',
+    '۳) تمام کد پیش‌فرض داخل ادیتور را پاک کنید، کد تولیدشده زیر را جای‌گذاری (Paste) کنید و دوباره Deploy را بزنید.',
+    '۴) دامنه ساخته‌شده (مثلاً my-vpn.name.workers.dev) را در کادر بالا وارد کنید و دکمه «تولید کد و افزودن به برنامه» را بزنید.',
+  ];
+  const stepsEn = [
+    '1) Sign in to dash.cloudflare.com (free plan works) -> Workers & Pages -> Create -> Create Worker.',
+    '2) Deploy the starter worker, then click Edit code.',
+    '3) Delete all starter boilerplate code, paste the generated JavaScript code below, and click Deploy.',
+    '4) Paste your *.workers.dev hostname above and click Generate Script & Import Node.',
+  ];
+
   return {
     provider: 'cloudflare',
     uuid: finalUuid,
@@ -251,6 +417,10 @@ function generateCloudflareWorkerBundle({ workerHost = '', uuid = '', cleanIp = 
     workerScript,
     shareLink,
     node: nodeBuilt,
+    guideFa: stepsFa.join(' '),
+    guideEn: stepsEn.join(' '),
+    stepsFa,
+    stepsEn,
   };
 }
 
@@ -358,6 +528,29 @@ function generateCloudServerlessBundle({ provider = 'cloudflare', workerHost = '
     shareLink = nodeBuilt.raw;
   }
 
+  const stepsFa = prov === 'deno'
+    ? [
+        '۱) وارد dash.deno.com شوید و یک Playground رایگان بسازید.',
+        '۲) کد TypeScript زیر (main.ts) را جای‌گذاری و Save & Deploy کنید.',
+        '۳) دامنه *.deno.dev را بالا وارد کرده و دکمه افزودن را بزنید.',
+      ]
+    : [
+        '۱) در huggingface.co/spaces یک Space جدید با SDK از نوع Docker (Blank) بسازید.',
+        '۲) یک فایل به نام Dockerfile بسازید و کد زیر را داخل آن قرار دهید تا بیلد شود.',
+        '۳) دامنه *.hf.space خود را بالا وارد کرده و دکمه افزودن را بزنید.',
+      ];
+  const stepsEn = prov === 'deno'
+    ? [
+        '1) Open dash.deno.com and create a free Playground.',
+        '2) Paste the main.ts code below and click Save & Deploy.',
+        '3) Enter your *.deno.dev hostname above and click Generate & Import.',
+      ]
+    : [
+        '1) Create a Blank Docker Space on huggingface.co/spaces.',
+        '2) Add a Dockerfile with the snippet below and wait for the container to run.',
+        '3) Enter your *.hf.space domain above and click Generate & Import.',
+      ];
+
   return {
     provider: prov,
     uuid: finalUuid,
@@ -369,6 +562,8 @@ function generateCloudServerlessBundle({ provider = 'cloudflare', workerHost = '
     node: nodeBuilt,
     guideFa,
     guideEn,
+    stepsFa,
+    stepsEn,
   };
 }
 
@@ -415,15 +610,41 @@ function parseVpnGateCsv(csvText) {
   return relays;
 }
 
+function sanitizeOvpnConfig(rawConfig) {
+  const blockedPrefixes = /^(script-security|up|down|route-up|route-pre-down|ipchange|client-connect|client-disconnect|plugin|tls-verify|auth-user-pass-verify|learn-address|setenv|setenv-safe|log|log-append|writepid|management|chroot|user|group)\b/i;
+  const lines = String(rawConfig || '').split(/\r?\n/);
+  const cleaned = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (blockedPrefixes.test(trimmed)) continue;
+    cleaned.push(line);
+  }
+  return cleaned.join('\n').trim() + '\n';
+}
+
 async function fetchVpnGateRelays({
   limit = 12,
   probeTcp = true,
+  dataDir = '',
   fetchFn = null,
   probeFn = quickTcpProbe,
 } = {}) {
-  const urls = ['https://www.vpngate.net/api/iphone/', 'http://www.vpngate.net/api/iphone/'];
+  const urls = [
+    'https://www.vpngate.net/api/iphone/',
+    'https://vpngate.net/api/iphone/',
+    'http://www.vpngate.net/api/iphone/',
+    'https://www.vpngate.net/api/iphone/?retry=1',
+  ];
+  const cacheFile = dataDir ? path.join(dataDir, 'vpngate-cache.json') : '';
   const fetcher = fetchFn || (async (u) => {
-    const res = await fetch(u, { redirect: 'follow', headers: { 'User-Agent': 'Sayeban/1.0' }, signal: AbortSignal.timeout(10000) });
+    const res = await fetch(u, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sayeban/2.0',
+        Accept: 'text/plain, text/csv, */*;q=0.8',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
@@ -434,7 +655,7 @@ async function fetchVpnGateRelays({
   for (const u of urls) {
     try {
       const txt = await fetcher(u);
-      if (txt && txt.includes(',')) {
+      if (txt && txt.includes(',') && /vpn/i.test(txt)) {
         csv = txt;
         usedUrl = u;
         break;
@@ -443,9 +664,40 @@ async function fetchVpnGateRelays({
       lastErr = err;
     }
   }
-  if (!csv) throw new Error(`دریافت فهرست VPNGate ناموفق بود: ${lastErr ? lastErr.message : 'network error'}`);
 
-  const parsed = parseVpnGateCsv(csv);
+  let parsed = [];
+  let cached = false;
+  let cachedAt = null;
+  let warning = null;
+
+  if (csv) {
+    parsed = parseVpnGateCsv(csv);
+    if (parsed.length && cacheFile) {
+      try {
+        ensureDir(path.dirname(cacheFile));
+        fs.writeFileSync(cacheFile, JSON.stringify({ savedAt: Date.now(), source: usedUrl, relays: parsed.slice(0, 40) }), 'utf8');
+      } catch {}
+    }
+  }
+
+  // Fallback to disk cache if live VPNGate returned 502 / timeout / blocked
+  if (!parsed.length && cacheFile && fs.existsSync(cacheFile)) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (saved && Array.isArray(saved.relays) && saved.relays.length) {
+        parsed = saved.relays;
+        usedUrl = `${saved.source || 'vpngate'} (cache)`;
+        cached = true;
+        cachedAt = saved.savedAt || null;
+        warning = `سرور زنده VPNGate در دسترس نبود (${lastErr ? lastErr.message : '502'})؛ آخرین فهرست ذخیره‌شده نمایش داده شد.`;
+      }
+    } catch {}
+  }
+
+  if (!parsed.length) {
+    throw new Error(`دریافت فهرست VPNGate ناموفق بود (${lastErr ? lastErr.message : 'network error'}). ممکن است سرور VPNGate موقتاً خطای 502 داشته باشد یا فیلتر شده باشد؛ کمی بعد دوباره تلاش کنید.`);
+  }
+
   parsed.sort((a, b) => (b.score || 0) - (a.score || 0));
   const candidates = parsed.slice(0, Math.min(parsed.length, 24));
 
@@ -470,8 +722,524 @@ async function fetchVpnGateRelays({
 
   return {
     source: usedUrl,
+    cached,
+    cachedAt,
+    warning,
     totalParsed: parsed.length,
     relays: enriched.slice(0, Math.max(1, Math.min(30, Number(limit) || 12))),
+  };
+}
+
+const PSIPHON_COUNTRIES = [
+  { code: '', nameFa: 'خودکار (انتخاب هوشمند سایفون)', nameEn: 'Auto (Best Available)', probeHost: '1.1.1.1' },
+  { code: 'DE', nameFa: 'آلمان', nameEn: 'Germany', probeHost: 'dns.quad9.net' },
+  { code: 'NL', nameFa: 'هلند', nameEn: 'Netherlands', probeHost: 'ams-ix.net' },
+  { code: 'GB', nameFa: 'بریتانیا (انگلستان)', nameEn: 'United Kingdom', probeHost: 'www.bbc.co.uk' },
+  { code: 'US', nameFa: 'ایالات متحده آمریکا', nameEn: 'United States', probeHost: '1.1.1.1' },
+  { code: 'CA', nameFa: 'کانادا', nameEn: 'Canada', probeHost: 'www.canada.ca' },
+  { code: 'FR', nameFa: 'فرانسه', nameEn: 'France', probeHost: 'www.ovhcloud.com' },
+  { code: 'CH', nameFa: 'سوئیس', nameEn: 'Switzerland', probeHost: 'dns.quad9.net' },
+  { code: 'SE', nameFa: 'سوئد', nameEn: 'Sweden', probeHost: 'www.netnod.se' },
+  { code: 'NO', nameFa: 'نروژ', nameEn: 'Norway', probeHost: 'www.norsk-tipping.no' },
+  { code: 'FI', nameFa: 'فنلاند', nameEn: 'Finland', probeHost: 'www.helsinki.fi' },
+  { code: 'DK', nameFa: 'دانمارک', nameEn: 'Denmark', probeHost: 'www.dtu.dk' },
+  { code: 'AT', nameFa: 'اتریش', nameEn: 'Austria', probeHost: 'www.univie.ac.at' },
+  { code: 'BE', nameFa: 'بلژیک', nameEn: 'Belgium', probeHost: 'www.belnet.be' },
+  { code: 'IT', nameFa: 'ایتالیا', nameEn: 'Italy', probeHost: 'www.mix-it.net' },
+  { code: 'ES', nameFa: 'اسپانیا', nameEn: 'Spain', probeHost: 'www.espanix.net' },
+  { code: 'PL', nameFa: 'لهستان', nameEn: 'Poland', probeHost: 'www.home.pl' },
+  { code: 'CZ', nameFa: 'جمهوری چک', nameEn: 'Czech Republic', probeHost: 'www.nix.cz' },
+  { code: 'RO', nameFa: 'رومانی', nameEn: 'Romania', probeHost: 'www.ronix.ro' },
+  { code: 'BG', nameFa: 'بلغارستان', nameEn: 'Bulgaria', probeHost: 'www.bix.bg' },
+  { code: 'HU', nameFa: 'مجارستان', nameEn: 'Hungary', probeHost: 'www.bix.hu' },
+  { code: 'IE', nameFa: 'ایرلند', nameEn: 'Ireland', probeHost: 'www.inex.ie' },
+  { code: 'EE', nameFa: 'استونی', nameEn: 'Estonia', probeHost: 'www.ut.ee' },
+  { code: 'LV', nameFa: 'لتونی', nameEn: 'Latvia', probeHost: 'www.lu.lv' },
+  { code: 'RS', nameFa: 'صربستان', nameEn: 'Serbia', probeHost: 'www.sox.rs' },
+  { code: 'SK', nameFa: 'اسلواکی', nameEn: 'Slovakia', probeHost: 'www.six.sk' },
+  { code: 'SG', nameFa: 'سنگاپور', nameEn: 'Singapore', probeHost: 'www.sgix.sg' },
+  { code: 'JP', nameFa: 'ژاپن', nameEn: 'Japan', probeHost: 'www.jpix.ad.jp' },
+  { code: 'IN', nameFa: 'هند', nameEn: 'India', probeHost: 'www.nixi.in' },
+];
+
+const PUBLIC_PROXY_FEEDS = [
+  {
+    id: 'proxifly-socks5',
+    type: 'socks5',
+    nameFa: 'استخر SOCKS5 عمومی (Proxifly)',
+    nameEn: 'Public SOCKS5 Pool (Proxifly)',
+    url: 'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
+    ],
+  },
+  {
+    id: 'speedx-socks5',
+    type: 'socks5',
+    nameFa: 'استخر SOCKS5 عمومی (TheSpeedX)',
+    nameEn: 'Public SOCKS5 Pool (TheSpeedX)',
+    url: 'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/socks5.txt',
+    ],
+  },
+  {
+    id: 'monosans-socks5',
+    type: 'socks5',
+    nameFa: 'استخر SOCKS5 تست‌شده (Monosans)',
+    nameEn: 'Tested SOCKS5 Pool (Monosans)',
+    url: 'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/socks5.txt',
+    ],
+  },
+  {
+    id: 'proxifly-http',
+    type: 'http',
+    nameFa: 'استخر HTTP عمومی (Proxifly)',
+    nameEn: 'Public HTTP Proxy Pool (Proxifly)',
+    url: 'https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt',
+    ],
+  },
+  {
+    id: 'speedx-http',
+    type: 'http',
+    nameFa: 'استخر HTTP عمومی (TheSpeedX)',
+    nameEn: 'Public HTTP Proxy Pool (TheSpeedX)',
+    url: 'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/http.txt',
+    ],
+  },
+];
+
+function parseProxyListText(text, defaultProto = 'socks5') {
+  const out = [];
+  const lines = String(text || '').split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    let proto = defaultProto === 'http' ? 'http' : 'socks';
+    let hostPort = line;
+    const mScheme = line.match(/^(socks5|socks4|socks|https?|http):\/\/(.+)$/i);
+    if (mScheme) {
+      proto = /^http/i.test(mScheme[1]) ? 'http' : 'socks';
+      hostPort = mScheme[2].split('/')[0];
+    }
+    const m = hostPort.match(/^([a-zA-Z0-9.-]+):(\d{1,5})$/);
+    if (!m) continue;
+    const host = m[1];
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+    out.push({ proto, host, port });
+  }
+  return out;
+}
+
+async function harvestFreeProxies(store, {
+  type = 'all',
+  limit = 10,
+  fetchFn = null,
+  probeFn = quickTcpProbe,
+  allowUnprobedFallback = false,
+} = {}) {
+  const targetFeeds = PUBLIC_PROXY_FEEDS.filter((f) => type === 'all' || f.type === type);
+  const fetcher = fetchFn || (async (url) => {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mozilla/5.0 Sayeban/2.1' },
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  });
+
+  const existingKeys = new Set((store.get().nodes || []).map((n) => `${n.protocol}:${n.host}:${n.port}`));
+  const candidates = [];
+  const seenCand = new Set();
+  const feedResults = [];
+
+  for (const feed of targetFeeds) {
+    const urls = [feed.url, ...(feed.mirrors || [])];
+    let text = '';
+    let usedSource = feed.url;
+    let lastErr = null;
+    for (const u of urls) {
+      try {
+        const body = await fetcher(u);
+        if (body && body.length > 10) {
+          text = body;
+          usedSource = u;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!text) {
+      feedResults.push({ id: feed.id, nameFa: feed.nameFa, nameEn: feed.nameEn, ok: false, parsed: 0, error: lastErr ? lastErr.message : 'fetch failed' });
+      continue;
+    }
+    const parsed = parseProxyListText(text, feed.type);
+    const filtered = parsed.filter((c) => {
+      if (!fetchFn) {
+        const h = c.host.toLowerCase();
+        if (h === '127.0.0.1' || h === '0.0.0.0' || h === 'localhost' || h.startsWith('192.168.') || h.startsWith('10.')) return false;
+      }
+      const key = `${c.proto}:${c.host}:${c.port}`;
+      if (existingKeys.has(key) || seenCand.has(key)) return false;
+      seenCand.add(key);
+      return true;
+    });
+    feedResults.push({ id: feed.id, nameFa: feed.nameFa, nameEn: feed.nameEn, ok: true, parsed: filtered.length, source: usedSource });
+    candidates.push(...shuffleSlice(filtered, 36));
+  }
+
+  const okFeeds = feedResults.filter((f) => f.ok).length;
+  const maxAdd = Math.max(1, Math.min(30, Number(limit) || 10));
+  const toProbe = shuffleSlice(candidates, Math.min(candidates.length, 48));
+  const healthy = [];
+  let probedCount = 0;
+
+  if (!allowUnprobedFallback) {
+    for (let i = 0; i < toProbe.length; i += 8) {
+      const batch = toProbe.slice(i, i + 8);
+      const res = await Promise.all(batch.map(async (c) => {
+        const pr = await probeFn(c.host, c.port, 1700).catch(() => ({ ok: false, ms: null }));
+        return { ...c, ok: Boolean(pr && pr.ok), ms: pr && pr.ms != null ? pr.ms : null };
+      }));
+      probedCount += batch.length;
+      for (const r of res) {
+        if (r.ok) healthy.push(r);
+      }
+      if (healthy.length >= maxAdd) break;
+    }
+  }
+
+  healthy.sort((a, b) => (a.ms || 9999) - (b.ms || 9999));
+  const picked = allowUnprobedFallback
+    ? toProbe.slice(0, maxAdd).map((c) => ({ ...c, ok: false, ms: null }))
+    : healthy.slice(0, maxAdd);
+
+  let added = 0;
+  for (const item of picked) {
+    const label = item.proto === 'http' ? 'HTTP' : 'SOCKS5';
+    const outbound = item.proto === 'http'
+      ? { type: 'http', tag: 'proxy', server: item.host, server_port: item.port }
+      : { type: 'socks', tag: 'proxy', server: item.host, server_port: item.port, version: '5' };
+    const node = store.addNode({
+      name: `Free ${label} ${item.host}:${item.port}`,
+      protocol: item.proto,
+      host: item.host,
+      port: item.port,
+      outbound,
+      raw: `${item.proto}://${item.host}:${item.port}`,
+      tags: allowUnprobedFallback ? ['free-proxy', 'free-untested'] : ['free-proxy', 'free-auto'],
+    }, { subscriptionId: 'free-proxies' });
+    if (node && item.ms != null) {
+      const r = store.getResult(node.id);
+      r.tcp = item.ms;
+      r.tcpAt = Date.now();
+    }
+    if (node) added++;
+  }
+  if (added > 0) {
+    store.addEvent('free-proxies', `${added} پروکسی رایگان (${type.toUpperCase()}) اضافه شد`, { ok: true });
+    store.save();
+  }
+
+  let hint = null;
+  if (!added) {
+    if (!okFeeds) hint = 'دسترسی به لیست‌های پروکسی عمومی برقرار نشد؛ شبکه یا دسترسی اینترنت را بررسی کنید.';
+    else if (!candidates.length) hint = 'تمام پروکسی‌های جدید لیست قبلاً در برنامه اضافه شده‌اند.';
+    else hint = 'پروکسی‌های بررسی‌شده به تست TCP پاسخ ندادند. می‌توانید گزینه «افزودن بدون تست TCP» را بزنید یا بعداً دوباره تلاش کنید.';
+  }
+
+  return {
+    ok: true,
+    type,
+    okFeeds,
+    totalFeeds: targetFeeds.length,
+    parsedTotal: candidates.length,
+    probed: probedCount,
+    reachable: healthy.length,
+    added,
+    unprobed: Boolean(allowUnprobedFallback),
+    feedResults,
+    hint,
+  };
+}
+
+function isAutoManagedFreeNode(n) {
+  if (!n) return false;
+  if (n.subscriptionId === 'free-auto' || n.subscriptionId === 'free-proxies' || n.subscriptionId === 'vpngate') return true;
+  const tags = Array.isArray(n.tags) ? n.tags : [];
+  return tags.some((tg) => ['free-auto', 'free-untested', 'free-proxy', 'vpngate'].includes(tg));
+}
+
+async function runFreeHealthSweep(store, {
+  action = 'quarantine',
+  probeFn = quickTcpProbe,
+  timeoutMs = 1900,
+} = {}) {
+  const mode = action === 'delete' ? 'delete' : 'quarantine';
+  const st = store.get();
+  const activeId = st.selected;
+  const targets = (st.nodes || []).filter((n) => isAutoManagedFreeNode(n) && !n.pinned && n.id !== activeId);
+
+  let healthy = 0;
+  let dead = 0;
+  let quarantined = 0;
+  let removed = 0;
+  const deadIds = [];
+  const healthyUpdates = [];
+
+  for (let i = 0; i < targets.length; i += 6) {
+    const batch = targets.slice(i, i + 6);
+    const res = await Promise.all(batch.map(async (n) => {
+      const pr = await probeFn(n.host, n.port, timeoutMs).catch(() => ({ ok: false, ms: null }));
+      return { node: n, ok: Boolean(pr && pr.ok), ms: pr && pr.ms != null ? pr.ms : null };
+    }));
+    for (const item of res) {
+      if (item.ok) {
+        healthy++;
+        healthyUpdates.push(item);
+      } else {
+        dead++;
+        deadIds.push(item.node.id);
+      }
+    }
+  }
+
+  const now = Date.now();
+  store.update((s) => {
+    for (const h of healthyUpdates) {
+      const r = store.getResult(h.node.id);
+      r.tcp = h.ms;
+      r.tcpAt = now;
+      if (h.node.tags && h.node.tags.includes('free-untested')) {
+        const target = (s.nodes || []).find((x) => x.id === h.node.id);
+        if (target) target.tags = target.tags.filter((tg) => tg !== 'free-untested');
+      }
+      if (r.quarantineUntil && r.quarantineUntil > now) r.quarantineUntil = 0;
+      if (r.consecutiveFails) r.consecutiveFails = 0;
+    }
+
+    if (mode === 'delete' && deadIds.length) {
+      const deadSet = new Set(deadIds);
+      const before = (s.nodes || []).length;
+      s.nodes = (s.nodes || []).filter((n) => !deadSet.has(n.id));
+      removed = before - s.nodes.length;
+      for (const id of deadIds) delete s.results[id];
+    } else if (deadIds.length) {
+      const until = now + 6 * 60 * 60 * 1000;
+      for (const id of deadIds) {
+        const r = store.getResult(id);
+        r.tcp = null;
+        r.tcpAt = now;
+        r.quarantineUntil = until;
+        r.consecutiveFails = (r.consecutiveFails || 0) + 1;
+        quarantined++;
+      }
+    }
+
+    const summary = {
+      checked: targets.length,
+      healthy,
+      dead,
+      quarantined,
+      removed,
+      action: mode,
+      at: now,
+    };
+    s.settings.freeHealthMonitor = {
+      ...(s.settings.freeHealthMonitor || { enabled: false, intervalMinutes: 180, action: mode }),
+      lastRunAt: now,
+      lastSummary: summary,
+    };
+  });
+
+  const summary = store.get().settings.freeHealthMonitor.lastSummary;
+  if (targets.length > 0) {
+    store.addEvent(
+      'free-health',
+      `پایش سلامت سرورهای رایگان: ${healthy} سالم · ${dead} ناسالم (${mode === 'delete' ? `${removed} حذف شد` : `${quarantined} قرنطینه شد`})`,
+      { ok: true },
+    );
+  }
+  store.save();
+  return { ok: true, ...summary };
+}
+
+function probeHttp204ViaSocks5(socksPort, host = 'cp.cloudflare.com', port = 80, reqPath = '/generate_204', timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const sock = net.connect(socksPort, '127.0.0.1');
+    let stage = 'greeting';
+    let buf = Buffer.alloc(0);
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch {}
+      resolve({ ok, ms: ok ? Date.now() - started : null });
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once('timeout', () => finish(false));
+    sock.once('error', () => finish(false));
+    sock.once('connect', () => {
+      sock.write(Buffer.from([0x05, 0x01, 0x00]));
+    });
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (stage === 'greeting' && buf.length >= 2) {
+        if (buf[0] !== 0x05 || buf[1] !== 0x00) return finish(false);
+        buf = buf.subarray(2);
+        stage = 'connect';
+        const hBuf = Buffer.from(host, 'ascii');
+        const req = Buffer.concat([
+          Buffer.from([0x05, 0x01, 0x00, 0x03, hBuf.length]),
+          hBuf,
+          Buffer.from([(port >> 8) & 0xff, port & 0xff]),
+        ]);
+        sock.write(req);
+      } else if (stage === 'connect' && buf.length >= 4) {
+        if (buf[0] !== 0x05 || buf[1] !== 0x00) return finish(false);
+        stage = 'http';
+        buf = Buffer.alloc(0);
+        sock.write(`GET ${reqPath} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      } else if (stage === 'http') {
+        const str = buf.toString('ascii');
+        if (/^HTTP\/1\.[01]\s+(204|200|301|302)\b/.test(str)) {
+          return finish(true);
+        }
+        if (str.length > 64) finish(false);
+      }
+    });
+  });
+}
+
+async function testSinglePsiphonCountry({ psiphonBin, dataDir, code, timeoutMs = 18000 }) {
+  const socksPort = await findFreeLocalPort();
+  const tmpDir = fs.mkdtempSync(path.join(dataDir || require('os').tmpdir(), `psi-test-${code || 'auto'}-`));
+  const cfgPath = path.join(tmpDir, 'psiphon.config');
+  let child = null;
+  try {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      ClientPlatform: 'Linux_Sayeban',
+      ClientVersion: '1',
+      LocalSocksProxyPort: socksPort,
+      EgressRegion: code || undefined,
+      PropagationChannelId: 'FFFFFFFFFFFFFFFF',
+      SponsorId: 'FFFFFFFFFFFFFFFF',
+    }, null, 2), 'utf8');
+
+    child = spawn(psiphonBin, ['-config', cfgPath, '-dataRootDirectory', tmpDir], {
+      cwd: tmpDir,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) break;
+      const pr = await probeHttp204ViaSocks5(socksPort, 'cp.cloudflare.com', 80, '/generate_204', 2600).catch(() => ({ ok: false, ms: null }));
+      if (pr.ok) return { ok: true, ms: pr.ms, realTunnel: true };
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    return { ok: false, ms: null, realTunnel: true };
+  } catch {
+    return { ok: false, ms: null, realTunnel: true };
+  } finally {
+    if (child && child.exitCode === null) {
+      try { child.kill('SIGTERM'); } catch {}
+    }
+    setTimeout(() => {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    }, 300).unref?.();
+  }
+}
+
+async function recommendPsiphonCountries({
+  probeFn = quickTcpProbe,
+  timeoutMs = 1800,
+  realTunnel = false,
+  psiphonBin = null,
+  dataDir = null,
+  codes = null,
+} = {}) {
+  const allCandidates = PSIPHON_COUNTRIES.filter((c) => c.code);
+  const selectedCodes = Array.isArray(codes) && codes.length
+    ? allCandidates.filter((c) => codes.includes(c.code))
+    : allCandidates;
+
+  // Real isolated Psiphon tunnel test mode (only when binary exists & requested)
+  if (realTunnel && psiphonBin && fs.existsSync(psiphonBin)) {
+    const subset = selectedCodes.slice(0, 5);
+    const results = [];
+    for (const c of subset) {
+      const r = await testSinglePsiphonCountry({
+        psiphonBin,
+        dataDir,
+        code: c.code,
+        timeoutMs: Math.max(8000, Math.min(25000, Number(timeoutMs) || 18000)),
+      });
+      results.push({
+        code: c.code,
+        nameFa: c.nameFa,
+        nameEn: c.nameEn,
+        ok: r.ok,
+        ms: r.ms,
+        realTunnel: true,
+      });
+    }
+    results.sort((a, b) => {
+      if (a.ok !== b.ok) return a.ok ? -1 : 1;
+      if (a.ms != null && b.ms != null) return a.ms - b.ms;
+      return a.code.localeCompare(b.code);
+    });
+    const reachable = results.filter((r) => r.ok);
+    return {
+      ok: true,
+      probeType: 'psiphon-real-tunnel',
+      fallbackNotice: null,
+      recommended: reachable[0] || null,
+      results,
+      testedAt: Date.now(),
+    };
+  }
+
+  const results = [];
+  for (let i = 0; i < selectedCodes.length; i += 8) {
+    const batch = selectedCodes.slice(i, i + 8);
+    const res = await Promise.all(batch.map(async (c) => {
+      const p = await probeFn(c.probeHost, 443, timeoutMs).catch(() => ({ ok: false, ms: null }));
+      return {
+        code: c.code,
+        nameFa: c.nameFa,
+        nameEn: c.nameEn,
+        ok: Boolean(p && p.ok),
+        ms: p && p.ok ? p.ms : null,
+        realTunnel: false,
+      };
+    }));
+    results.push(...res);
+  }
+  results.sort((a, b) => {
+    if (a.ok !== b.ok) return a.ok ? -1 : 1;
+    if (a.ms != null && b.ms != null) return a.ms - b.ms;
+    return a.code.localeCompare(b.code);
+  });
+  const reachable = results.filter((r) => r.ok);
+  return {
+    ok: true,
+    probeType: 'regional-tcp-443',
+    fallbackNotice: realTunnel ? 'باینری psiphon-tunnel-core نصب نیست؛ تست جایگزین روی نقاط مرجع TCP انجام شد.' : null,
+    recommended: reachable[0] || null,
+    results,
+    testedAt: Date.now(),
   };
 }
 
@@ -547,7 +1315,14 @@ class FreeSidecarManager extends EventEmitter {
     this.dnstt = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.i2p = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.icmp = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
+    this.openvpn = { status: 'stopped', name: null, pid: null, error: null, child: null };
     this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: null, child: null };
+  }
+
+  openvpnBin() {
+    return process.env.OPENVPN_BIN && fs.existsSync(process.env.OPENVPN_BIN)
+      ? process.env.OPENVPN_BIN
+      : findSidecarBinary(['openvpn']);
   }
 
   psiphonBin() {
@@ -591,6 +1366,7 @@ class FreeSidecarManager extends EventEmitter {
     const dBin = this.dnsttBin();
     const i2Bin = this.i2pBin();
     const icBin = this.icmpBin();
+    const ovBin = this.openvpnBin();
     const cfBin = this.cloudflaredBin();
     const boreB = this.boreBin();
     return {
@@ -626,6 +1402,14 @@ class FreeSidecarManager extends EventEmitter {
         binaryPath: icBin,
         guideUrl: 'https://github.com/lnslbrty/ptunnel-ng/releases',
       },
+      openvpn: {
+        status: this.openvpn.status,
+        name: this.openvpn.name,
+        error: this.openvpn.error,
+        binaryExists: Boolean(ovBin),
+        binaryPath: ovBin,
+        guideUrl: 'https://openvpn.net/community-downloads/',
+      },
       relay: {
         status: this.relay.status,
         method: this.relay.method,
@@ -636,6 +1420,35 @@ class FreeSidecarManager extends EventEmitter {
         boreExists: Boolean(boreB),
       },
     };
+  }
+
+  async startOpenVpn({ ovpnConfig = '', name = 'VPNGate' } = {}) {
+    if (this.openvpn.status === 'running') {
+      await this.stopSidecar('openvpn');
+    }
+    const bin = this.openvpnBin();
+    if (!bin) {
+      throw new Error('برنامه OpenVPN روی این سیستم نصب نیست. فایل openvpn را نصب کنید یا فایل .ovpn را از دکمه دانلود ذخیره و با OpenVPN Connect باز کنید.');
+    }
+    const safeCfg = sanitizeOvpnConfig(ovpnConfig);
+    if (!safeCfg.includes('remote ')) {
+      throw new Error('فایل پیکربندی OpenVPN نامعتبر است.');
+    }
+    const workDir = ensureDir(path.join(this.dataDir, 'openvpn'));
+    const cfgPath = path.join(workDir, 'active.ovpn');
+    fs.writeFileSync(cfgPath, safeCfg, { encoding: 'utf8', mode: 0o600 });
+    const child = spawn(bin, ['--config', cfgPath, '--script-security', '0', '--connect-retry-max', '2'], {
+      cwd: workDir,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    this.openvpn = { status: 'running', name: String(name || 'VPNGate').slice(0, 64), pid: child.pid || null, error: null, child };
+    child.once('exit', (code) => {
+      this.openvpn = { status: code === 0 ? 'stopped' : 'error', name: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+      this.emit('state', this.statusInfo());
+    });
+    this.emit('state', this.statusInfo());
+    return this.statusInfo().openvpn;
   }
 
   async startPsiphon(cfg = {}) {
@@ -790,7 +1603,7 @@ class FreeSidecarManager extends EventEmitter {
   }
 
   async stopSidecar(kind) {
-    const slot = ['dnstt', 'i2p', 'icmp', 'relay'].includes(kind) ? this[kind] : this.psiphon;
+    const slot = ['dnstt', 'i2p', 'icmp', 'openvpn', 'relay'].includes(kind) ? this[kind] : this.psiphon;
     const child = slot.child;
     if (child && child.exitCode === null) {
       try { child.kill('SIGTERM'); } catch {}
@@ -799,6 +1612,8 @@ class FreeSidecarManager extends EventEmitter {
     }
     if (kind === 'relay') {
       this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: null, child: null };
+    } else if (kind === 'openvpn') {
+      this.openvpn = { status: 'stopped', name: null, pid: null, error: null, child: null };
     } else if (['dnstt', 'i2p', 'icmp'].includes(kind)) {
       this[kind] = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     } else {
@@ -813,6 +1628,7 @@ class FreeSidecarManager extends EventEmitter {
       this.stopSidecar('dnstt'),
       this.stopSidecar('i2p'),
       this.stopSidecar('icmp'),
+      this.stopSidecar('openvpn'),
       this.stopSidecar('relay'),
     ]);
   }
@@ -941,15 +1757,625 @@ async function runMagicFreeConnect({
   };
 }
 
+/* -------------------------------------------------------------------------- */
+/* 5. Smart Warp-in-Warp (Two-Layer Double Cloudflare WireGuard)              */
+/* -------------------------------------------------------------------------- */
+
+async function setupWarpInWarp(store, {
+  scanWarpFn = scanWarpEndpoints,
+  registerWarpFn = registerWarp,
+  licenseKey = '',
+} = {}) {
+  const endpoints = await scanWarpFn().catch(() => []);
+  const reachable = endpoints.filter((e) => e.ok);
+  const outerEp = reachable[0] || endpoints[0] || { host: '162.159.192.1', port: 2408 };
+  const innerEp = reachable.find((e) => e.host !== outerEp.host || e.port !== outerEp.port)
+    || endpoints.find((e) => e.host !== outerEp.host)
+    || { host: '162.159.195.1', port: 500 };
+
+  const st = store.get();
+  if (!st.settings.warp || !st.settings.warp.registered || !st.settings.warp.privateKey) {
+    const outerReg = await registerWarpFn({
+      licenseKey: licenseKey || (st.settings.warp && st.settings.warp.licenseKey) || '',
+      endpoint: outerEp.host,
+      port: outerEp.port,
+    });
+    st.settings.warp = { ...st.settings.warp, ...outerReg, enabled: true };
+  } else {
+    st.settings.warp.enabled = true;
+    st.settings.warp.endpoint = outerEp.host;
+    st.settings.warp.port = outerEp.port;
+  }
+
+  const innerReg = await registerWarpFn({
+    endpoint: innerEp.host,
+    port: innerEp.port,
+  });
+
+  st.settings.warpInWarp = {
+    ...(st.settings.warpInWarp || {}),
+    enabled: true,
+    registered: true,
+    innerPrivateKey: innerReg.privateKey,
+    innerPublicKey: innerReg.publicKey,
+    innerPeerPublicKey: innerReg.peerPublicKey,
+    innerEndpoint: innerEp.host,
+    innerPort: innerEp.port,
+    innerAddressV4: innerReg.addressV4 || '172.16.0.2/32',
+    innerAddressV6: innerReg.addressV6 || '',
+    innerReserved: innerReg.reserved || [],
+    innerMtu: 1200,
+  };
+  st.selected = 'warp2';
+  store.addEvent('warp-in-warp', `تونل دولایه Warp-in-Warp روی ${outerEp.host}:${outerEp.port} -> ${innerEp.host}:${innerEp.port} آماده شد`, { ok: true });
+  store.save();
+
+  return {
+    ok: true,
+    outerEndpoint: `${outerEp.host}:${outerEp.port}`,
+    innerEndpoint: `${innerEp.host}:${innerEp.port}`,
+    warpInWarp: st.settings.warpInWarp,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 6. Offline Emergency Drop (Self-Contained HTML + Acoustic FSK WAV)         */
+/* -------------------------------------------------------------------------- */
+
+const ACOUSTIC_SAMPLE_RATE = 8000;
+const ACOUSTIC_SAMPLES_PER_BIT = 20; // 400 bps: 1200 Hz (3 cycles) / 2000 Hz (5 cycles)
+
+function crc16Ccitt(buf) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i] << 8;
+    for (let b = 0; b < 8; b++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  return crc;
+}
+
+function encodeAcousticWav(textPayload) {
+  const compressed = zlib.deflateRawSync(Buffer.from(String(textPayload || ''), 'utf8'));
+  const len = Math.min(compressed.length, 4096);
+  const body = compressed.subarray(0, len);
+  const header = Buffer.from([0x55, 0x55, 0x53, 0x59, (len >> 8) & 0xFF, len & 0xFF]);
+  const crc = crc16Ccitt(body);
+  const trailer = Buffer.from([(crc >> 8) & 0xFF, crc & 0xFF]);
+  const frame = Buffer.concat([header, body, trailer]);
+
+  const leadSilence = 800; // 100ms
+  const totalSamples = leadSilence + frame.length * 8 * ACOUSTIC_SAMPLES_PER_BIT + 400;
+  const pcm = Buffer.alloc(totalSamples, 128);
+
+  let pos = leadSilence;
+  for (let byteIdx = 0; byteIdx < frame.length; byteIdx++) {
+    const byteVal = frame[byteIdx];
+    for (let bitIdx = 7; bitIdx >= 0; bitIdx--) {
+      const bit = (byteVal >> bitIdx) & 1;
+      const freq = bit ? 2000 : 1200;
+      for (let s = 0; s < ACOUSTIC_SAMPLES_PER_BIT; s++) {
+        const val = Math.round(128 + 96 * Math.sin((2 * Math.PI * freq * s) / ACOUSTIC_SAMPLE_RATE));
+        pcm[pos++] = Math.max(0, Math.min(255, val));
+      }
+    }
+  }
+
+  const wavHeader = Buffer.alloc(44);
+  wavHeader.write('RIFF', 0, 'ascii');
+  wavHeader.writeUInt32LE(36 + pcm.length, 4);
+  wavHeader.write('WAVE', 8, 'ascii');
+  wavHeader.write('fmt ', 12, 'ascii');
+  wavHeader.writeUInt32LE(16, 16); // PCM fmt chunk size
+  wavHeader.writeUInt16LE(1, 20); // PCM format
+  wavHeader.writeUInt16LE(1, 22); // Mono
+  wavHeader.writeUInt32LE(ACOUSTIC_SAMPLE_RATE, 24);
+  wavHeader.writeUInt32LE(ACOUSTIC_SAMPLE_RATE, 28); // byte rate (8-bit mono)
+  wavHeader.writeUInt16LE(1, 32); // block align
+  wavHeader.writeUInt16LE(8, 34); // bits per sample
+  wavHeader.write('data', 36, 'ascii');
+  wavHeader.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([wavHeader, pcm]);
+}
+
+function correlateTone(pcm, offset, freq) {
+  let re = 0;
+  let im = 0;
+  for (let s = 0; s < ACOUSTIC_SAMPLES_PER_BIT; s++) {
+    const sample = (pcm[offset + s] || 128) - 128;
+    const angle = (2 * Math.PI * freq * s) / ACOUSTIC_SAMPLE_RATE;
+    re += sample * Math.cos(angle);
+    im += sample * Math.sin(angle);
+  }
+  return re * re + im * im;
+}
+
+function decodeAcousticWav(wavBuffer) {
+  const buf = Buffer.isBuffer(wavBuffer) ? wavBuffer : Buffer.from(wavBuffer);
+  const dataIdx = buf.indexOf(Buffer.from('data', 'ascii'));
+  if (dataIdx < 0 || dataIdx + 8 >= buf.length) {
+    throw new Error('فایل صوتی WAV معتبر نیست');
+  }
+  const pcm = buf.subarray(dataIdx + 8);
+  const readBit = (offset) => (correlateTone(pcm, offset, 2000) > correlateTone(pcm, offset, 1200) ? 1 : 0);
+  const readByte = (offset) => {
+    let v = 0;
+    for (let b = 0; b < 8; b++) v = (v << 1) | readBit(offset + b * ACOUSTIC_SAMPLES_PER_BIT);
+    return v;
+  };
+
+  let syncOffset = -1;
+  const maxStart = pcm.length - 6 * 8 * ACOUSTIC_SAMPLES_PER_BIT;
+  for (let off = 0; off <= maxStart; off += 1) {
+    if (readByte(off) === 0x55 && readByte(off + 8 * ACOUSTIC_SAMPLES_PER_BIT) === 0x55) {
+      const m1 = readByte(off + 16 * ACOUSTIC_SAMPLES_PER_BIT);
+      const m2 = readByte(off + 24 * ACOUSTIC_SAMPLES_PER_BIT);
+      if (m1 === 0x53 && m2 === 0x59) {
+        syncOffset = off + 32 * ACOUSTIC_SAMPLES_PER_BIT;
+        break;
+      }
+    }
+  }
+  if (syncOffset < 0) throw new Error('سیگنال داده در فایل صوتی یافت نشد');
+
+  const lenHi = readByte(syncOffset);
+  const lenLo = readByte(syncOffset + 8 * ACOUSTIC_SAMPLES_PER_BIT);
+  const payloadLen = (lenHi << 8) | lenLo;
+  const bodyStart = syncOffset + 16 * ACOUSTIC_SAMPLES_PER_BIT;
+  if (!payloadLen || bodyStart + (payloadLen + 2) * 8 * ACOUSTIC_SAMPLES_PER_BIT > pcm.length) {
+    throw new Error('طول بسته صوتی نامعتبر است');
+  }
+  const body = Buffer.alloc(payloadLen);
+  for (let i = 0; i < payloadLen; i++) {
+    body[i] = readByte(bodyStart + i * 8 * ACOUSTIC_SAMPLES_PER_BIT);
+  }
+  const crcOffset = bodyStart + payloadLen * 8 * ACOUSTIC_SAMPLES_PER_BIT;
+  const expectedCrc = (readByte(crcOffset) << 8) | readByte(crcOffset + 8 * ACOUSTIC_SAMPLES_PER_BIT);
+  if (crc16Ccitt(body) !== expectedCrc) {
+    throw new Error('خطای CRC در رمزگشایی بسته صوتی');
+  }
+  return zlib.inflateRawSync(body).toString('utf8');
+}
+
+function buildOfflineEmergencyDrop(store) {
+  const st = store.get();
+  const results = st.results || {};
+  const healthyNodes = (st.nodes || [])
+    .filter((n) => !n.quarantine && n.raw)
+    .sort((a, b) => {
+      const ra = results[a.id] || {};
+      const rb = results[b.id] || {};
+      return ((ra.realDelay || ra.tcp || 9999) - (rb.realDelay || rb.tcp || 9999));
+    })
+    .slice(0, 12);
+
+  const links = healthyNodes.map((n) => n.raw);
+  const warp = st.settings && st.settings.warp;
+  let warpLink = '';
+  if (warp && warp.registered && warp.privateKey) {
+    warpLink = buildWarpShareLink(warp, 'Sayeban-WARP');
+    links.push(warpLink);
+  }
+  const bridges = (st.settings && st.settings.tor && st.settings.tor.bridges) || TOR_BRIDGE_PRESETS.snowflake.lines;
+  const dropObj = {
+    v: 1,
+    createdAt: new Date().toISOString(),
+    links,
+    bridges,
+  };
+  const compactToken = `SAYEBAN_DROP_V1:${Buffer.from(zlib.deflateRawSync(JSON.stringify(dropObj))).toString('base64url')}`;
+
+  // Acoustic WAV gets compact top 3 links (or bridges if no nodes) so audio stays quick & clean
+  const acousticObj = { v: 1, links: links.slice(0, 3), bridges: links.length ? '' : bridges.split('\n')[0] };
+  const wavBuf = encodeAcousticWav(JSON.stringify(acousticObj));
+
+  const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const htmlContent = `<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بسته اضطراری آفلاین سایه‌بان</title>
+<style>body{font-family:system-ui,sans-serif;background:#0d131a;color:#e6edf3;padding:24px;max-width:780px;margin:auto}
+.card{background:#161f29;border:1px solid #2b3a4a;border-radius:12px;padding:16px;margin-bottom:14px}
+textarea{width:100%;background:#090d12;color:#7ee787;border:1px solid #30363d;border-radius:8px;padding:10px;direction:ltr;font-family:monospace;font-size:12px}
+button{background:#2dd4bf;color:#052e2b;border:none;padding:8px 14px;border-radius:8px;font-weight:700;cursor:pointer;margin-top:8px}</style></head>
+<body>
+<h2>بسته نجات آفلاین سایه‌بان (Offline Emergency Drop)</h2>
+<p>این فایل بدون نیاز به اینترنت و گیت‌هاب قابل استفاده است. کد زیر را در بخش ایمپورت سایه‌بان وارد کنید:</p>
+<div class="card"><h3>توکن کامل ایمپورت یک‌کلیکی (${links.length} مسیر)</h3>
+<textarea id="dropTok" rows="4" readonly>${escHtml(compactToken)}</textarea>
+<button onclick="navigator.clipboard.writeText(document.getElementById('dropTok').value)">کپی توکن</button></div>
+<div class="card"><h3>لینک‌های مستقیم</h3>
+<textarea id="rawLinks" rows="6" readonly>${escHtml(links.join('\n'))}</textarea>
+<button onclick="navigator.clipboard.writeText(document.getElementById('rawLinks').value)">کپی لینک‌ها</button></div>
+<div class="card"><h3>پل‌های اضطراری Tor</h3>
+<textarea rows="3" readonly>${escHtml(bridges)}</textarea></div>
+</body></html>`;
+
+  return {
+    filenameHtml: `sayeban-emergency-${new Date().toISOString().slice(0, 10)}.html`,
+    filenameWav: `sayeban-audio-drop-${new Date().toISOString().slice(0, 10)}.wav`,
+    htmlContent,
+    wavBase64: wavBuf.toString('base64'),
+    packetText: compactToken,
+    linksCount: links.length,
+  };
+}
+
+function parseOfflineDropContent(rawText = '') {
+  const txt = String(rawText || '');
+  const dropMatch = txt.match(/SAYEBAN_DROP_V1:([A-Za-z0-9_-]+)/);
+  if (dropMatch) {
+    const json = JSON.parse(zlib.inflateRawSync(Buffer.from(dropMatch[1], 'base64url')).toString('utf8'));
+    return {
+      links: Array.isArray(json.links) ? json.links : [],
+      bridges: String(json.bridges || ''),
+    };
+  }
+  const friendMatch = txt.match(/SAYEBAN-FRIEND-v1:([A-Za-z0-9_-]+)/);
+  if (friendMatch) {
+    const json = JSON.parse(zlib.inflateRawSync(Buffer.from(friendMatch[1], 'base64url')).toString('utf8'));
+    return {
+      links: Array.isArray(json.links) ? json.links : [],
+      bridges: String(json.bridges || ''),
+    };
+  }
+  if (txt.trim().startsWith('{')) {
+    const json = JSON.parse(txt.trim());
+    return {
+      links: Array.isArray(json.links) ? json.links : [],
+      bridges: String(json.bridges || ''),
+    };
+  }
+  return { links: [], bridges: '' };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 7. One-Click Friend Pack (Instant Encrypted / Shareable Onboarding Kit)    */
+/* -------------------------------------------------------------------------- */
+
+function buildFriendPack(store, { label = 'Sayeban Friend Pack', maxNodes = 3 } = {}) {
+  const st = store.get();
+  const results = st.results || {};
+  const healthyNodes = (st.nodes || [])
+    .filter((n) => !n.quarantine && n.raw)
+    .sort((a, b) => {
+      const ra = results[a.id] || {};
+      const rb = results[b.id] || {};
+      return ((ra.realDelay || ra.tcp || 9999) - (rb.realDelay || rb.tcp || 9999));
+    })
+    .slice(0, Math.max(1, Math.min(5, Number(maxNodes) || 3)));
+
+  const links = healthyNodes.map((n) => n.raw);
+  const warp = st.settings && st.settings.warp;
+  if (warp && warp.registered && warp.privateKey) {
+    links.push(buildWarpShareLink(warp, 'Sayeban-WARP'));
+  }
+  const bridges = (st.settings && st.settings.tor && st.settings.tor.bridges) || TOR_BRIDGE_PRESETS.snowflake.lines;
+  const payload = {
+    v: 1,
+    label: String(label || 'Sayeban Friend Pack').slice(0, 48),
+    links,
+    bridges,
+  };
+  const inviteToken = `SAYEBAN-FRIEND-v1:${Buffer.from(zlib.deflateRawSync(JSON.stringify(payload))).toString('base64url')}`;
+  const shareText = [
+    `بسته اتصال فوری سایه‌بان (${payload.label})`,
+    `تعداد مسیر آماده: ${links.length}`,
+    '',
+    '۱) این کد را در برنامه سایه‌بان (بخش افزودن/ایمپورت یا بسته همراه) وارد کنید:',
+    inviteToken,
+    ...(links.length ? ['', 'یا لینک مستقیم:', links[0]] : []),
+  ].join('\n');
+
+  return {
+    label: payload.label,
+    linksCount: links.length,
+    inviteToken,
+    shareText,
+    qrPayload: inviteToken.length <= 950 ? inviteToken : (links[0] || inviteToken),
+    links,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 8. Adaptive Censorship Autopilot (Escalating Circumvention Ladder)        */
+/* -------------------------------------------------------------------------- */
+
+const AUTOPILOT_STAGES = [
+  { level: 0, id: 'normal', nameFa: 'عادی (پویا)', nameEn: 'Normal (Auto)' },
+  { level: 1, id: 'fragment_deep', nameFa: 'Fragment عمیق + Record', nameEn: 'Deep Fragment + Record' },
+  { level: 2, id: 'warp_rescue', nameFa: 'نجات با WARP / Warp-in-Warp', nameEn: 'WARP / Warp-in-Warp Rescue' },
+  { level: 3, id: 'tor_snowflake', nameFa: 'شبکه Tor با پل Snowflake', nameEn: 'Tor Snowflake Bridge' },
+  { level: 4, id: 'emergency_sidecar', nameFa: 'حالت اضطراری (DNSTT / Blackout)', nameEn: 'Emergency Survival Mode' },
+];
+
+function applyAutopilotLevel(store, targetLevel, { tor = null, sidecars = null } = {}) {
+  const st = store.get();
+  const ap = st.settings.autopilot || { enabled: false, level: 0, allowWarpFallback: true, allowTorFallback: true };
+  const lvl = Math.max(0, Math.min(4, Number(targetLevel) || 0));
+  const stage = AUTOPILOT_STAGES[lvl] || AUTOPILOT_STAGES[0];
+  let needsRestart = false;
+
+  if (lvl === 0) {
+    ap.level = 0;
+    ap.lastStageName = stage.id;
+    st.settings.blackoutMode = false;
+    if (st.nodes && st.nodes.length && ['warp', 'warp2', 'tor'].includes(st.selected)) {
+      st.selected = 'auto';
+    }
+    needsRestart = true;
+  } else if (lvl === 1) {
+    st.settings.fragmentEnabled = true;
+    st.settings.fragmentPreset = 'mci_aggressive';
+    st.settings.fragmentFallbackDelay = '100ms';
+    st.settings.recordFragment = true;
+    st.settings.dnsLeakProtection = true;
+    needsRestart = true;
+  } else if (lvl === 2) {
+    if (ap.allowWarpFallback !== false && st.settings.warpInWarp && st.settings.warpInWarp.registered) {
+      st.settings.warp.enabled = true;
+      st.settings.warpInWarp.enabled = true;
+      st.selected = 'warp2';
+      needsRestart = true;
+    } else if (ap.allowWarpFallback !== false && st.settings.warp && st.settings.warp.registered) {
+      st.settings.warp.enabled = true;
+      st.selected = 'warp';
+      needsRestart = true;
+    } else {
+      st.settings.trafficShaping = { ...(st.settings.trafficShaping || {}), enabled: true, humanBurst: true };
+      needsRestart = true;
+    }
+  } else if (lvl === 3) {
+    st.settings.tor = {
+      ...(st.settings.tor || {}),
+      useBridges: true,
+      bridges: TOR_BRIDGE_PRESETS.snowflake.lines,
+    };
+    if (ap.allowTorFallback !== false && tor && tor.status === 'running') {
+      st.selected = 'tor';
+      needsRestart = true;
+    } else {
+      st.settings.fragmentEnabled = true;
+      st.settings.blackoutMode = true;
+      needsRestart = true;
+    }
+  } else if (lvl === 4) {
+    st.settings.blackoutMode = true;
+    st.settings.fragmentEnabled = true;
+    st.settings.recordFragment = true;
+    if (sidecars && sidecars.dnstt && sidecars.dnstt.status === 'running') {
+      st.selected = 'dnstt';
+    } else if (sidecars && sidecars.psiphon && sidecars.psiphon.status === 'running') {
+      st.selected = 'psiphon';
+    } else if (tor && tor.status === 'running') {
+      st.selected = 'tor';
+    }
+    needsRestart = true;
+  }
+
+  ap.level = lvl;
+  ap.lastStageName = stage.id;
+  ap.lastEscalatedAt = Date.now();
+  st.settings.autopilot = ap;
+  store.addEvent('autopilot', `نگهبان خودکار سانسور به سطح ${lvl} (${stage.nameFa}) تغییر یافت`, { ok: true });
+  store.save();
+  return { level: lvl, stage, needsRestart, autopilot: ap };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 9. Split-Path / Racing Connector & Local Mobile Hotspot Gateway            */
+/* -------------------------------------------------------------------------- */
+
+async function runRacingConnect({
+  store,
+  engine = null,
+  probeFn = quickTcpProbe,
+  maxCandidates = 4,
+  connectEngine = true,
+} = {}) {
+  const st = store.get();
+  const candidates = [];
+  const results = st.results || {};
+  const healthyNodes = (st.nodes || [])
+    .filter((n) => !n.quarantine && n.host && n.port)
+    .sort((a, b) => ((results[a.id] && (results[a.id].realDelay || results[a.id].tcp)) || 9999) - ((results[b.id] && (results[b.id].realDelay || results[b.id].tcp)) || 9999));
+
+  for (const n of healthyNodes.slice(0, Math.max(1, maxCandidates))) {
+    candidates.push({ id: n.id, label: n.name, host: n.host, port: n.port, kind: 'node' });
+  }
+  const warp = st.settings && st.settings.warp;
+  if (warp && warp.registered && warp.privateKey) {
+    candidates.push({
+      id: (st.settings.warpInWarp && st.settings.warpInWarp.enabled) ? 'warp2' : 'warp',
+      label: (st.settings.warpInWarp && st.settings.warpInWarp.enabled) ? 'Cloudflare Warp-in-Warp' : 'Cloudflare WARP',
+      host: warp.endpoint || '162.159.192.1',
+      port: Number(warp.port) || 2408,
+      kind: 'warp',
+    });
+  }
+  if (!candidates.length) {
+    throw new Error('هیچ سرور یا مسیر WARP آماده‌ای برای مسابقه اتصال یافت نشد.');
+  }
+
+  const raced = await Promise.all(candidates.map(async (c) => {
+    const r = await probeFn(c.host, c.port, 1800).catch(() => ({ ok: false, ms: null }));
+    return {
+      ...c,
+      ok: Boolean(r && r.ok),
+      ms: r && Number.isFinite(r.ms) ? r.ms : null,
+    };
+  }));
+
+  raced.sort((a, b) => ((b.ok ? 1 : 0) - (a.ok ? 1 : 0)) || ((a.ms || 99999) - (b.ms || 99999)));
+  const winner = raced.find((r) => r.ok) || raced[0];
+  st.selected = winner.id;
+  store.addEvent('race-connect', `مسابقه چندمسیره برنده را انتخاب کرد: ${winner.label} (${winner.ms != null ? `${winner.ms}ms` : 'fallback'})`, { ok: winner.ok });
+  store.save();
+
+  let engineWarning = null;
+  if (connectEngine && engine) {
+    try {
+      if (engine.status === 'running') await engine.restart(store.get());
+      else await engine.start(store.get());
+    } catch (err) {
+      engineWarning = err.userMessage || err.message;
+    }
+  }
+
+  return {
+    ok: true,
+    winner,
+    selected: winner.id,
+    candidates: raced,
+    engineWarning,
+  };
+}
+
+function buildMobileSingBoxConfig(store) {
+  const st = store.get();
+  const nodes = (st.nodes || []).filter((n) => !n.quarantine && n.outbound);
+  const outbounds = [];
+  const tags = [];
+  for (const n of nodes.slice(0, 25)) {
+    const ob = JSON.parse(JSON.stringify(n.outbound));
+    ob.tag = `node-${n.id}`;
+    if (ob.type === 'wireguard') continue;
+    if (ob.tls && ob.tls.utls && ob.tls.utls.fingerprint === 'unsafe') delete ob.tls.utls;
+    outbounds.push(ob);
+    tags.push(ob.tag);
+  }
+  const selectorOutbounds = [...tags, 'urltest'];
+  const config = {
+    log: { level: 'warn' },
+    dns: {
+      servers: [
+        { tag: 'dns-remote', type: 'https', server: '1.1.1.1' },
+        { tag: 'dns-direct', type: 'local' },
+      ],
+      final: 'dns-remote',
+      independent_cache: true,
+    },
+    inbounds: [
+      {
+        type: 'tun',
+        tag: 'tun-in',
+        address: ['172.19.0.1/30'],
+        mtu: 1500,
+        auto_route: true,
+        strict_route: true,
+        stack: 'mixed',
+        sniff: true,
+      },
+      {
+        type: 'mixed',
+        tag: 'mixed-in',
+        listen: '127.0.0.1',
+        listen_port: 2080,
+      },
+    ],
+    outbounds: [
+      { type: 'selector', tag: 'proxy', outbounds: tags.length ? selectorOutbounds : ['direct'], default: tags[0] || 'direct' },
+      ...(tags.length ? [{ type: 'urltest', tag: 'urltest', outbounds: tags, url: 'https://www.gstatic.com/generate_204', interval: '3m' }] : []),
+      ...outbounds,
+      { type: 'direct', tag: 'direct' },
+    ],
+    route: {
+      auto_detect_interface: true,
+      final: 'proxy',
+      default_domain_resolver: 'dns-remote',
+    },
+  };
+  return config;
+}
+
+function buildMobileCompanionData(store, { lanIp = '127.0.0.1', webPort = 3000, proxyPort = 2080, allowLan = false } = {}) {
+  const st = store.get();
+  const host = lanIp || '127.0.0.1';
+  const baseUrl = `http://${host}:${Number(webPort) || 3000}`;
+  const subUrl = `${baseUrl}/api/mobile/sub`;
+  const singboxUrl = `${baseUrl}/api/mobile/singbox-profile`;
+  const portalUrl = `${baseUrl}/mobile`;
+  const links = (st.nodes || []).filter((n) => !n.quarantine && n.raw).map((n) => n.raw);
+  const friendPack = buildFriendPack(store, { label: 'Sayeban Mobile', maxNodes: 5 });
+  const appDeepLinks = {
+    v2rayng: `v2rayng://install-sub?url=${encodeURIComponent(subUrl)}&name=Sayeban`,
+    hiddify: `hiddify://import/${encodeURIComponent(subUrl)}#Sayeban`,
+    singbox: `sing-box://import-remote-profile?url=${encodeURIComponent(singboxUrl)}#Sayeban`,
+  };
+  return {
+    baseUrl,
+    portalUrl,
+    subUrl,
+    singboxUrl,
+    proxyAddress: `${host}:${Number(proxyPort) || 2080}`,
+    allowLan: Boolean(allowLan),
+    linksCount: links.length,
+    friendToken: friendPack.inviteToken,
+    appDeepLinks,
+  };
+}
+
+function renderMobileHotspotHtml(companion) {
+  const escH = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return `<!doctype html>
+<html lang="fa" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b14"><link rel="manifest" href="/manifest.json">
+<title>پورتال موبایل سایه‌بان</title>
+<style>
+body{margin:0;padding:18px;font-family:system-ui,-apple-system,sans-serif;background:#070b14;color:#e6edf3;line-height:1.6}
+.wrap{max-width:520px;margin:auto;display:flex;flex-direction:column;gap:14px}
+.card{background:#111927;border:1px solid rgba(56,189,248,0.28);border-radius:16px;padding:16px}
+h1{font-size:20px;margin:0 0 6px;color:#2dd4bf}
+h2{font-size:15px;margin:0 0 8px}
+.btn{display:block;text-align:center;text-decoration:none;background:linear-gradient(135deg,#2dd4bf,#38bdf8);color:#04111a;font-weight:700;padding:12px;border-radius:12px;margin-top:8px}
+.btn.sec{background:#1b2838;color:#e6edf3;border:1px solid rgba(148,163,184,0.3)}
+.mono{font-family:monospace;direction:ltr;font-size:12px;background:#090d16;padding:8px 10px;border-radius:8px;word-break:break-all;border:1px solid #243247}
+</style></head><body><div class="wrap">
+<div class="card"><h1>سایه‌بان — پورتال اتصال موبایل</h1>
+<p style="margin:0;opacity:.85;font-size:13px">این دستگاه به کامپیوتر سایه‌بان در شبکه محلی متصل است (${escH(String(companion.linksCount))} کانفیگ آماده).</p>
+<a class="btn" href="/">باز کردن اپلیکیشن موبایل سایه‌بان (PWA)</a></div>
+<div class="card"><h2>۱) ایمپورت مستقیم در اپلیکیشن‌های اندروید و آیفون</h2>
+<a class="btn sec" href="${escH(companion.appDeepLinks.v2rayng)}">افزودن به PattNG / v2rayNG (اندروید)</a>
+<a class="btn sec" href="${escH(companion.appDeepLinks.hiddify)}">افزودن به Hiddify (اندروید / iOS)</a>
+<a class="btn sec" href="${escH(companion.appDeepLinks.singbox)}">افزودن به sing-box (اندروید / iOS)</a>
+<a class="btn sec" href="/api/mobile/singbox-profile" download="sayeban-mobile-singbox.json">دانلود فایل پروفایل sing-box موبایل</a></div>
+<div class="card"><h2>۲) لینک اشتراک موبایل (Subscription URL)</h2>
+<div class="mono">${escH(companion.subUrl)}</div></div>
+<div class="card"><h2>۳) اتصال از طریق Wi-Fi Proxy (بدون نصب برنامه)</h2>
+<div class="mono">${escH(companion.proxyAddress)}</div>
+<p style="margin:6px 0 0;font-size:12px;opacity:.8">در تنظیمات Wi-Fi گوشی بخش Proxy را روی Manual بگذارید و آدرس بالا را وارد کنید (${companion.allowLan ? 'LAN فعال' : 'نیاز به فعال‌سازی اشتراک LAN'}).</p></div>
+</div></body></html>`;
+}
+
 module.exports = {
   PUBLIC_FREE_FEEDS,
+  PUBLIC_PROXY_FEEDS,
   TOR_BRIDGE_PRESETS,
+  AUTOPILOT_STAGES,
+  PSIPHON_COUNTRIES,
   quickTcpProbe,
   harvestFreeConfigs,
+  parseProxyListText,
+  harvestFreeProxies,
+  runFreeHealthSweep,
   generateCloudflareWorkerBundle,
   generateCloudServerlessBundle,
   parseVpnGateCsv,
+  sanitizeOvpnConfig,
   fetchVpnGateRelays,
+  recommendPsiphonCountries,
   FreeSidecarManager,
   runMagicFreeConnect,
+  setupWarpInWarp,
+  encodeAcousticWav,
+  decodeAcousticWav,
+  buildOfflineEmergencyDrop,
+  parseOfflineDropContent,
+  buildFriendPack,
+  applyAutopilotLevel,
+  runRacingConnect,
+  buildMobileSingBoxConfig,
+  buildMobileCompanionData,
+  renderMobileHotspotHtml,
 };
