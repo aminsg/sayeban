@@ -2,9 +2,35 @@
 
 const fs = require('fs');
 const path = require('path');
+const net = require('net');
 const { domainToASCII } = require('url');
 const { ensureDir } = require('./paths');
 const { BLACKOUT_ESSENTIAL_DOMAINS, BLACKOUT_BLOCK_DOMAINS } = require('./circumvention-extra');
+
+function resolveBootstrapIp(settings) {
+  const raw = String((settings && settings.bootstrapDns) || '').trim();
+  if (!raw || raw === 'local' || raw === 'os') return null;
+  const v = net.isIP(raw);
+  return v === 4 || v === 6 ? raw : null;
+}
+
+function ipToHostCidr(ip) {
+  return ip.includes(':') ? `${ip}/128` : `${ip}/32`;
+}
+
+function normalizeSiteProfiles(settings) {
+  const list = Array.isArray(settings && settings.siteProfiles) ? settings.siteProfiles : [];
+  return list
+    .filter((p) => p && p.enabled !== false)
+    .map((p) => ({
+      id: String(p.id || ''),
+      domain: normalizeDomain(p.domain),
+      action: ['direct', 'proxy', 'block', 'warp'].includes(p.action) ? p.action : 'proxy',
+      dns: String(p.dns || '').trim(),
+      note: String(p.note || '').trim().slice(0, 120),
+    }))
+    .filter((p) => p.domain);
+}
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -498,6 +524,17 @@ function buildConfig(state, opts) {
     const rr = appRuleToRoute(appRule);
     if (rr) routeRules.push(rr);
   }
+  const siteProfiles = normalizeSiteProfiles(settings);
+  for (const sp of siteProfiles) {
+    const fields = domainRuleFields([sp.domain], []);
+    if (sp.action === 'block') {
+      routeRules.push({ ...fields, action: 'reject' });
+    } else if (sp.action === 'warp' && hasWarp) {
+      routeRules.push({ ...fields, action: 'route', outbound: 'warp' });
+    } else {
+      routeRules.push({ ...fields, action: 'route', outbound: sp.action === 'direct' ? 'direct' : 'proxy' });
+    }
+  }
   if (routingMode === 'smart') {
     if (settings.blackoutMode) {
       routeRules.push({
@@ -563,34 +600,55 @@ function buildConfig(state, opts) {
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
 
   const remoteDns = String(settings.remoteDns || '1.1.1.1').trim() || '1.1.1.1';
+  const bootstrapIp = resolveBootstrapIp(settings);
+  const bootstrapTag = bootstrapIp ? 'dns-bootstrap' : 'dns-local';
+  if (bootstrapIp && !settings.killSwitch) {
+    routeRules.push({ ip_cidr: [ipToHostCidr(bootstrapIp)], action: 'route', outbound: 'direct' });
+  }
   const splitDns = settings.splitDns && typeof settings.splitDns === 'object' ? settings.splitDns : null;
   const dnsDetour = routingMode === 'direct' && !settings.killSwitch ? 'direct' : 'proxy';
   const dnsServers = [
     { type: 'local', tag: 'dns-local' },
+    ...(bootstrapIp ? [{ type: 'udp', tag: 'dns-bootstrap', server: bootstrapIp }] : []),
     {
       type: 'https',
       tag: 'dns-remote',
       server: (splitDns && splitDns.enabled && splitDns.defaultDns) ? splitDns.defaultDns : remoteDns,
       detour: dnsDetour,
-      domain_resolver: 'dns-local',
+      domain_resolver: bootstrapTag,
     },
   ];
   const dnsRules = [];
+  for (const sp of siteProfiles) {
+    if (sp.dns && net.isIP(sp.dns)) {
+      const spDnsTag = `dns-site-${sp.domain.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
+      if (!dnsServers.some((s) => s.tag === spDnsTag)) {
+        dnsServers.push({
+          type: 'https',
+          tag: spDnsTag,
+          server: sp.dns,
+          detour: sp.action === 'direct' && !settings.killSwitch ? 'direct' : dnsDetour,
+          domain_resolver: bootstrapTag,
+        });
+      }
+      dnsRules.push({ domain: [sp.domain], domain_suffix: [`.${sp.domain}`], action: 'route', server: spDnsTag });
+    }
+  }
   if (splitDns && splitDns.enabled) {
     const domesticTag = splitDns.domesticDns && splitDns.domesticDns !== 'local' ? 'dns-domestic' : 'dns-local';
     if (domesticTag === 'dns-domestic') {
       dnsServers.push({ type: 'udp', tag: 'dns-domestic', server: splitDns.domesticDns });
     }
     if (splitDns.aiDns) {
-      dnsServers.push({ type: 'https', tag: 'dns-ai', server: splitDns.aiDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsServers.push({ type: 'https', tag: 'dns-ai', server: splitDns.aiDns, detour: dnsDetour, domain_resolver: bootstrapTag });
       dnsRules.push({ domain_suffix: ['.openai.com', '.chatgpt.com', '.anthropic.com', '.claude.ai', '.gemini.google.com', '.perplexity.ai'], action: 'route', server: 'dns-ai' });
     }
     if (splitDns.streamingDns) {
-      dnsServers.push({ type: 'https', tag: 'dns-streaming', server: splitDns.streamingDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsServers.push({ type: 'https', tag: 'dns-streaming', server: splitDns.streamingDns, detour: dnsDetour, domain_resolver: bootstrapTag });
       dnsRules.push({ domain_suffix: ['.youtube.com', '.googlevideo.com', '.netflix.com', '.spotify.com', '.twitch.tv'], action: 'route', server: 'dns-streaming' });
     }
     if (splitDns.workDns && Array.isArray(splitDns.workDomains) && splitDns.workDomains.length) {
-      dnsServers.push({ type: 'https', tag: 'dns-work', server: splitDns.workDns, detour: dnsDetour, domain_resolver: 'dns-local' });
+      dnsServers.push({ type: 'https', tag: 'dns-work', server: splitDns.workDns, detour: dnsDetour, domain_resolver: bootstrapTag });
       dnsRules.push({
         domain: splitDns.workDomains,
         domain_suffix: splitDns.workDomains.map((d) => `.${d}`),
@@ -636,7 +694,7 @@ function buildConfig(state, opts) {
     outbounds,
     route: {
       auto_detect_interface: true,
-      default_domain_resolver: 'dns-local',
+      default_domain_resolver: bootstrapTag,
       rule_set: [
         { type: 'local', format: 'source', tag: 'iran-domains', path: iranFile },
         { type: 'local', format: 'source', tag: 'ads-domains', path: adsFile },
@@ -665,4 +723,6 @@ module.exports = {
   appRuleToRoute,
   REMOTE_RULESETS,
   findLocalRuleSet,
+  resolveBootstrapIp,
+  normalizeSiteProfiles,
 };

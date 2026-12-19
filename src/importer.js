@@ -486,6 +486,12 @@ function parseAnyContent(content, kindHint = '') {
     if (json.nodes.length) return { ...json, kind: 'json' };
     if (text.startsWith('{') && /"proxies"\s*:/.test(text)) return { ...json, kind: 'json' };
   }
+  if (/^\s*\[Interface\]\s*$/im.test(text) && /^\s*\[Peer\]\s*$/im.test(text)) {
+    const { parseWireGuardConf } = require('./v33-suite');
+    const wg = parseWireGuardConf(text);
+    if (wg.nodes.length) return { ...wg, kind: 'wireguard-conf' };
+    errors = wg.errors;
+  }
   if (/^\s*proxies:\s*$/m.test(text)) {
     const yaml = parseClashYaml(text);
     if (yaml.nodes.length) return { ...yaml, kind: 'clash' };

@@ -277,5 +277,5 @@
     return `<svg viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" role="img" aria-label="QR Code" style="background:#ffffff;border-radius:12px;display:block;margin:0 auto"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${d}" fill="#060911"/></svg>`;
   }
 
-  window.SayebanQR = { renderSvg };
+  window.SayebanQR = { renderSvg, encodeMatrix };
 })();

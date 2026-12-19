@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseDomainEntries, cleanPort } = require('./config');
+const { parseDomainEntries, cleanPort, resolveBootstrapIp, normalizeSiteProfiles } = require('./config');
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -440,6 +440,21 @@ function buildXrayConfig(state, opts = {}) {
   if (blockParsed.cidrs.length) {
     routeRules.push({ type: 'field', ip: blockParsed.cidrs, outboundTag: 'block' });
   }
+  const siteProfiles = normalizeSiteProfiles(settings);
+  for (const sp of siteProfiles) {
+    if (sp.action === 'block') {
+      routeRules.push({ type: 'field', domain: [`domain:${sp.domain}`], outboundTag: 'block' });
+    } else if (sp.action === 'warp' && supportedTagsSet.has('warp')) {
+      routeRules.push({ type: 'field', domain: [`domain:${sp.domain}`], outboundTag: 'warp' });
+    } else {
+      routeRules.push({ type: 'field', domain: [`domain:${sp.domain}`], outboundTag: sp.action === 'direct' ? 'direct' : proxyTargetTag });
+    }
+  }
+  const bootstrapIp = resolveBootstrapIp(settings);
+  if (bootstrapIp && !settings.killSwitch) {
+    const cidr = bootstrapIp.includes(':') ? `${bootstrapIp}/128` : `${bootstrapIp}/32`;
+    routeRules.push({ type: 'field', ip: [cidr], outboundTag: 'direct' });
+  }
 
   const lb = settings.loadBalance && typeof settings.loadBalance === 'object' ? settings.loadBalance : null;
   const lbSelectors = lb && lb.enabled && Array.isArray(lb.nodeIds)
@@ -508,11 +523,21 @@ function buildXrayConfig(state, opts = {}) {
     dnsServers.push(remoteDns, 'localhost');
   }
 
+  for (const sp of siteProfiles) {
+    if (sp.dns) {
+      dnsServers.unshift({ address: sp.dns, domains: [`domain:${sp.domain}`] });
+    }
+  }
+  if (bootstrapIp) {
+    dnsServers.push({ address: bootstrapIp, domains: [] });
+  }
+
   return {
     config: {
       log: { loglevel: 'info' },
       dns: {
         servers: dnsServers,
+        queryStrategy: settings.ipv6 === false ? 'UseIPv4' : 'UseIP',
         ...(splitDns && splitDns.cacheEnabled === false ? { disableCache: true } : {}),
       },
       inbounds,

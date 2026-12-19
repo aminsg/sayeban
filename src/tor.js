@@ -86,6 +86,8 @@ class TorManager extends EventEmitter {
     this.error = null;
     this.logs = [];
     this.stopping = false;
+    this.cookieAuthEnabled = true;
+    this.cookieAuthFile = path.join(this.torDataDir, 'control_auth_cookie');
   }
 
   binaryPath() {
@@ -151,7 +153,8 @@ class TorManager extends EventEmitter {
     const torrcLines = [
       `SocksPort 127.0.0.1:${socksPort}`,
       `ControlPort 127.0.0.1:${controlPort}`,
-      'CookieAuthentication 0',
+      'CookieAuthentication 1',
+      `CookieAuthFile ${torPath(this.cookieAuthFile)}`,
       `DataDirectory ${torPath(this.torDataDir)}`,
       'AvoidDiskWrites 1',
     ];
@@ -173,12 +176,29 @@ class TorManager extends EventEmitter {
       }
     }
     if (torSettings.useBridges && torSettings.bridges && String(torSettings.bridges).trim()) {
-      torrcLines.push('UseBridges 1');
-      torrcLines.push(...findPluggableTransports(binDirForCfg));
-      for (const line of String(torSettings.bridges).split(/\r?\n/)) {
-        const b = line.trim();
-        if (b && !b.startsWith('#')) torrcLines.push(`Bridge ${b}`);
+      const ptLines = findPluggableTransports(binDirForCfg);
+      const rawBridges = String(torSettings.bridges).split(/\r?\n/).map((b) => b.trim()).filter((b) => b && !b.startsWith('#'));
+      const needsObfs = rawBridges.some((b) => /^(obfs4|meek_lite|scramblesuit)\s/i.test(b));
+      const needsSnow = rawBridges.some((b) => /^snowflake\s/i.test(b));
+      const hasObfs = ptLines.some((l) => /obfs4/.test(l));
+      const hasSnow = ptLines.some((l) => /snowflake/.test(l));
+      if (needsObfs && !hasObfs) {
+        const msg = 'برای استفاده از پل‌های obfs4/meek باینری lyrebird یا obfs4proxy در پوشه pluggable_transports نصب نیست.';
+        this.status = 'error';
+        this.error = msg;
+        this._emitState();
+        throw new Error(msg);
       }
+      if (needsSnow && !hasSnow) {
+        const msg = 'برای استفاده از پل Snowflake باینری snowflake-client در پوشه pluggable_transports نصب نیست.';
+        this.status = 'error';
+        this.error = msg;
+        this._emitState();
+        throw new Error(msg);
+      }
+      torrcLines.push('UseBridges 1');
+      torrcLines.push(...ptLines);
+      for (const b of rawBridges) torrcLines.push(`Bridge ${b}`);
     }
     const torrcPath = path.join(this.torDir, 'torrc');
     fs.writeFileSync(torrcPath, `${torrcLines.join('\n')}\n`, 'utf8');
@@ -232,8 +252,9 @@ class TorManager extends EventEmitter {
       this._emitState();
     });
 
-    // Wait up to 45s for 100% bootstrap or SocksPort availability
-    const deadline = Date.now() + 45000;
+    // Wait up to 60s (bridged networks often need extra handshake time)
+    const timeoutMs = Math.max(15000, Math.min(120000, Number(torSettings.bootstrapTimeoutMs) || (torSettings.useBridges ? 60000 : 45000)));
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (!this.child) {
         throw new Error(this.error || 'اجرای Tor متوقف شد.');
@@ -256,8 +277,15 @@ class TorManager extends EventEmitter {
       const s = net.connect(this.controlPort, '127.0.0.1');
       s.setTimeout(5000);
       let buf = '';
+      let authCmd = 'AUTHENTICATE ""';
+      if (this.cookieAuthEnabled && this.cookieAuthFile && fs.existsSync(this.cookieAuthFile)) {
+        try {
+          const hex = fs.readFileSync(this.cookieAuthFile).toString('hex');
+          if (hex) authCmd = `AUTHENTICATE ${hex}`;
+        } catch {}
+      }
       s.once('connect', () => {
-        s.write('AUTHENTICATE ""\r\nSIGNAL NEWNYM\r\nQUIT\r\n');
+        s.write(`${authCmd}\r\nSIGNAL NEWNYM\r\nQUIT\r\n`);
       });
       s.on('data', (c) => { buf += c.toString('utf8'); });
       s.on('end', () => {

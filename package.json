@@ -1,8 +1,8 @@
 {
   "name": "sayeban",
   "productName": "Sayeban",
-  "version": "2.2.0",
-  "description": "Sayeban desktop proxy/VPN client with 5 cores (sing-box, Xray, Mihomo, Hysteria2, GoST), Google/Gemini 403 checker, NapsternetV codec, GFW updater, 20 full-appearance themes, and usage analytics.",
+  "version": "3.2.0",
+  "description": "Sayeban 3.2 Adaptive Connectivity & Network Intelligence Platform (ACE) with 5 engines, bootstrap DNS hardening, rule conflict linter, per-site split-tunnel profiles, QUIC/HTTP3 tester, 5-core benchmark, E2E encrypted cloud sync, and 20 themes.",
   "main": "electron/main.cjs",
   "license": "GPL-3.0-or-later",
   "private": true,

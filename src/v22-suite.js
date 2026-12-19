@@ -114,13 +114,17 @@ async function checkGoogleAiAccess({
       : await httpGetViaLocalProxy({ proxyPort, host: ep.host, reqPath: ep.path, timeoutMs });
     const cls = classifyHttpService(res.status, res.body, ep.expect);
     return {
+      ...cls,
       id: ep.id,
       host: ep.host,
+      serviceFa: ep.labelFa,
+      serviceEn: ep.labelEn,
       labelFa: ep.labelFa,
       labelEn: ep.labelEn,
+      stateLabelFa: cls.labelFa,
+      stateLabelEn: cls.labelEn,
       status: res.status || 0,
       ms: res.ms != null ? res.ms : null,
-      ...cls,
     };
   }));
 
@@ -575,22 +579,33 @@ async function updateGfwRuleLists({ dataDir = '', fetchFn = null, maxPerList = 2
 
 const YOUTUBE_GOOGLE_PRESET = {
   id: 'youtube-google-fast',
-  nameFa: 'کانفیگ بهینه یوتیوب و گوگل (ضدسانسور)',
-  nameEn: 'YouTube & Google Fast Preset',
+  nameFa: 'کانفیگ بهینه یوتیوب و گوگل (ضدسانسور + DPI)',
+  nameEn: 'YouTube & Google Fast Preset (Anti-DPI)',
   proxyDomains: [
     'youtube.com', 'googlevideo.com', 'ytimg.com', 'youtu.be',
-    'google.com', 'gstatic.com', 'googleapis.com', 'gemini.google.com',
-    'generativelanguage.googleapis.com', 'fonts.googleapis.com',
+    'youtubei.googleapis.com', 'youtube-nocookie.com', 'ggpht.com', 'yt3.ggpht.com',
+    'withyoutube.com', 'googleusercontent.com', 'accounts.google.com',
+    'google.com', 'gstatic.com', 'googleapis.com', 'fonts.googleapis.com',
+    'gemini.google.com', 'aistudio.google.com', 'ai.google.dev',
+    'generativelanguage.googleapis.com', 'notebooklm.google.com', 'deepmind.google',
   ],
   fragmentEnabled: true,
-  fragmentPreset: 'standard',
+  fragmentPreset: 'mci_aggressive',
+  fragmentFallbackDelay: '100ms',
   recordFragment: true,
   dnsLeakProtection: true,
+  remoteDns: '1.1.1.1',
   splitDns: {
     enabled: true,
     cacheEnabled: true,
+    defaultDns: '1.1.1.1',
     streamingDns: '8.8.8.8',
     aiDns: '1.1.1.1',
+  },
+  dpiUnblocker: {
+    preset: 'aggressive',
+    dohServer: '1.1.1.1',
+    port: 2089,
   },
 };
 

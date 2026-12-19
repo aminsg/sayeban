@@ -1,0 +1,29 @@
+name: Feature Request · پیشنهاد قابلیت
+description: Suggest a new feature, theme, protocol, or diagnostic tool
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem or Idea / توضیح ایده یا نیاز
+      description: What problem would this solve? / این قابلیت چه مشکلی را حل می‌کند؟
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / راه‌حل پیشنهادی
+      placeholder: Describe how you'd expect it to work.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / بخش مرتبط
+      options:
+        - ACE / Intelligence
+        - Core Engine (sing-box / Xray / Mihomo / Hysteria2 / GoST)
+        - Routing / Split-Tunnel / DNS
+        - Free Access / WARP / Tor / Psiphon
+        - Themes & UX
+        - Security & Sync
+        - Packaging / Docs

@@ -1,0 +1,58 @@
+name: Bug Report · گزارش باگ
+description: Report a bug or connectivity issue in Sayeban
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Never paste private keys, UUIDs, passwords, or real tokens here.
+        لطفاً هرگز کلید خصوصی، توکن یا کانفیگ محرمانه خود را اینجا قرار ندهید.
+  - type: input
+    id: version
+    attributes:
+      label: Sayeban Version / نسخه برنامه
+      placeholder: "e.g. 3.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System / سیستم‌عامل
+      options:
+        - Windows 10/11
+        - Linux
+        - macOS
+        - Web / Mobile PWA
+    validations:
+      required: true
+  - type: dropdown
+    id: core
+    attributes:
+      label: Active Core / هسته فعال
+      options:
+        - sing-box
+        - Xray-core
+        - Mihomo (Clash Meta)
+        - Hysteria2
+        - GoST v3
+        - DPI Unblocker (No-VPN)
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / مراحل تکرار خطا
+      placeholder: "1. Open...\n2. Click...\n3. Observe..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior / رفتار مورد انتظار و واقعی
+    validations:
+      required: true
+  - type: textarea
+    id: blackbox
+    attributes:
+      label: Masked Black Box / Diagnostics (Optional)
+      description: Paste redacted output from ACE → Black Box → Export JSON.
+      render: json

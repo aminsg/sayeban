@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation (English)
+    url: ./README.md
+    about: Read installation, architecture, and troubleshooting guides.
+  - name: مستندات فارسی (Persian Docs)
+    url: ./README.fa.md
+    about: راهنمای کامل نصب، ویژگی‌ها و عیب‌یابی به زبان فارسی.

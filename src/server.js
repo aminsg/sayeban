@@ -128,6 +128,15 @@ const {
   computeStabilityStats,
   evaluateAutomationRules,
 } = require('./v22-suite');
+const { SayebanEventBus } = require('./core/event-bus');
+const { ProcessSupervisor } = require('./core/process-supervisor');
+const { createCapabilityRegistry } = require('./core/engine-manager');
+const { SecretVault } = require('./security/secret-vault');
+const { validateApiRequest } = require('./security/api-security');
+const { createStrategyRegistry } = require('./strategies/registry');
+const { NetworkBlackBox } = require('./intelligence/network-history');
+const { AceEngine } = require('./intelligence/ace-engine');
+const { createV3Router } = require('./server/routes-v3');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -192,6 +201,15 @@ function createApp(options = {}) {
     torManager: tor,
     sidecarManager: sidecars,
   });
+
+  // Sayeban 3.0 modular subsystems
+  const eventBus = new SayebanEventBus();
+  const supervisor = new ProcessSupervisor();
+  const capabilityRegistry = createCapabilityRegistry(engine);
+  const secretVault = new SecretVault(dataDir);
+  const blackBox = new NetworkBlackBox(dataDir);
+  const strategyRegistry = createStrategyRegistry({ store, engine, tor, sidecars, unblocker });
+  const ace = new AceEngine({ store, registry: strategyRegistry, blackBox, eventBus, engine, unblocker });
 
   const tester = new Tester({
     dataDir,
@@ -611,6 +629,13 @@ function createApp(options = {}) {
       autopilotStages: AUTOPILOT_STAGES,
       freeFeedsCount: PUBLIC_FREE_FEEDS.length,
       installer,
+      v3: {
+        ace: { phase: ace.phase, running: ace.running, activeStrategyId: ace.activeStrategyId, lastReasonFa: ace.lastReasonFa, lastVerify: ace.lastVerify },
+        capabilities: capabilityRegistry.listCapabilities(),
+        blackBoxCount: blackBox.events.length,
+        vault: secretVault.status(),
+        supervisorCount: supervisor.list().length,
+      },
       app: {
         name: 'Sayeban',
         version: options.version || APP_VERSION,
@@ -968,9 +993,36 @@ function createApp(options = {}) {
 
   /* -------------------------------- routes -------------------------------- */
 
+  const handleV3 = createV3Router({
+    store,
+    engine,
+    tor,
+    sidecars,
+    unblocker,
+    ace,
+    registry: strategyRegistry,
+    capabilities: capabilityRegistry,
+    blackBox,
+    vault: secretVault,
+    tester,
+    resourcesDir,
+    dataDir,
+    host,
+    sendJson,
+    httpError,
+    readBody,
+    broadcastState,
+    restartIfRunning,
+    publicState,
+    pushNotification: (...args) => { if (typeof pushNotification === 'function') pushNotification(...args); },
+  });
+
   async function handleApi(req, res, url, segments) {
     const method = req.method || 'GET';
     const [, resource, ...rest] = segments;
+
+    const v3Handled = await handleV3(req, res, url, segments);
+    if (v3Handled !== false) return;
 
     if (resource === 'state' && method === 'GET') {
       sendJson(res, 200, { ok: true, state: publicState() });
@@ -1910,7 +1962,9 @@ function createApp(options = {}) {
       }
       if (rest[0] === 'chain' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
-        const nodeId = String(body.nodeId || '').trim();
+        const rawNodeId = String(body.nodeId || '').trim();
+        const enable = body.enabled !== undefined ? Boolean(body.enabled) : Boolean(rawNodeId);
+        const nodeId = enable ? rawNodeId : '';
         const st = store.get();
         if (nodeId) {
           const target = (st.nodes || []).find((n) => n.id === nodeId);
@@ -1920,16 +1974,22 @@ function createApp(options = {}) {
           }
         }
         store.update((s) => {
+          const prevDetour = (s.settings.warp && s.settings.warp.detourNodeId) || '';
           s.settings.warp = {
             ...s.settings.warp,
             detourNodeId: nodeId,
-            ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : (nodeId ? { enabled: true } : {})),
+            enabled: enable ? true : Boolean(body.keepWarpEnabled && s.settings.warp && s.settings.warp.privateKey),
           };
-          if (body.selectWarp && s.settings.warp.enabled && s.settings.warp.privateKey) {
+          if (enable && body.selectWarp && s.settings.warp.enabled && s.settings.warp.privateKey) {
             s.selected = (s.settings.warpInWarp && s.settings.warpInWarp.enabled) ? 'warp2' : 'warp';
+          } else if (!enable && (s.selected === 'warp' || s.selected === 'warp2')) {
+            const fallbackId = rawNodeId || prevDetour;
+            if (fallbackId && (s.nodes || []).some((n) => n.id === fallbackId)) {
+              s.selected = fallbackId;
+            }
           }
         });
-        store.addEvent('warp', nodeId ? 'مسیر WARP روی کانفیگ شخصی تنظیم شد' : 'مسیر WARP به حالت مستقل بازگشت', { ok: true });
+        store.addEvent('warp', nodeId ? 'مسیر WARP روی کانفیگ شخصی تنظیم شد' : 'زنجیره‌سازی WARP غیرفعال شد', { ok: true });
         const warning = await restartIfRunning();
         broadcastState();
         return sendJson(res, 200, { ok: true, warp: store.get().settings.warp, state: publicState(), warning });
@@ -2182,6 +2242,13 @@ function createApp(options = {}) {
         const d = String(patch.remoteDns || '').trim();
         if (!d || /\s/.test(d) || d.includes('://')) return httpError(res, 400, 'آدرس DNS راه دور معتبر نیست (مثلاً 1.1.1.1)');
         next.remoteDns = d;
+      }
+      if (patch.bootstrapDns !== undefined) {
+        const b = String(patch.bootstrapDns || '').trim();
+        if (b && b !== 'local' && b !== 'os' && !/^[0-9a-fA-F.:]+$/.test(b)) {
+          return httpError(res, 400, 'آدرس DNS بوت‌استرپ باید یک IP معتبر یا local باشد');
+        }
+        next.bootstrapDns = b;
       }
       if (patch.testWorkers !== undefined) {
         const w = Number(patch.testWorkers);
@@ -3300,13 +3367,74 @@ function createApp(options = {}) {
       if (rest[0] === 'harvest' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
         try {
+          const provider = String(body.provider || '').trim().toLowerCase();
+          const feeds = provider === 'mahsang'
+            ? PUBLIC_FREE_FEEDS.filter((f) => f.provider === 'mahsang')
+            : PUBLIC_FREE_FEEDS;
           const result = await harvestFreeConfigs(store, {
-            limit: Number(body.limit) || 10,
+            feeds: feeds.length ? feeds : PUBLIC_FREE_FEEDS,
+            limit: Number(body.limit) || (provider === 'mahsang' ? 15 : 10),
             allowUnprobedFallback: Boolean(body.allowUnprobedFallback),
+            subscriptionId: provider === 'mahsang' ? 'mahsang-free' : 'free-community',
+            tag: provider === 'mahsang' ? 'mahsang' : 'free-auto',
           });
           const warning = result.added > 0 ? await restartIfRunning() : null;
           broadcastState();
           return sendJson(res, 200, { ok: true, ...result, warning, state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (rest[0] === 'mahsang' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const mahsaFeeds = PUBLIC_FREE_FEEDS.filter((f) => f.provider === 'mahsang');
+          const feedFilter = String(body.feed || '').trim().toLowerCase();
+          const selectedFeeds = (feedFilter && ['app', 'mci', 'mtn'].includes(feedFilter))
+            ? mahsaFeeds.filter((f) => f.id === `mahsa-${feedFilter}`)
+            : mahsaFeeds;
+          const result = await harvestFreeConfigs(store, {
+            feeds: selectedFeeds.length ? selectedFeeds : mahsaFeeds,
+            limit: Math.min(25, Math.max(1, Number(body.limit) || 15)),
+            allowUnprobedFallback: Boolean(body.allowUnprobedFallback),
+            subscriptionId: 'mahsang-free',
+            tag: 'mahsang',
+          });
+          // Ensure a dedicated refreshable MahsaNG subscription entry exists when nodes are added
+          const st = store.get();
+          const mahsaNodesCount = (st.nodes || []).filter((n) => n.subscriptionId === 'mahsang-free').length;
+          if (mahsaNodesCount > 0 && !st.subscriptions.some((s) => s.id === 'mahsang-free')) {
+            st.subscriptions.push({
+              id: 'mahsang-free',
+              name: 'MahsaNG Free',
+              url: 'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/app/sub.txt',
+              mirrorUrls: [
+                'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/app/sub.txt',
+                'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mci/sub_1.txt',
+                'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mci/sub_1.txt',
+                'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mtn/sub_1.txt',
+                'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mtn/sub_1.txt',
+              ],
+              enabled: true,
+              autoUpdateMin: 360,
+              updatedAt: Date.now(),
+              lastError: null,
+              count: mahsaNodesCount,
+              usage: {},
+            });
+            store.save();
+          } else {
+            const existingSub = st.subscriptions.find((s) => s.id === 'mahsang-free');
+            if (existingSub) {
+              existingSub.count = mahsaNodesCount;
+              existingSub.updatedAt = Date.now();
+              existingSub.lastError = null;
+              store.save();
+            }
+          }
+          const warning = result.added > 0 ? await restartIfRunning() : null;
+          broadcastState();
+          return sendJson(res, 200, { ok: true, subscriptionId: 'mahsang-free', ...result, warning, state: publicState() });
         } catch (err) {
           return httpError(res, 400, err.message);
         }
@@ -3535,10 +3663,13 @@ function createApp(options = {}) {
         return sendJson(res, 200, { ok: true, sidecars: sidecars.statusInfo(), state: publicState() });
       }
       if (rest[0] === 'psiphon' && rest[1] === 'countries' && method === 'GET') {
+        const binExists = Boolean(sidecars && sidecars.psiphonBin && sidecars.psiphonBin());
         return sendJson(res, 200, {
           ok: true,
           countries: PSIPHON_COUNTRIES,
           selected: (store.get().settings.psiphon && store.get().settings.psiphon.region) || '',
+          binaryExists: binExists,
+          status: binExists ? 'available' : 'requires_install',
         });
       }
       if (rest[0] === 'psiphon' && rest[1] === 'region' && method === 'POST') {
@@ -4455,12 +4586,22 @@ function createApp(options = {}) {
           if (!parsed.ok) {
             return sendJson(res, parsed.locked ? 422 : 400, parsed);
           }
+          const existingKeys = new Set((store.get().nodes || []).map((n) => n.key || nodeKey(n)));
           let added = 0;
           let skipped = 0;
           for (const rawNode of parsed.nodes) {
-            const addedRes = store.addNode(rawNode);
-            if (addedRes && addedRes.added) added += 1;
-            else skipped += 1;
+            const k = nodeKey(rawNode);
+            if (existingKeys.has(k)) {
+              skipped += 1;
+              continue;
+            }
+            const addedNode = store.addNode(rawNode);
+            if (addedNode && addedNode.id) {
+              existingKeys.add(k);
+              added += 1;
+            } else {
+              skipped += 1;
+            }
           }
           store.save();
           if (added > 0) {
@@ -4517,19 +4658,44 @@ function createApp(options = {}) {
     }
 
     if (resource === 'free' && rest[0] === 'youtube-preset' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const ytSet = new Set(YOUTUBE_GOOGLE_PRESET.proxyDomains.map((d) => d.toLowerCase()));
+      const isConflict = (d) => {
+        const clean = String(d || '').toLowerCase().replace(/^\./, '');
+        return ytSet.has(clean) || Array.from(ytSet).some((yd) => clean === yd || clean.endsWith(`.${yd}`));
+      };
       store.update((s) => {
         s.rules = s.rules || {};
+        // Remove conflicting direct/block entries left behind by GFW updater
+        s.rules.directDomains = (s.rules.directDomains || []).filter((d) => !isConflict(d));
+        s.rules.blockDomains = (s.rules.blockDomains || []).filter((d) => !isConflict(d));
         s.rules.proxyDomains = Array.from(new Set([...(s.rules.proxyDomains || []), ...YOUTUBE_GOOGLE_PRESET.proxyDomains])).slice(0, 3000);
+        s.settings.remoteDns = YOUTUBE_GOOGLE_PRESET.remoteDns || '1.1.1.1';
         s.settings.fragmentEnabled = true;
         s.settings.fragmentPreset = YOUTUBE_GOOGLE_PRESET.fragmentPreset;
+        s.settings.fragmentFallbackDelay = YOUTUBE_GOOGLE_PRESET.fragmentFallbackDelay || '100ms';
         s.settings.recordFragment = true;
         s.settings.dnsLeakProtection = true;
         s.settings.splitDns = normalizeSplitDns(YOUTUBE_GOOGLE_PRESET.splitDns, s.settings.splitDns);
+        s.settings.dpiUnblocker = { ...(s.settings.dpiUnblocker || {}), ...YOUTUBE_GOOGLE_PRESET.dpiUnblocker };
       });
-      pushNotification('پروفایل یوتیوب و گوگل فعال شد', 'Fragment، Split-DNS و دامنه‌های بهینه YouTube/Gemini اعمال شدند.', 'ok');
+      let unblockerStarted = false;
+      if (body && body.startDirectUnblocker) {
+        try {
+          await unblocker.start({ ...YOUTUBE_GOOGLE_PRESET.dpiUnblocker, setSystemProxy: Boolean(body.setSystemProxy) });
+          unblockerStarted = true;
+        } catch {}
+      }
+      if (blackBox) {
+        blackBox.record('youtube_preset_applied', {
+          severity: 'info',
+          summaryFa: 'پروفایل بهینه یوتیوب و گوگل اعمال شد و تداخل دامنه‌های قبلی پاک‌سازی شد.',
+        });
+      }
+      pushNotification('پروفایل یوتیوب و گوگل فعال شد', 'دامنه‌های کامل YouTube/Google/AI، Fragment تهاجمی، Split-DNS و پاکسازی تداخل GFW انجام شد.', 'ok');
       const warning = await restartIfRunning();
       broadcastState();
-      return sendJson(res, 200, { ok: true, preset: YOUTUBE_GOOGLE_PRESET, warning, state: publicState() });
+      return sendJson(res, 200, { ok: true, preset: YOUTUBE_GOOGLE_PRESET, unblockerStarted, warning, state: publicState() });
     }
 
     if (resource === 'free' && rest[0] === 'catalog' && method === 'GET') {
@@ -4750,25 +4916,10 @@ function createApp(options = {}) {
     }
 
     if (pathname.startsWith('/api/')) {
-      if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
-        const origin = req.headers.origin;
-        if (origin) {
-          let ok = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
-          if (!ok) {
-            try {
-              const o = new URL(origin);
-              const host = String(req.headers.host || '').toLowerCase();
-              const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase();
-              const originHost = o.hostname.toLowerCase();
-              if ((host && o.host.toLowerCase() === host) || (fwdHost && (o.host.toLowerCase() === fwdHost || originHost === fwdHost.split(':')[0]))) ok = true;
-              else if (originHost.endsWith('.freebuff.site') || originHost.endsWith('.freebuff.com') || originHost.endsWith('.run.app')) ok = true;
-            } catch { /* ignore */ }
-          }
-          if (!ok) {
-            httpError(res, 403, 'درخواست از مبدأ غیرمجاز رد شد');
-            return;
-          }
-        }
+      const sec = validateApiRequest(req);
+      if (!sec.ok) {
+        httpError(res, sec.status, sec.error);
+        return;
       }
       const segments = pathname.split('/').filter(Boolean).map((s) => {
         try {
@@ -4888,10 +5039,15 @@ function createApp(options = {}) {
     } catch {
       // ignore
     }
+    try {
+      await supervisor.stopAll();
+    } catch {
+      // ignore
+    }
     await new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, engine, unblocker, tor, sidecars, store, chaff, p2p, listen, close, publicState, get port() { return port; } };
+  return { server, engine, unblocker, tor, sidecars, store, chaff, p2p, ace, blackBox, secretVault, capabilityRegistry, strategyRegistry, supervisor, eventBus, listen, close, publicState, get port() { return port; } };
 }
 
 module.exports = { createApp };

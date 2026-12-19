@@ -80,6 +80,39 @@ const PUBLIC_FREE_FEEDS = [
       'https://cdn.jsdelivr.net/gh/yebekhe/TVC@main/subscriptions/xray/normal/mix',
     ],
   },
+  {
+    id: 'mahsa-app',
+    provider: 'mahsang',
+    nameFa: 'MahsaNG رایگان (عمومی / App)',
+    nameEn: 'MahsaNG Free (App)',
+    url: 'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/app/sub.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/app/sub.txt',
+      'https://fastly.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/app/sub.txt',
+    ],
+  },
+  {
+    id: 'mahsa-mci',
+    provider: 'mahsang',
+    nameFa: 'MahsaNG رایگان (همراه‌اول / MCI)',
+    nameEn: 'MahsaNG Free (MCI)',
+    url: 'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mci/sub_1.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mci/sub_1.txt',
+      'https://fastly.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mci/sub_1.txt',
+    ],
+  },
+  {
+    id: 'mahsa-mtn',
+    provider: 'mahsang',
+    nameFa: 'MahsaNG رایگان (ایرانسل / MTN)',
+    nameEn: 'MahsaNG Free (MTN)',
+    url: 'https://raw.githubusercontent.com/mahsanet/MahsaFreeConfig/main/mtn/sub_1.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mtn/sub_1.txt',
+      'https://fastly.jsdelivr.net/gh/mahsanet/MahsaFreeConfig@main/mtn/sub_1.txt',
+    ],
+  },
 ];
 
 function quickTcpProbe(host, port, timeoutMs = 2400) {
@@ -144,6 +177,8 @@ async function harvestFreeConfigs(store, {
   limit = 10,
   probeTimeoutMs = 2600,
   allowUnprobedFallback = false,
+  subscriptionId = 'free-community',
+  tag = 'free-auto',
   fetchFn = null,
   probeFn = null,
 } = {}) {
@@ -257,8 +292,8 @@ async function harvestFreeConfigs(store, {
     const cleanName = item.ms != null
       ? baseName
       : `${baseName} [Untested]`;
-    const added = store.addNode({ ...item.node, name: cleanName }, { subscriptionId: 'free-community' });
-    added.tags = Array.from(new Set([...(added.tags || []), usedUnprobedFallback ? 'free-untested' : 'free-auto']));
+    const added = store.addNode({ ...item.node, name: cleanName }, { subscriptionId: subscriptionId || 'free-community' });
+    added.tags = Array.from(new Set([...(added.tags || []), usedUnprobedFallback ? 'free-untested' : (tag || 'free-auto')]));
     const r = store.getResult(added.id);
     if (item.ms != null) {
       r.tcp = item.ms;
@@ -1460,9 +1495,10 @@ class FreeSidecarManager extends EventEmitter {
     const socksPort = await findFreeLocalPort();
     const workDir = ensureDir(path.join(this.dataDir, 'psiphon'));
     const cfgPath = path.join(workDir, 'psiphon.config');
+    const osTag = process.platform === 'win32' ? 'Windows_Sayeban' : process.platform === 'darwin' ? 'macOS_Sayeban' : 'Linux_Sayeban';
     fs.writeFileSync(cfgPath, JSON.stringify({
-      ClientPlatform: 'Linux_Sayeban',
-      ClientVersion: '1',
+      ClientPlatform: osTag,
+      ClientVersion: '3.2.0',
       LocalSocksProxyPort: socksPort,
       EgressRegion: String(cfg.region || '').trim() || undefined,
       PropagationChannelId: 'FFFFFFFFFFFFFFFF',

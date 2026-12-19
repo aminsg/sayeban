@@ -1,90 +1,249 @@
-# Sayeban | سایه‌بان
+<div align="center">
 
-کلاینت حرفه‌ای و چندموتوره پروکسی/VPN و ابزار مهندسی عبور از فیلترینگ با رابط کاربری فارسی (RTL) و انگلیسی، مناسب ویندوز، لینوکس، مک و وب/موبایل (PWA).
+<img src="docs/assets/hero-banner.jpg" alt="Sayeban — Adaptive Connectivity & Network Intelligence Platform" width="100%" />
 
----
+# Sayeban · سایه‌بان
 
-## هسته‌های سه‌گانه داخلی (Multi-Core Engine)
+**Adaptive Connectivity & Network Intelligence Platform (ACE)**
 
-می‌توانید در داشبورد یا بخش **تنظیمات ← هسته اتصال** با یک کلیک بین ۳ هسته جابه‌جا شوید و هسته‌های اختیاری را مستقیماً از داخل برنامه دانلود و نصب کنید:
+Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resilient circumvention workbench — built with bilingual Persian (RTL) & English UX for Windows, Linux, macOS, and Web/PWA.
 
-- **sing-box (پیش‌فرض):** پشتیبانی کامل از تونل **TUN**، پروتکل‌های **VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC / WireGuard / AnyTLS**، **WARP / Warp-in-Warp** و بهینه‌سازی‌های **PattNG**.
-- **Xray-core (XTLS):** سازگاری کامل با لینک‌های Xray، **xHTTP / SplitHTTP**، **Reality Vision**، **TLS Fragment (dialerProxy)** و **Native Balancers** (توزیع بار بومی).
-- **Mihomo (Clash Meta):** خروجی YAML استاندارد کلش، گروه **load-balance** واقعی (`consistent-hashing` / `round-robin`)، سازگاری با API کلش برای مانیتور زنده و پشتیبانی از `dialer-proxy`.
+[**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-> تغییر هسته، مسیرها و تنظیمات هنگام اتصال به‌صورت هوشمند و با حفظ پروکسی سیستم انجام می‌شود تا ارتباط قطع نشود.
+![Version](https://img.shields.io/badge/version-3.2.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
+![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
+![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-111%20passing-10b981?style=flat-square&labelColor=0f172a)
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
----
-
-## حالت‌های اتصال (Connection Modes)
-
-1. **تونل کامل (TUN):** تمام ترافیک سیستم (مرورگر، ترمینال، بازی‌ها و برنامه‌هایی که از پروکسی سیستم پیروی نمی‌کنند) از تونل عبور می‌کند. روی ویندوز نیاز به اجرای برنامه با دسترسی مدیر دارد (`Run-Sayeban-Admin-TUN.bat`).
-2. **پروکسی سیستم (System Proxy):** تنظیم خودکار پروکسی سیستم‌عامل (در ویندوز WinINET و متغیرهای `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` برای CMD/PowerShell/Git/Python؛ در مک `networksetup`؛ در لینوکس `gsettings`) همراه با بازگردانی خودکار هنگام قطع اتصال یا کرش.
-3. **پروکسی محلی (Local / LAN Proxy):** ارائه پورت HTTP/SOCKS5 روی `127.0.0.1:2080` یا تمام شبکه محلی (LAN) برای مرورگر، گوشی، تلویزیون یا کنسول.
+</div>
 
 ---
 
-## حالت‌های مسیریابی (Routing Modes)
+## Table of Contents
 
-- **هوشمند (Smart):** بایپس خودکار سایت‌های ایرانی، مسدودسازی تبلیغات (AdBlock)، پشتیبانی از لیست دامنه‌ها/IPهای مستقیم، پروکسی و مسدود و قوانین مخصوص هر برنامه.
-- **جهانی (Global):** عبور تمام ترافیک از سرور فعال (مناسب همراه با Kill Switch).
-- **مستقیم (Direct):** ارسال مستقیم تمام ترافیک بدون عبور از تونل (مناسب تست سریع).
-- **حالت قطعی اینترنت (Blackout Mode):** اولویت‌دهی به پیام‌رسان‌ها و سرویس‌های ضروری و مسدودسازی دامنه‌های پرمصرف/ردیاب.
-- **مسیریابی هوشمند جریان (Flow-Aware Routing):** جداسازی ترافیک تعاملی (چت، تماس، SSH) از ترافیک سنگین (ویدیو و دانلود).
-- **توزیع بار چندسروره (Load Balancer):** پخش ترافیک بین چند سرور سالم با الگوریتم **کمترین پینگ (Least Ping)** یا **چرخشی (Round Robin)**.
-
----
-
-## ابزارهای رایگان و عبور از سانسور بدون نیاز به سرور خریداری‌شده
-
-- **بازکننده مستقیم بدون VPN (GreenTunnel / GoodbyeDPI / gfw_resist_tls_proxy):** پروکسی محلی مبتنی بر **DoH** (`1.1.1.1` / `8.8.8.8` / `9.9.9.9`) با تکه‌تکه‌کردن بسته‌های اولیه `TLS ClientHello` و هدرهای HTTP در سه سطح: **متعادل**، **تهاجمی** و **۱ بایتی (Ultra Split)**.
-- **اتصال جادویی رایگان (Magic Free Connect) و Autopilot:** جستجو و تست خودکار سرورهای رایگان، راه‌اندازی WARP و فعال‌سازی پله‌ای مکانیزم‌های ضدسانسور هنگام اختلال.
-- **WARP، Warp-in-Warp و WARP معکوس (Reverse Chain):**
-  - ثبت خودکار اکانت رایگان **Cloudflare WARP / WARP+** و اسکن Endpoint تمیز.
-  - امکان قرار دادن **WARP / WARP+ روی کانفیگ شخصی شما** (`دستگاه ← کانفیگ شخصی ← WARP ← اینترنت`) همراه با محافظت خودکار در برابر حلقه (Cycle Guard).
-  - خروجی سازگار با **AmneziaWG** (`awg://` و فایل `.conf`).
-- **ابزارهای جانبی (Sidecars) با دانلود داخلی:** **Tor** (همراه با پل‌های آماده Snowflake / WebRTC TURN)، **Psiphon**، **DNSTT** (تانل DNS)، **I2P** و **ICMP Ping Tunnel**.
-- **بستر ابری رایگان (Free Serverless Hub):** تولید آماده کد و راهنمای قدم‌به‌قدم فارسی و انگلیسی برای **Cloudflare Workers**، **Deno Deploy** و **HuggingFace Spaces**.
-- **دورزدن اختلال اشتراک‌ها:** آینه‌های **Dead-Drop (DNS TXT)**، **Telegram Bot Dead-Drop**، **Offline Emergency Drop (HTML + WAV صوتی FSK)**، **Steganography (مخفی‌سازی در PNG)** و **P2P Share**.
-- **پشتیبانی کامل از PattNG:**
-  - شناسایی و اعمال خودکار پارامترهای `fp=unsafe`، `cs=...` (Cipher Suites)، `fm=...` (FinalMask JSON / Fragment) و `ech=...` در لینک‌های اشتراک.
-  - ویرایش مستقیم این موارد در تب‌های **امنیت و TLS / Reality** و **زنجیره و ضدسانسور** ویرایشگر کانفیگ.
+- [Overview](#overview)
+- [What's New in v3.1](#whats-new-in-v31)
+- [ACE — Adaptive Connectivity Engine](#ace--adaptive-connectivity-engine)
+- [Multi-Core Engine Matrix](#multi-core-engine-matrix)
+- [Connection & Routing Modes](#connection--routing-modes)
+- [Free Access, Sidecars & Anti-DPI Hub](#free-access-sidecars--anti-dpi-hub)
+- [Diagnostics, Pro Lab & Network Doctor](#diagnostics-pro-lab--network-doctor)
+- [Themes, Global Search & UX Craft](#themes-global-search--ux-craft)
+- [Security & Privacy Architecture](#security--privacy-architecture)
+- [Quick Start](#quick-start)
+- [Command-Line Interface (CLI)](#command-line-interface-cli)
+- [Building for Windows & Packaging](#building-for-windows--packaging)
+- [Project Architecture](#project-architecture)
+- [Testing](#testing)
+- [Roadmap](#roadmap)
+- [License](#license)
 
 ---
 
-## آزمایشگاه مهندسی و عملیات پیشرفته (Diagnostics ← Pro Lab)
+## Overview
 
-### ۱. آزمایشگاه شبکه و کشف فیلترینگ (Forensics)
-- **ممیز نشت واقعی (DNS / WebRTC / IPv6):** تست هم‌زمان DNS تونل، ریسک IPv6 و کاندیدهای واقعی WebRTC مرورگر.
-- **تحلیل‌گر نوع سانسور (Active DPI Lab):** مقایسه DNS سیستم با DoH، تشخیص **DNS Poisoning**، **RST Injection**، **فیلتر SNI** و **Throttling**.
-- **اسکنر رنج IP و CDN Sweep سفارشی (CIDR):** اسکن هم‌زمان رنج دلخواه (مثلاً `104.16.132.0/24`) با تست **TLS 1.3**، درصد **Packet Loss**، **Jitter** و جایگزینی خودکار بهترین IP روی سرور انتخابی.
-- **مانیتور زنده Jitter و پایداری:** رسم نمودار لحظه‌ای تأخیر، Jitter و افت بسته (ویژه ترید، بازی و SSH).
+<img src="docs/assets/dashboard-showcase.jpg" alt="Sayeban Dashboard Concept" width="100%" />
 
-### ۲. مسیریابی حرفه‌ای و بازرسی هسته (Engineering)
-- **توزیع بار چندسروره (Load Balancer)** روی هسته‌های sing-box، Xray و Mihomo.
-- **زنجیره‌سازی چندلایه بصری (N-Hop Chain Builder):** چیدمان دلخواه چند گام (`ورود ← میانی ← خروج`) با بررسی جلوگیری از حلقه.
-- **دیباگر زنده مسیریابی (Route Tracer):** نشان می‌دهد یک دامنه، IP یا برنامه دقیقاً با کدام قانون از کدام مسیر خارج می‌شود.
-- **بازرس کانفیگ نهایی:** نمایش و کپی دقیق خروجی **JSON (sing-box / Xray)** و **YAML (Mihomo)**.
+**Sayeban** (`سایه‌بان`, meaning *canopy / shelter*) goes beyond a simple proxy config manager. Instead of assuming one tunnel works everywhere, Sayeban **measures real network conditions**, detects interference patterns, selects among **five interchangeable core engines**, verifies **real outbound traffic** after connecting, and transparently reports what is actually available on your machine.
 
-### ۳. عملیات سرور، امنیت و اتوماسیون (Ops)
-- **نصب خودکار سرور شخصی روی VPS (1-Click Script):** تولید اسکریپت آماده Ubuntu/Debian برای **VLESS Reality**، **VLESS XHTTP**، **Hysteria2** و **TUIC v5**.
-- **سازنده تانل دوطرفه ایران ↔ خارج (Relay Generator):** تولید آماده پیکربندی **GOST Reverse TLS**، **Rathole**، **iptables NAT** و **sing-box Direct Relay**.
-- **گیت‌وی شبکه محلی و دستگاه‌های متصل (LAN Monitor):** نمایش جدول IP/MAC و اتصالات فعال دستگاه‌های خانه و امکان مسدودسازی/آزادسازی لحظه‌ای هر IP.
-- **گاوصندوق رمزنگاری‌شده (AES-256-GCM Vault):** قفل و رمزنگاری لیست سرورها، اشتراک‌ها و قوانین با رمز عبور (`scrypt`).
-- **دکمه اضطراری (Panic Mode — میانبر `Ctrl+Shift+X`):** قطع آنی تمام تونل‌ها و ابزارهای جانبی، پاک‌سازی پروکسی سیستم و تخلیه فوری لاگ‌ها.
-- **WebHook اتوماسیون:** ارسال اعلان رویدادها به سرویس خارجی (با مسدودسازی خودکار آدرس‌های شبکه داخلی/لوپ‌بک).
+### Core Principles
+
+- **Evidence over guesswork** — After connecting, Sayeban runs real proxy traffic verification instead of trusting a process exit code or local listening port.
+- **Honest strategy availability** — Every circumvention path is marked explicitly (`available`, `requires_install`, `requires_infra`, `requires_config`, `blocked`, `unavailable`, `unsupported`). Missing binaries or unreachable bridges are never masked as "connected".
+- **Zero-downtime switching** — Change cores, routing rules, or presets while connected without stranding your OS proxy configuration.
+- **Bilingual by design** — First-class Persian (RTL) and English (LTR) interfaces, tooltips (`Full` / `Medium` / `Off`), diagnostics explanations, and changelog.
+- **Safe local operation** — Built-in SSRF/DNS-rebinding guards, Origin checks on mutating routes, Tor cookie authentication, AES-256-GCM encrypted vault, and redacted diagnostic exports.
 
 ---
 
-## ابزار خط فرمان (CLI)
+## What's New in v3.2
 
-برای کنترل و اتوماسیون سایه‌بان از ترمینال یا اسکریپت‌ها:
+| Area | Highlights |
+| --- | --- |
+| **Bootstrap DNS Hardening** | Explicit `dns-bootstrap` / `default-nameserver` / `proxy-server-nameserver` routing across `sing-box`, `Xray`, and `Mihomo` eliminates cold-start DNS loops. |
+| **Upgraded System Tray** | Quick-switch all 5 cores, run ACE AutoPilot, check & inspect Google/Gemini 403 status, and toggle Kill Switch or Gaming Mode straight from the OS tray. |
+| **5-Core Benchmark** | One-click side-by-side comparison measuring config build time, protocol support, and real TCP/TLS handshake latency honestly across installed engines. |
+| **Rule Conflict Linter & Auto-Fix** | Flags exact overlaps, subdomain shadowing, duplicate entries, `.ir` conflicts, and conflicting process rules — with 1-click cleanup. |
+| **Per-Site Split-Tunnel & QUIC Tester** | Dedicated per-domain action + optional custom DNS across cores, plus a real UDP/443 QUIC/HTTP3 vs TCP/443 probe. |
+| **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
+| **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.2.0`.
+
+---
+
+## ACE — Adaptive Connectivity Engine
+
+<img src="docs/assets/ace-architecture.jpg" alt="ACE — Adaptive Connectivity Engine Pipeline" width="100%" />
+
+Introduced in `v3.0`, **ACE** (`src/intelligence/`) turns connection handling into a closed-loop adaptive pipeline:
+
+```mermaid
+flowchart LR
+    A["1. Fingerprint<br/>ISP / ASN / IPv6 / DNS"] --> B["2. Detect<br/>14 Interference Classes"]
+    B --> C["3. Rank & Learn<br/>EWMA + Thompson Sampling"]
+    C --> D["4. Connect<br/>Engine + Strategy"]
+    D --> E["5. Verify<br/>Real Outbound Traffic"]
+    E -->|Healthy| F["Record Success<br/>& Monitor"]
+    E -->|Failed| G["Failover & Escalate<br/>Next Viable Strategy"]
+    G --> D
+    F --> C
+```
+
+| Module | File | Responsibility |
+| --- | --- | --- |
+| **Network Fingerprint** | `src/intelligence/network-fingerprint.js` | Captures connection context (local environment, DNS latency, network profile hash). |
+| **Censorship Detector** | `src/intelligence/censorship-detector.js` | Multi-evidence classifier covering 14 restriction/interference categories (DNS poisoning, SNI resets, RST injection, throttling, QUIC drops, etc.). |
+| **Learning Engine** | `src/intelligence/learning-engine.js` | Contextual bandit scoring with **EWMA** decay and **Thompson Sampling** so strategies adapt over time per network context. |
+| **AutoPilot Engine** | `src/intelligence/ace-engine.js` | Orchestrates scan → rank → connect → real traffic verification → automatic failover without manual babysitting. |
+| **Network History** | `src/intelligence/network-history.js` | Persistent history of connectivity runs, failures, and latency outcomes. |
+| **Network Doctor** | `src/intelligence/network-doctor.js` | Evidence-driven troubleshooting report explaining *why* a path failed and concrete next actions. |
+
+---
+
+## Multi-Core Engine Matrix
+
+Switch between **5 core engines** from the Dashboard or **Settings → Core & Network**. Optional binaries can be fetched directly inside the app via **Engine Manager** (`src/core/engine-manager.js`) backed by a centralized **Process Supervisor** (`src/core/process-supervisor.js`).
+
+| Engine | Default | Protocols & Strengths | Config Generator |
+| --- | :---: | --- | --- |
+| **sing-box** | Yes | Full **TUN** support, VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AnyTLS, WARP / Warp-in-Warp, PattNG parameters | `src/config.js` |
+| **Xray-core (XTLS)** | Optional | Full Xray URI compatibility, **xHTTP / SplitHTTP**, **Reality Vision**, **TLS Fragment (`dialerProxy`)**, Native Balancers | `src/xray-config.js` |
+| **Mihomo (Clash Meta)** | Optional | Standard Clash YAML export, true `load-balance` (`consistent-hashing` / `round-robin`), Clash controller API, `dialer-proxy` | `src/mihomo-config.js` |
+| **Hysteria2 (standalone)** | Optional | Dedicated QUIC/UDP congestion-controlled engine for lossy or throttled links | `src/v22-suite.js` / `src/core/engine-manager.js` |
+| **GoST v3** | Optional | Multi-protocol tunneling, reverse TLS relays, flexible chaining & forwarding | `src/v22-suite.js` / `src/core/engine-manager.js` |
+
+> **Offline-safe node testing:** Test TCP/TLS and real proxy latency with an isolated temporary core instance (similar to v2rayN) without disconnecting your active VPN session.
+
+---
+
+## Connection & Routing Modes
+
+### Connection Modes
+
+1. **Full System Tunnel (TUN)** — Routes all system traffic (browsers, CLI tools, games, non-proxy-aware apps). Requires Administrator / root privileges (`Run-Sayeban-Admin-TUN.bat` on Windows).
+2. **System Proxy** — Configures OS-level proxy (`WinINET` + `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` on Windows; `networksetup` on macOS; `gsettings` on Linux) with automatic cleanup on disconnect or crash.
+3. **Local / LAN Proxy** — Exposes HTTP & SOCKS5 on `127.0.0.1:2080` or across your local LAN for phones, smart TVs, and consoles.
+
+### Routing Modes
+
+- **Smart** — Bypass domestic sites, block ads/trackers, apply custom domain/IP/process rules.
+- **Global** — Route all traffic through the active outbound (ideal with **Kill Switch**).
+- **Direct** — Send all traffic directly (fast baseline checks).
+- **Blackout Mode** — Prioritize essential messaging/services while suppressing heavy background domains.
+- **Flow-Aware Routing** — Separate interactive flows (chat, VoIP, SSH) from bulk traffic (streaming, downloads).
+- **Load Balancer** — Distribute across healthy servers using **Least Ping** or **Round Robin**.
+- **Built-in GFW Updater** — One-click refresh of Iran domains, GFWList, and ad-block lists using jsDelivr mirrors — with safe reset if a rule set ever causes regressions.
+
+---
+
+## Free Access, Sidecars & Anti-DPI Hub
+
+Sayeban bundles practical circumvention tools with **honest runtime status checks** (`src/strategies/registry.js`):
+
+- **Direct DPI Unblocker (No-VPN Mode)** — Local DoH-backed proxy (`1.1.1.1` / `8.8.8.8` / `9.9.9.9`) with `TLS ClientHello` and HTTP header fragmentation (`Balanced`, `Aggressive`, `Ultra 1-byte Split`) and a clean **YouTube & Google preset** that avoids conflicting GFW/direct rules.
+- **Cloudflare WARP / WARP+ & Reverse Chain** — Free account registration, clean Endpoint scanner, **Warp-in-Warp**, **Reverse Chain** (`Device → Personal Config → WARP → Internet`) with cycle guard, and **AmneziaWG** export (`awg://` / `.conf`).
+- **Sidecar Transports** — Managed download & lifecycle for **Tor** (`CookieAuthentication 1`, fail-fast check for `obfs4proxy` / `snowflake-client` pluggable transports), **Psiphon** (searchable country picker modal with install status & dynamic `ClientPlatform`), **DNSTT**, **I2P**, and **ICMP Ping Tunnel**.
+- **VPNGate & Free Sources** — Cached mirror fetching, sanitized `.ovpn` import into the server list, and free SOCKS5/HTTP proxy discovery with health monitoring.
+- **Free Serverless Deployment Hub** — Copy-paste templates and bilingual guides for **Cloudflare Workers**, **Deno Deploy**, and **HuggingFace Spaces**.
+- **Resilient Config Delivery** — DNS TXT Dead-Drop, Telegram Bot Dead-Drop, Offline Emergency Drop (HTML + FSK Audio WAV), PNG Steganography, and P2P Share.
+- **PattNG & NapsternetV Compatibility** — Automatic parsing and editing of `fp=unsafe`, `cs=...`, `fm=...`, `ech=...` plus `.npv` / `.npvt` / `.npvs` import & export.
+- **Clipboard Auto-Import (`Ctrl+V`)** — Paste any proxy URI, subscription link, or Base64 blob anywhere in the app to import immediately.
+
+---
+
+## Diagnostics, Pro Lab & Network Doctor
+
+<img src="docs/assets/security-lab.jpg" alt="Sayeban Security Vault & Active DPI Diagnostics Lab" width="100%" />
+
+### Forensics & Testing
+- **Google / Gemini / AI 403 Checker** — Verifies real usability against Google, Gemini, OpenAI, Claude, and YouTube.
+- **Real Leak Auditor** — Simultaneous DNS, IPv6, and WebRTC candidate leak checks.
+- **Active DPI Lab** — Compares OS DNS vs DoH to flag DNS poisoning, RST injection, SNI filtering, and throttling.
+- **CIDR / CDN IP Sweep** — Concurrent scanning of custom ranges (e.g., `104.16.132.0/24`) with TLS 1.3 handshake timing, packet loss, jitter, and one-click endpoint swap.
+- **Live Jitter & Traffic Flow** — Real-time packet stability plots, genuine throughput sparklines, and live connection radar.
+- **Network Black Box** — Structured event timeline with automatic secret redaction for bug reports and diagnostics export.
+
+### Engineering & Operations
+- **Visual N-Hop Chain Builder** — Drag-and-order `Entry → Relay → Exit` chains with cycle prevention.
+- **Route Tracer** — Shows the exact rule and outbound matching any domain, IP, or executable.
+- **Final Config Inspector** — Live preview and copy of generated **sing-box JSON**, **Xray JSON**, or **Mihomo YAML**.
+- **1-Click VPS Setup & Relay Generator** — Generates Ubuntu/Debian setup scripts (VLESS Reality, VLESS XHTTP, Hysteria2, TUIC v5) and Iran ↔ Foreign relays (GOST Reverse TLS, Rathole, iptables NAT, sing-box Direct Relay).
+- **LAN Gateway Monitor & Automation WebHooks** — Inspect connected LAN devices (IP/MAC), block/unblock IPs, and dispatch filtered event WebHooks.
+- **Usage Reports & Automation Profiles** — Daily/monthly consumption by server/country/app plus schedule/Wi-Fi triggered profiles.
+
+---
+
+## Themes, Global Search & UX Craft
+
+<img src="docs/assets/themes-showcase.jpg" alt="Sayeban 20 Architectural Theme Presets" width="100%" />
+
+- **20 Distinct Architectural Themes** — Not just palette swaps: layout geometry, borders, glass blur, grid textures, and typography shift across:
+  `midnight-teal`, `obsidian-violet`, `emerald-cyber`, `amber-carbon`, `daylight-crisp`, `aero-glass`, `paper-editorial`, `bento-brutal`, `hud-command`, `nordic-soft`, `synthwave-grid`, `matrix-mono`, `swiss-bauhaus`, `royal-obsidian`, `oceanic-depth`, `solarized-warm`, `sakura-mist`, `blueprint-cad`, `clay-neumorph`, `stealth-oled`.
+- **Custom Theme Studio + Random & Auto-Rotate** — Create/import/export custom JSON themes, generate harmonized random themes with one click, and schedule automatic theme rotation.
+- **3-Mode Contextual Tooltips (`؟`)** — Toggle between **Full**, **Medium** (essential guidance only), and **Off** directly from the sidebar footer.
+- **Global Search (`Ctrl+K` / `Cmd+K`)** — Fuzzy jump to any tool, settings tab, diagnostic module, or theme.
+- **Mobile Portal & PWA (`/mobile`)** — Installable mobile dashboard for sharing configs across devices on your LAN.
+- **250+ Country Flags** — Bundled `flag-icons` with bilingual country, city, and datacenter recognition.
+
+---
+
+## Security & Privacy Architecture
+
+| Safeguard | Module | Details |
+| --- | --- | --- |
+| **Encrypted Secret Vault** | `src/security/secret-vault.js` | `AES-256-GCM` authenticated encryption with `scrypt` key derivation. |
+| **SSRF & DNS-Rebinding Guard** | `src/security/url-validator.js` | Blocks private/loopback/metadata targets including hex-normalized IPv4-mapped IPv6 (`::ffff:7f00:1`). |
+| **API Origin & Token Protection** | `src/security/api-security.js` | Enforces Origin checks across mutating HTTP methods (`POST`/`PUT`/`PATCH`/`DELETE`) and supports optional `SAYEBAN_API_TOKEN`. |
+| **Tor Control Authentication** | `src/tor.js` | Enables `CookieAuthentication 1` and fails fast when required pluggable transport binaries are absent. |
+| **Privacy Audit & Panic Mode** | `src/security/privacy-audit.js` | Built-in security posture checks, automatic secret redaction in Black Box exports, and instant **Panic Mode** (`Ctrl+Shift+X`) to drop tunnels, restore system proxy, and wipe logs. |
+
+---
+
+## Quick Start
+
+**Requirements:** Node.js `>= 18`
+
+```bash
+git clone <repository-url>
+cd sayeban
+npm install
+
+# Run web interface on http://127.0.0.1:3000
+npm start
+
+# Or launch the Electron desktop app
+npm run desktop
+```
+
+### Helpful npm Scripts
+
+```bash
+npm run dev              # Start web server (node src/web.js)
+npm run build            # Syntax check across src/*.js
+npm run lint             # Validate JS modules
+npm test                 # Run automated test suite (node --test)
+npm run engine:fetch     # Download core engine binaries
+npm run package:win      # Build portable Windows package
+npm run package:linux    # Build portable Linux package
+npm run installer:win    # Build Windows installer
+npm run installer:linux  # Build Linux installer
+```
+
+---
+
+## Command-Line Interface (CLI)
+
+Control Sayeban from scripts, terminals, or task schedulers via `scripts/sayeban-cli.mjs`:
 
 ```bash
 node scripts/sayeban-cli.mjs status
 node scripts/sayeban-cli.mjs connect
 node scripts/sayeban-cli.mjs disconnect
 node scripts/sayeban-cli.mjs select auto
+node scripts/sayeban-cli.mjs test
 node scripts/sayeban-cli.mjs trace openai.com chrome.exe
 node scripts/sayeban-cli.mjs leak-test
 node scripts/sayeban-cli.mjs config mihomo
@@ -93,27 +252,16 @@ node scripts/sayeban-cli.mjs panic
 
 ---
 
-## شخصی‌سازی ظاهر، پرچم‌ها و موبایل (PWA)
+## Building for Windows & Packaging
 
-- **۵ پوسته آماده + رنگ دلخواه:** شامل `midnight-teal`، `obsidian-violet`، `emerald-cyber`، `amber-carbon` و تم روشن `daylight-crisp`، به‌همراه تنظیم گردی گوشه‌ها، اندازه فونت و دکمه تغییر سریع تم روشن/تیره.
-- **پوشش کامل پرچم کشورها:** تشخیص بیش از ۲۵۰ کشور، شهر و اصطلاح دیتاسنتر (فارسی/انگلیسی)، ایموجی پرچم و پسوند دامنه.
-- **پورتال موبایل و PWA:** قابل نصب روی گوشی از مسیر `/mobile` با اشتراک اشتراک/کانفیگ سازگار با اپ‌های موبایل.
+Double-click **`build-windows.bat`** on Windows to build a portable bundle with ZIP archive and an elevated TUN launcher (`Run-Sayeban-Admin-TUN.bat`):
 
----
+- Automatically detects local proxies (`2080`, `10809`, `10808`, `7890`, `7897`) for reliable core downloads.
+- Validates Node.js `>= 18` before starting.
+- Offers 3 interactive modes: Standard (`sing-box + wintun + Tor + Geo rules + ZIP`), Multi-Core (`+ Xray-core + Mihomo + ZIP`), and Clean Rebuild.
 
-## ساخت نسخه ویندوز (به‌صورت یک‌کلیک یا خودکار)
-
-فایل `build-windows.bat` در ریشه پروژه ارتقا داده شده و فقط با دوبار کلیک نسخه قابل‌حمل ویندوز همراه با **فایل ZIP** و میانبر اجرای مدیر (`Run-Sayeban-Admin-TUN.bat`) را می‌سازد:
-
-- **تشخیص خودکار پروکسی محلی** (`2080`، `10809`، `10808`، `7890`، `7897`) برای دانلود بدون مشکل هسته‌ها.
-- **بررسی نسخه Node.js (حداقل نسخه ۱۸)** پیش از شروع.
-- **منوی تعاملی ۳ حالته:**
-  1. نسخه استاندارد (`sing-box + wintun + Tor + Geo rules + ZIP`)
-  2. نسخه کامل سه‌هسته‌ای (`sing-box + Xray-core + Mihomo + ZIP`)
-  3. بازسازی تمیز (`Clean rebuild`)
-
-### اجرا با پارامتر (مناسب اسکریپت یا CI)
 ```bat
+:: Scripted / CI flags
 build-windows.bat /auto
 build-windows.bat /auto /all-cores /zip
 build-windows.bat /auto /proxy=10809 /clean
@@ -121,28 +269,67 @@ build-windows.bat /auto /proxy=10809 /clean
 
 ---
 
-## اجرا در حالت توسعه و تست‌ها
+## Project Architecture
 
-```bash
-npm install
-npm run web        # اجرای نسخه وب روی http://127.0.0.1:3000
-npm start          # اجرای نسخه وب/سرور محلی
-npm run desktop    # اجرای نسخه دسکتاپ (Electron)
-npm test           # اجرای مجموعه کامل تست‌های خودکار
+```text
+sayeban/
+├── electron/                # Electron desktop shell, tray menu & native notifications
+├── public/                  # Bilingual RTL/LTR UI (20 themes, Global Search, PWA)
+│   ├── app.js               # Main SPA state, sub-tabs, theme studio & controls
+│   ├── ace-ui.js            # ACE Intelligence dashboard & AutoPilot UI
+│   ├── pro-lab.js           # Diagnostics, Forensics & Ops workbench
+│   ├── config-editor.js     # Full protocol, TLS/Reality, PattNG & chain editor
+│   ├── i18n.js              # Persian (FA) & English (EN) translation dictionaries
+│   ├── tooltips.js          # 3-mode contextual tooltips (Full / Medium / Off)
+│   └── styles.css           # Architectural theme system & responsive layout
+├── scripts/                 # CLI controller, engine fetcher, packager & installers
+├── src/
+│   ├── core/                # Engine Manager (5 cores), Event Bus, Process Supervisor
+│   ├── intelligence/        # ACE Engine, Censorship Detector, Learning Engine, Doctor
+│   ├── diagnostics/         # Comprehensive network diagnostics & Black Box
+│   ├── security/            # API security, URL validator, Secret Vault, Privacy Audit
+│   ├── strategies/          # Honest strategy interface & availability registry
+│   ├── server/              # Modular v3 API routes (routes-v3.js)
+│   ├── config.js            # sing-box configuration generator
+│   ├── xray-config.js       # Xray-core configuration generator
+│   ├── mihomo-config.js     # Mihomo (Clash Meta) YAML generator
+│   ├── dpi-unblocker.js     # DoH + TLS/HTTP fragmentation proxy
+│   ├── forensics.js         # CIDR sweep, Active DPI Lab, leak & jitter analyzers
+│   ├── ops-tools.js         # Route tracer, VPS script, relay builder, LAN monitor
+│   ├── free-access.js       # VPNGate, free sources, YouTube preset, GFW updater
+│   ├── v22-suite.js         # Google 403 checker, NapsternetV, Hysteria2/GoST, reports
+│   └── server.js            # Main REST API & live SSE event stream
+├── docs/assets/             # README showcase visuals
+└── test/                    # Automated Node.js test suites (node --test)
 ```
 
-## ساختار پروژه
+---
 
-- `src/server.js` — REST API و استریم زنده (SSE)
-- `src/engine.js` — مدیریت هسته‌های `sing-box`، `Xray-core` و `Mihomo`
-- `src/config.js` / `src/xray-config.js` / `src/mihomo-config.js` — تولیدکننده‌های پیکربندی هر سه هسته
-- `src/dpi-unblocker.js` — بازکننده مستقیم بدون VPN (تکه‌تکه‌کردن TLS/HTTP + DoH)
-- `src/forensics.js` — اسکنر CIDR، آزمایشگاه DPI، تست نشت و خلاصه Jitter
-- `src/ops-tools.js` — ردیاب مسیر، نصب VPS، تانل رله، مانیتور LAN، گاوصندوق رمزنگاری‌شده و WebHook
-- `public/pro-lab.js` — رابط گرافیکی آزمایشگاه مهندسی و عملیات پیشرفته
-- `scripts/sayeban-cli.mjs` — ابزار خط فرمان اتوماسیون
-- `build-windows.bat` — اسکریپت هوشمند ساخت یک‌کلیک نسخه ویندوز + ZIP
+## Testing
 
-## مجوز
+Run the entire automated test suite with zero external test runner dependencies:
 
-کد برنامه تحت **GPL-3.0-or-later** منتشر شده است. جزئیات مجوزهای شخص ثالث در `THIRD_PARTY_NOTICES.md` قرار دارد.
+```bash
+npm test
+```
+
+Latest verified suite run: **113 tests total — 111 passed, 0 failed, 2 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, and end-to-end HTTP integration tests.
+
+---
+
+## Roadmap
+
+Planned ideas for upcoming **Sayeban 3.2+** releases:
+
+- **Bootstrap DNS Hardening** — Dedicated local bootstrap resolver routing for `dns-local` across every core to eliminate cold-start resolution loops.
+- **Richer Desktop Tray Actions** — Live server/core quick-switch, AutoPilot toggle, and one-click Google 403 status right from the OS tray menu.
+- **Side-by-Side Core Benchmark Chart** — Compare latency, throughput, and stability across `sing-box`, `Xray`, `Mihomo`, `Hysteria2`, and `GoST` on the same node.
+- **Encrypted Cloud Sync** — Optional end-to-end encrypted profile & server sync via WebDAV or private GitHub Gist.
+- **Rule Conflict Linter** — Visual detector flagging overlapping direct/proxy/GFW rules before applying changes.
+- **Automated Multi-OS Release Pipeline** — Matrix builds for Windows, Linux, and macOS with SHA-256 checksums and signed release artifacts.
+
+---
+
+## License
+
+Sayeban is released under the **GPL-3.0-or-later** license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream core and dependency attributions.

@@ -54,6 +54,8 @@ function defaultState() {
       autoTestAfterImport: false,
       autoTestAfterUpdate: false,
       remoteDns: '1.1.1.1',
+      bootstrapDns: '1.1.1.1',
+      siteProfiles: [],
       language: 'fa',
       ipv6: true,
       tunStack: 'mixed',

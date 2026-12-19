@@ -147,16 +147,27 @@ function createWindow(url) {
   });
 }
 
-async function trayApi(endpoint, body) {
-  if (!appServer || !appServer.port) return;
+async function trayApi(endpoint, body, notifyLabel) {
+  if (!appServer || !appServer.port) return null;
   try {
-    await fetch(`http://127.0.0.1:${appServer.port}${endpoint}`, {
+    const res = await fetch(`http://127.0.0.1:${appServer.port}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {}),
     });
-  } catch {}
-  rebuildTrayMenu();
+    const data = await res.json().catch(() => null);
+    if (notifyLabel && data) {
+      const msg = (data.report && data.report.summaryFa)
+        || (data.ace && data.ace.lastReasonFa)
+        || (data.ok ? 'انجام شد' : (data.error || 'ناموفق'));
+      showDesktopNotification({ title: notifyLabel, body: msg });
+    }
+    rebuildTrayMenu();
+    return data;
+  } catch {
+    rebuildTrayMenu();
+    return null;
+  }
 }
 
 function rebuildTrayMenu() {
@@ -167,12 +178,20 @@ function rebuildTrayMenu() {
   const isFa = settings.language !== 'en';
   const isUp = eng.status === 'running';
   const isBusy = eng.status === 'starting';
+  const activeCore = settings.coreType || 'sing-box';
+  const acePhase = (st.v3 && st.v3.ace && st.v3.ace.phase) || 'idle';
 
   const statusText = isUp
-    ? (isFa ? '● متصل و ایمن' : '● Connected')
+    ? (isFa ? `● متصل و ایمن (${activeCore})` : `● Connected (${activeCore})`)
     : isBusy
       ? (isFa ? '◐ در حال اتصال…' : '◐ Connecting…')
       : (isFa ? '○ آماده اتصال' : '○ Disconnected');
+
+  const activeNodeResult = st.selected && st.results ? st.results[st.selected] : null;
+  const googleCheck = activeNodeResult && activeNodeResult.googleCheck ? activeNodeResult.googleCheck : null;
+  const googleStatusLabel = googleCheck
+    ? (isFa ? `وضعیت گوگل/جمینای: ${googleCheck.okCount}/${googleCheck.total}` : `Google/Gemini: ${googleCheck.okCount}/${googleCheck.total}`)
+    : (isFa ? 'بررسی 403 گوگل / جمینای' : 'Check Google / Gemini 403');
 
   const nodes = [...(st.nodes || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
   const serverItems = [
@@ -202,6 +221,19 @@ function rebuildTrayMenu() {
     })),
   ];
 
+  const coreItems = [
+    ['sing-box', 'sing-box'],
+    ['xray', 'Xray-core (XTLS)'],
+    ['mihomo', 'Mihomo (Clash Meta)'],
+    ['hysteria', 'Hysteria2'],
+    ['gost', 'GoST v3'],
+  ].map(([id, label]) => ({
+    label,
+    type: 'radio',
+    checked: activeCore === id,
+    click: () => trayApi('/api/settings', { settings: { coreType: id } }, isFa ? `هسته: ${label}` : `Core: ${label}`),
+  }));
+
   const mode = settings.mode || 'system';
   const routing = st.routingMode || 'smart';
 
@@ -213,8 +245,17 @@ function rebuildTrayMenu() {
       enabled: !isBusy,
       click: () => trayApi(isUp ? '/api/disconnect' : '/api/connect', {}),
     },
+    {
+      label: isFa ? `🤖 اجرای AutoPilot هوشمند (${acePhase})` : `🤖 Run ACE AutoPilot (${acePhase})`,
+      click: () => trayApi('/api/v3/ace/autopilot', { allowConnect: true }, isFa ? 'سایه‌بان ACE' : 'Sayeban ACE'),
+    },
+    {
+      label: `🔍 ${googleStatusLabel}`,
+      click: () => trayApi('/api/nodes/check-google', {}, isFa ? 'بررسی گوگل / جمینای' : 'Google / Gemini Check'),
+    },
     { type: 'separator' },
     { label: isFa ? 'سرور فعال' : 'Active Server', submenu: serverItems },
+    { label: isFa ? 'هسته اتصال (۵ موتور)' : 'Core Engine (5 Cores)', submenu: coreItems },
     {
       label: isFa ? 'حالت اتصال' : 'Connection Mode',
       submenu: [
@@ -230,6 +271,19 @@ function rebuildTrayMenu() {
         { label: isFa ? 'تونل سراسری' : 'Global Tunnel', type: 'radio', checked: routing === 'global', click: () => trayApi('/api/rules', { routingMode: 'global' }) },
         { label: isFa ? 'مستقیم' : 'Direct', type: 'radio', checked: routing === 'direct', click: () => trayApi('/api/rules', { routingMode: 'direct' }) },
       ],
+    },
+    { type: 'separator' },
+    {
+      label: isFa ? 'سوئیچ قطع اضطراری (Kill Switch)' : 'Kill Switch',
+      type: 'checkbox',
+      checked: Boolean(settings.killSwitch),
+      click: (item) => trayApi('/api/settings', { settings: { killSwitch: item.checked } }),
+    },
+    {
+      label: isFa ? 'حالت بازی (کاهش پینگ)' : 'Gaming Mode',
+      type: 'checkbox',
+      checked: Boolean(settings.gamingMode),
+      click: (item) => trayApi('/api/settings', { settings: { gamingMode: item.checked } }),
     },
     { type: 'separator' },
     { label: isFa ? 'نمایش پنجره سایه‌بان' : 'Show Sayeban', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },

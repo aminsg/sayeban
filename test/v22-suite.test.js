@@ -46,6 +46,16 @@ test('checkGoogleAiAccess returns accurate verdict via injected probeFn', async 
     probeFn: async (ep) => ({ status: ep.id === 'gemini' ? 403 : 200, body: ep.id === 'gemini' ? 'denied' : 'ok', ms: 55 }),
   });
   assert.equal(b403.verdict, 'blocked_403');
+  const gemRow = b403.results.find((r) => r.id === 'gemini');
+  assert.ok(gemRow);
+  assert.equal(gemRow.labelEn, 'Gemini');
+  assert.equal(gemRow.serviceEn, 'Gemini');
+  assert.match(gemRow.labelFa, /جمینای/);
+  assert.equal(gemRow.stateLabelEn, 'HTTP 403');
+  assert.match(gemRow.stateLabelFa, /403/);
+  const okRow = b403.results.find((r) => r.id === 'openai');
+  assert.equal(okRow.serviceEn, 'OpenAI');
+  assert.equal(okRow.stateLabelEn, 'OK');
 
   const geo = await checkGoogleAiAccess({
     proxyPort: null,
@@ -154,7 +164,7 @@ test('Usage ledger, stability stats, and automation rule evaluator', () => {
   assert.equal(matched.length, 2);
 });
 
-test('Server v2.2 HTTP API: version 2.2.0, 5 cores, 20 themes, tooltipMode, npv, usage, notifications, automation', async () => {
+test('Server v2.2/v3.2 HTTP API: version 3.2.0, 5 cores, 20 themes, tooltipMode, npv, usage, notifications, automation', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-v22-srv-'));
   const app = createApp({
     dataDir,
@@ -162,8 +172,8 @@ test('Server v2.2 HTTP API: version 2.2.0, 5 cores, 20 themes, tooltipMode, npv,
     publicDir: path.join(__dirname, '..', 'public'),
     port: 0,
   });
-  const port = await app.start();
-  const base = `http://127.0.0.1:${port}`;
+  const info = await app.listen();
+  const base = info.url;
   const reqJson = async (method, p, body) => {
     const res = await fetch(`${base}${p}`, {
       method,
@@ -175,7 +185,12 @@ test('Server v2.2 HTTP API: version 2.2.0, 5 cores, 20 themes, tooltipMode, npv,
 
   try {
     const ver = await reqJson('GET', '/api/version');
-    assert.equal(ver.json.version, '2.2.0');
+    assert.equal(ver.json.version, '3.2.0');
+
+    const cl = await reqJson('GET', '/api/changelog');
+    assert.equal(cl.status, 200);
+    assert.ok(Array.isArray(cl.json.entries[0].changesFa) && cl.json.entries[0].changesFa.length > 0);
+    assert.ok(Array.isArray(cl.json.entries[0].changesEn) && cl.json.entries[0].changesEn.length > 0);
 
     // 5 cores accepted
     for (const c of ['hysteria', 'gost', 'mihomo', 'xray', 'sing-box']) {

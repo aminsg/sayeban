@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseDomainEntries, cleanPort } = require('./config');
+const { parseDomainEntries, cleanPort, resolveBootstrapIp, normalizeSiteProfiles } = require('./config');
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -336,10 +336,19 @@ function buildMihomoConfig(state, opts = {}) {
 
   for (const d of blockParsed.domains) rules.push(`DOMAIN-SUFFIX,${d},REJECT`);
   for (const c of blockParsed.cidrs) rules.push(`IP-CIDR,${c},REJECT,no-resolve`);
+  const siteProfiles = normalizeSiteProfiles(settings);
+  for (const sp of siteProfiles) {
+    const tgt = sp.action === 'block' ? 'REJECT' : (sp.action === 'direct' ? 'DIRECT' : (sp.action === 'warp' && hasWarp ? 'warp' : 'proxy'));
+    rules.push(`DOMAIN-SUFFIX,${sp.domain},${tgt}`);
+  }
+  const bootstrapIp = resolveBootstrapIp(settings);
+  if (bootstrapIp && !settings.killSwitch) {
+    rules.push(`IP-CIDR,${bootstrapIp.includes(':') ? `${bootstrapIp}/128` : `${bootstrapIp}/32`},DIRECT,no-resolve`);
+  }
 
   if (Array.isArray(rulesCfg.appRules)) {
     for (const ar of rulesCfg.appRules) {
-      const app = String(ar.app || '').trim();
+      const app = String(ar.app || ar.process || '').trim();
       if (!app) continue;
       const target = ar.action === 'direct' ? 'DIRECT' : (ar.action === 'block' ? 'REJECT' : 'proxy');
       rules.push(`PROCESS-NAME,${app},${target}`);
@@ -382,23 +391,29 @@ function buildMihomoConfig(state, opts = {}) {
         if (!s) return fb;
         return /^https?:\/\//i.test(s) ? s : `https://${s}/dns-query`;
       };
+      const bootList = Array.from(new Set([bootstrapIp || '1.1.1.1', '223.5.5.5']));
       const baseDns = {
         enable: true,
         ipv6: Boolean(settings.ipv6 !== false),
         'enhanced-mode': 'fake-ip',
+        'default-nameserver': bootList,
+        'proxy-server-nameserver': bootList,
         nameserver: [toDoh((sd && sd.enabled && sd.defaultDns) || settings.remoteDns, 'https://1.1.1.1/dns-query'), 'https://8.8.8.8/dns-query'],
         fallback: ['https://1.0.0.1/dns-query', 'https://dns.google/dns-query'],
       };
+      const policy = {};
+      for (const sp of siteProfiles) {
+        if (sp.dns) policy[`+.${sp.domain}`] = toDoh(sp.dns, 'https://1.1.1.1/dns-query');
+      }
       if (sd && sd.enabled) {
-        const policy = {};
         if (sd.domesticDns) policy['+.ir'] = String(sd.domesticDns).includes('://') ? sd.domesticDns : `${sd.domesticDns}`;
         if (sd.aiDns) policy['+.openai.com,+.chatgpt.com,+.claude.ai,+.anthropic.com'] = toDoh(sd.aiDns, 'https://1.1.1.1/dns-query');
         if (sd.streamingDns) policy['+.youtube.com,+.googlevideo.com,+.netflix.com,+.spotify.com'] = toDoh(sd.streamingDns, 'https://8.8.8.8/dns-query');
         if (sd.workDns && Array.isArray(sd.workDomains) && sd.workDomains.length) {
           policy[sd.workDomains.map((d) => `+.${d}`).join(',')] = toDoh(sd.workDns, 'https://9.9.9.9/dns-query');
         }
-        if (Object.keys(policy).length) baseDns['nameserver-policy'] = policy;
       }
+      if (Object.keys(policy).length) baseDns['nameserver-policy'] = policy;
       return baseDns;
     })(),
     ...(settings.mode === 'tun' ? {

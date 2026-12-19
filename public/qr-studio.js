@@ -1,0 +1,356 @@
+(function () {
+  'use strict';
+
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const PALETTES = {
+    theme: { labelFa: 'هماهنگ با تم', labelEn: 'Match Theme', c1: null, c2: null },
+    teal: { labelFa: 'فیروزه‌ای اقیانوسی', labelEn: 'Teal Cyan', c1: '#0d9488', c2: '#0284c7' },
+    violet: { labelFa: 'بنفش سلطنتی', labelEn: 'Violet Indigo', c1: '#7c3aed', c2: '#db2777' },
+    emerald: { labelFa: 'زمردی سایبری', labelEn: 'Emerald Mint', c1: '#059669', c2: '#0d9488' },
+    amber: { labelFa: 'طلایی کهربایی', labelEn: 'Amber Gold', c1: '#d97706', c2: '#dc2626' },
+    mono: { labelFa: 'تک‌رنگ کلاسیک', labelEn: 'Monochrome', c1: '#0f172a', c2: '#1e293b' },
+  };
+
+  function readThemeColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const teal = (cs.getPropertyValue('--teal') || '#2dd4bf').trim() || '#2dd4bf';
+    const cyan = (cs.getPropertyValue('--cyan') || '#38bdf8').trim() || '#38bdf8';
+    return { c1: teal, c2: cyan };
+  }
+
+  function resolvePalette(paletteId, style) {
+    if (style === 'classic') return { c1: '#000000', c2: '#000000' };
+    const p = PALETTES[paletteId] || PALETTES.theme;
+    if (!p.c1) return readThemeColors();
+    return { c1: p.c1, c2: p.c2 };
+  }
+
+  function isFinderZone(r, c, n) {
+    const tl = r < 7 && c < 7;
+    const tr = r < 7 && c >= n - 7;
+    const bl = r >= n - 7 && c < 7;
+    return tl || tr || bl;
+  }
+
+  function drawFinder(x, y, size, style, fgAttr) {
+    const outerR = style === 'classic' ? 0 : (style === 'minimal' ? 1.2 : 1.6);
+    const innerR = style === 'classic' ? 0 : (style === 'minimal' ? 0.6 : 0.9);
+    const strokeW = size / 7;
+    return `
+      <rect x="${x + strokeW / 2}" y="${y + strokeW / 2}" width="${size - strokeW}" height="${size - strokeW}" rx="${outerR}" fill="none" stroke="${fgAttr}" stroke-width="${strokeW}"/>
+      <rect x="${x + strokeW * 2}" y="${y + strokeW * 2}" width="${strokeW * 3}" height="${strokeW * 3}" rx="${innerR}" fill="${fgAttr}"/>
+    `;
+  }
+
+  function buildQrCardSvg(text, opts = {}) {
+    const enc = window.SayebanQR && window.SayebanQR.encodeMatrix;
+    if (!enc) return null;
+    const mat = enc(text);
+    if (!mat) return null;
+
+    const style = opts.style || 'sayeban';
+    const shape = opts.shape || 'rounded';
+    const showLogo = opts.showLogo !== false && style !== 'classic';
+    const showHeader = opts.showHeader !== false && style !== 'classic';
+    const title = String(opts.title || 'Sayeban').slice(0, 34);
+    const proto = String(opts.protocol || '').toUpperCase().slice(0, 12);
+    const subtitle = String(opts.subtitle || '').slice(0, 42);
+    const { c1, c2 } = resolvePalette(opts.palette || 'theme', style);
+
+    const n = mat.length;
+    const quiet = 3;
+    const qrUnits = n + quiet * 2;
+    const cardW = 360;
+    const padX = 28;
+    const headerH = showHeader ? 68 : 24;
+    const qrBoxSize = cardW - padX * 2;
+    const footerH = style === 'classic' ? 24 : 46;
+    const cardH = headerH + qrBoxSize + footerH;
+    const modSize = (qrBoxSize - 24) / qrUnits;
+    const qrOriginX = padX + 12;
+    const qrOriginY = headerH + 12;
+
+    const isDarkCard = style === 'sayeban' || style === 'neon';
+    const cardBgStart = style === 'sayeban' ? '#0b1222' : (style === 'neon' ? '#050816' : '#ffffff');
+    const cardBgEnd = style === 'sayeban' ? '#131d35' : (style === 'neon' ? '#111b3a' : '#f8fafc');
+    const cardBorder = style === 'neon' ? c1 : (isDarkCard ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)');
+    const textMain = isDarkCard ? '#f8fafc' : '#0f172a';
+    const textSub = isDarkCard ? '#94a3b8' : '#475569';
+    const trayBg = '#ffffff';
+    const gradId = `sybQrG_${Math.floor(Math.random() * 1e6)}`;
+    const bgId = `sybCardBg_${Math.floor(Math.random() * 1e6)}`;
+    const fgAttr = style === 'classic' ? '#000000' : (style === 'minimal' && (opts.palette === 'mono' || !opts.palette) ? '#0f172a' : `url(#${gradId})`);
+
+    // Conservative logo cutout so ECC-L cameras still read smoothly
+    const logoSizeMods = showLogo && n >= 25 ? Math.min(5, Math.max(3, Math.floor(n * 0.13) | 1)) : 0;
+    const logoMin = Math.floor((n - logoSizeMods) / 2);
+    const logoMax = logoMin + logoSizeMods - 1;
+
+    let modulesSvg = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (mat[r][c] !== 1) continue;
+        if (isFinderZone(r, c, n)) continue;
+        if (logoSizeMods && r >= logoMin && r <= logoMax && c >= logoMin && c <= logoMax) continue;
+        const x = qrOriginX + (c + quiet) * modSize;
+        const y = qrOriginY + (r + quiet) * modSize;
+        if (shape === 'dots') {
+          const rad = modSize * 0.44;
+          modulesSvg += `<circle cx="${(x + modSize / 2).toFixed(2)}" cy="${(y + modSize / 2).toFixed(2)}" r="${rad.toFixed(2)}" fill="${fgAttr}"/>`;
+        } else if (shape === 'diamond') {
+          const cx = x + modSize / 2;
+          const cy = y + modSize / 2;
+          const h = modSize * 0.48;
+          modulesSvg += `<polygon points="${cx.toFixed(2)},${(cy - h).toFixed(2)} ${(cx + h).toFixed(2)},${cy.toFixed(2)} ${cx.toFixed(2)},${(cy + h).toFixed(2)} ${(cx - h).toFixed(2)},${cy.toFixed(2)}" fill="${fgAttr}"/>`;
+        } else if (shape === 'rounded' && style !== 'classic') {
+          const pad = modSize * 0.06;
+          const sz = modSize - pad * 2;
+          modulesSvg += `<rect x="${(x + pad).toFixed(2)}" y="${(y + pad).toFixed(2)}" width="${sz.toFixed(2)}" height="${sz.toFixed(2)}" rx="${(sz * 0.34).toFixed(2)}" fill="${fgAttr}"/>`;
+        } else {
+          modulesSvg += `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${(modSize + 0.04).toFixed(2)}" height="${(modSize + 0.04).toFixed(2)}" fill="${fgAttr}"/>`;
+        }
+      }
+    }
+
+    const fSize = 7 * modSize;
+    const findersSvg = [
+      drawFinder(qrOriginX + quiet * modSize, qrOriginY + quiet * modSize, fSize, style, fgAttr),
+      drawFinder(qrOriginX + (n - 7 + quiet) * modSize, qrOriginY + quiet * modSize, fSize, style, fgAttr),
+      drawFinder(qrOriginX + quiet * modSize, qrOriginY + (n - 7 + quiet) * modSize, fSize, style, fgAttr),
+    ].join('');
+
+    let logoSvg = '';
+    if (logoSizeMods > 0) {
+      const lx = qrOriginX + (logoMin + quiet) * modSize;
+      const ly = qrOriginY + (logoMin + quiet) * modSize;
+      const lsz = logoSizeMods * modSize;
+      const cx = lx + lsz / 2;
+      const cy = ly + lsz / 2;
+      const pad = lsz * 0.14;
+      logoSvg = `
+        <rect x="${(lx - pad).toFixed(2)}" y="${(ly - pad).toFixed(2)}" width="${(lsz + pad * 2).toFixed(2)}" height="${(lsz + pad * 2).toFixed(2)}" rx="${(lsz * 0.32).toFixed(2)}" fill="#ffffff"/>
+        <rect x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" width="${lsz.toFixed(2)}" height="${lsz.toFixed(2)}" rx="${(lsz * 0.28).toFixed(2)}" fill="url(#${gradId})"/>
+        <path transform="translate(${(cx - lsz * 0.28).toFixed(2)},${(cy - lsz * 0.28).toFixed(2)}) scale(${(lsz * 0.56 / 24).toFixed(4)})" d="M12 2 4 6v6c0 5 3.4 9.2 8 10 4.6-.8 8-5 8-10V6l-8-4Z" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/>
+      `;
+    }
+
+    const headerSvg = showHeader ? `
+      <g>
+        <rect x="${padX}" y="20" width="32" height="32" rx="10" fill="url(#${gradId})"/>
+        <path transform="translate(${padX + 7},27) scale(0.75)" d="M12 2 4 6v6c0 5 3.4 9.2 8 10 4.6-.8 8-5 8-10V6l-8-4Z" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/>
+        <text x="${padX + 42}" y="35" font-family="Vazirmatn, system-ui, sans-serif" font-size="14" font-weight="800" fill="${textMain}">${esc(title)}</text>
+        <text x="${padX + 42}" y="51" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" fill="${textSub}">${esc(subtitle || 'Sayeban Secure Config')}</text>
+        ${proto ? `
+          <rect x="${cardW - padX - Math.max(46, proto.length * 8 + 14)}" y="24" width="${Math.max(46, proto.length * 8 + 14)}" height="22" rx="11" fill="${isDarkCard ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)'}" stroke="${c1}" stroke-opacity="0.5"/>
+          <text x="${cardW - padX - Math.max(46, proto.length * 8 + 14) / 2}" y="38.5" text-anchor="middle" font-family="Vazirmatn, system-ui, sans-serif" font-size="9.5" font-weight="800" fill="${isDarkCard ? c1 : '#0f172a'}">${esc(proto)}</text>
+        ` : ''}
+      </g>
+    ` : '';
+
+    const footerSvg = style === 'classic'
+      ? ''
+      : `<text x="${cardW / 2}" y="${cardH - 18}" text-anchor="middle" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.6" fill="${textSub}">SAYEBAN · SECURE QR</text>`;
+
+    return {
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cardW} ${cardH}" width="${cardW}" height="${cardH}" role="img" aria-label="Sayeban Branded QR Code">
+        <defs>
+          <linearGradient id="${bgId}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="${cardBgStart}"/>
+            <stop offset="100%" stop-color="${cardBgEnd}"/>
+          </linearGradient>
+          <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="${c1}"/>
+            <stop offset="100%" stop-color="${c2}"/>
+          </linearGradient>
+        </defs>
+        <rect x="0.75" y="0.75" width="${cardW - 1.5}" height="${cardH - 1.5}" rx="${style === 'classic' ? 6 : 22}" fill="url(#${bgId})" stroke="${cardBorder}" stroke-width="1.5"/>
+        ${headerSvg}
+        <rect x="${padX}" y="${headerH}" width="${qrBoxSize}" height="${qrBoxSize}" rx="${style === 'classic' ? 4 : 18}" fill="${trayBg}"/>
+        ${modulesSvg}
+        ${findersSvg}
+        ${logoSvg}
+        ${footerSvg}
+      </svg>`,
+      width: cardW,
+      height: cardH,
+    };
+  }
+
+  function downloadSvg(svgMarkup, fileName) {
+    const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName.endsWith('.svg') ? fileName : `${fileName}.svg`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadPng(svgMarkup, width, height, fileName, scale = 3) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = width * scale;
+          canvas.height = height * scale;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          const pngUrl = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = pngUrl;
+          a.download = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+          a.click();
+          resolve(true);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('PNG export failed'));
+      };
+      img.src = url;
+    });
+  }
+
+  function openStudio(node, { copyText, toast, masked = false, onOpenPack } = {}) {
+    const root = document.getElementById('modal-root');
+    if (!root || !node) return;
+    const lang = (document.documentElement.lang || 'fa').toLowerCase().startsWith('en') ? 'en' : 'fa';
+    const link = node.sybLocked
+      ? (node.raw && node.raw.startsWith('sayeban://') ? node.raw : '')
+      : (node.raw || JSON.stringify(node.outbound || {}));
+    const displayLink = link || (lang === 'en' ? '[Locked Sayeban Config]' : '[کانفیگ قفل‌شده سایه‌بان]');
+
+    const state = {
+      style: 'sayeban',
+      shape: 'rounded',
+      palette: 'theme',
+      showLogo: true,
+      showHeader: true,
+    };
+
+    const renderPreview = () => {
+      const box = root.querySelector('#qrs-preview');
+      if (!box) return;
+      if (!link) {
+        box.innerHTML = `<div class="qr-fallback">${esc(lang === 'en' ? 'Locked config cannot be exported as raw QR.' : 'این کانفیگ قفل‌شده است و خروجی QR خام ندارد.')}</div>`;
+        return null;
+      }
+      const res = buildQrCardSvg(link, {
+        ...state,
+        title: node.name || 'Sayeban',
+        protocol: node.protocol || '',
+        subtitle: node.sybLocked ? (lang === 'en' ? 'Exclusive Protected Node' : 'کانفیگ اختصاصی محافظت‌شده') : (node.host ? `${node.host}:${node.port || ''}` : 'Sayeban Config'),
+      });
+      if (!res) {
+        box.innerHTML = `<div class="qr-fallback">${esc(lang === 'en' ? `Link is too long for offline QR (${link.length} chars). Export as .syb file instead.` : `لینک برای QR آفلاین طولانی است (${link.length} کاراکتر). از فایل .syb استفاده کنید.`)}</div>`;
+        return null;
+      }
+      box.innerHTML = res.svg;
+      return res;
+    };
+
+    let lastRendered = null;
+    const safeName = String(node.name || 'sayeban-qr').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'sayeban-qr';
+
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="qrs-backdrop">
+        <div class="modal-card" style="max-width:740px" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>${esc(lang === 'en' ? 'Sayeban Branded QR Studio' : 'استودیوی کارت QR برند سایه‌بان')}</h3>
+            <button type="button" class="icon-btn" id="qrs-close">✕</button>
+          </div>
+          <div class="modal-body qrs-layout">
+            <div class="qrs-preview-pane">
+              <div id="qrs-preview" class="qrs-preview-box"></div>
+            </div>
+            <div class="qrs-controls-pane">
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Card Style' : 'استایل کارت')}</span>
+                <select class="input" id="qrs-style">
+                  <option value="sayeban">${esc(lang === 'en' ? 'Sayeban Branded (Dark)' : 'کارت برند سایه‌بان (تیره)')}</option>
+                  <option value="neon">${esc(lang === 'en' ? 'Cyber Neon' : 'نئون سایبری')}</option>
+                  <option value="minimal">${esc(lang === 'en' ? 'Minimal Editorial (Light)' : 'مینیمال روشن')}</option>
+                  <option value="classic">${esc(lang === 'en' ? 'Classic Print (B&W)' : 'استاندارد چاپی (سیاه‌وسفید)')}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Module Shape' : 'فرم نقاط QR')}</span>
+                <select class="input" id="qrs-shape">
+                  <option value="rounded">${esc(lang === 'en' ? 'Rounded Modern' : 'گرد مدرن')}</option>
+                  <option value="dots">${esc(lang === 'en' ? 'Dots' : 'نقطه‌ای')}</option>
+                  <option value="diamond">${esc(lang === 'en' ? 'Diamond' : 'الماسی')}</option>
+                  <option value="square">${esc(lang === 'en' ? 'Sharp Square' : 'مربعی کلاسیک')}</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Color Gradient' : 'پالت رنگی')}</span>
+                <select class="input" id="qrs-palette">
+                  ${Object.entries(PALETTES).map(([k, v]) => `<option value="${k}">${esc(lang === 'en' ? v.labelEn : v.labelFa)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="check-row"><input type="checkbox" id="qrs-logo" checked><span>${esc(lang === 'en' ? 'Show Sayeban Shield Logo' : 'نمایش لوگوی سایه‌بان در مرکز')}</span></label>
+              <label class="check-row"><input type="checkbox" id="qrs-header" checked><span>${esc(lang === 'en' ? 'Show Server Name & Protocol Badge' : 'نمایش نام سرور و نشان پروتکل')}</span></label>
+              <textarea class="input ltr" rows="2" readonly style="font-size:11px;margin-top:4px">${esc(masked || node.sybLocked ? '••••••••••••••••' : displayLink)}</textarea>
+            </div>
+          </div>
+          <div class="modal-foot" style="flex-wrap:wrap;gap:8px;justify-content:space-between">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${!node.sybLocked && typeof onOpenPack === 'function' ? `<button type="button" class="btn ghost small" id="qrs-to-pack">${esc(lang === 'en' ? 'Protect as .syb' : 'قفل و ساخت بسته .syb')}</button>` : ''}
+              <button type="button" class="btn ghost small" id="qrs-copy" ${!link ? 'disabled' : ''}>${esc(lang === 'en' ? 'Copy Link' : 'کپی لینک')}</button>
+            </div>
+            <div class="modal-foot-btns" style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn ghost small" id="qrs-dl-svg">${esc(lang === 'en' ? 'Download SVG' : 'دانلود SVG')}</button>
+              <button type="button" class="btn primary small" id="qrs-dl-png">${esc(lang === 'en' ? 'Download PNG (HD)' : 'دانلود PNG باکیفیت')}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    lastRendered = renderPreview();
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    root.querySelector('#qrs-close')?.addEventListener('click', close);
+    root.querySelector('#qrs-backdrop')?.addEventListener('click', (e) => { if (e.target && e.target.id === 'qrs-backdrop') close(); });
+    root.querySelector('#qrs-style')?.addEventListener('change', (e) => { state.style = e.target.value; lastRendered = renderPreview(); });
+    root.querySelector('#qrs-shape')?.addEventListener('change', (e) => { state.shape = e.target.value; lastRendered = renderPreview(); });
+    root.querySelector('#qrs-palette')?.addEventListener('change', (e) => { state.palette = e.target.value; lastRendered = renderPreview(); });
+    root.querySelector('#qrs-logo')?.addEventListener('change', (e) => { state.showLogo = e.target.checked; lastRendered = renderPreview(); });
+    root.querySelector('#qrs-header')?.addEventListener('change', (e) => { state.showHeader = e.target.checked; lastRendered = renderPreview(); });
+    root.querySelector('#qrs-copy')?.addEventListener('click', () => {
+      if (link && typeof copyText === 'function') copyText(link);
+    });
+    root.querySelector('#qrs-to-pack')?.addEventListener('click', () => {
+      close();
+      if (typeof onOpenPack === 'function') onOpenPack([node.id]);
+    });
+    root.querySelector('#qrs-dl-svg')?.addEventListener('click', () => {
+      if (!lastRendered) return;
+      downloadSvg(lastRendered.svg, safeName);
+      if (typeof toast === 'function') toast(lang === 'en' ? 'SVG downloaded' : 'فایل SVG دانلود شد', 'ok');
+    });
+    root.querySelector('#qrs-dl-png')?.addEventListener('click', async () => {
+      if (!lastRendered) return;
+      try {
+        await downloadPng(lastRendered.svg, lastRendered.width, lastRendered.height, safeName, 3);
+        if (typeof toast === 'function') toast(lang === 'en' ? 'HD PNG downloaded' : 'تصویر PNG باکیفیت دانلود شد', 'ok');
+      } catch (err) {
+        if (typeof toast === 'function') toast(err.message, 'err');
+      }
+    });
+  }
+
+  window.SayebanQRStudio = { openStudio, buildQrCardSvg, PALETTES };
+})();
