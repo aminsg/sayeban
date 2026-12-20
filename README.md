@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.2.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.3.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-111%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-141%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -58,6 +58,16 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 ---
 
+## What's New in v3.3
+
+| Area | Highlights |
+| --- | --- |
+| **Electron Ephemeral API Auth** | Auto-generates a per-launch `SAYEBAN_API_TOKEN` and injects `Authorization: Bearer` strictly for loopback `127.0.0.1:<port>` requests via `session.webRequest.onBeforeSendHeaders`. |
+| **Full Process Supervision** | Routes all remaining sidecars (`OpenVPN`, `Psiphon`, `DNSTT`, `I2P`, `ICMP`, `Relay`) and `SSH` jobs through `ProcessSupervisor` (`attachExternal`) for PID tracking, redacted logs, and clean exit. |
+| **Optional Real Throughput Probe** | Bounded post-header HTTP download probe (`probeThroughputMbps`, 512 KB cap) for ACE — never estimates Mbps from tiny `generate_204` responses. |
+| **Node Secret Masking** | Supports `GET /api/state?masked=1` and `securityLock.maskSensitive`, paired with a dedicated `GET /api/nodes/:id/secrets` endpoint. |
+| **Smaller Windows Builds** | Removes duplicate `bin/` binary mirroring in `scripts/build-installer.mjs`, prunes unused Chromium `locales/*.pak`, excludes docs/CI files, and adds `SAYEBAN_LIGHT_BUNDLE=1`. |
+
 ## What's New in v3.2
 
 | Area | Highlights |
@@ -70,7 +80,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 | **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
 | **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.2.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.3.0`.
 
 ---
 
@@ -313,7 +323,7 @@ Run the entire automated test suite with zero external test runner dependencies:
 npm test
 ```
 
-Latest verified suite run: **113 tests total — 111 passed, 0 failed, 2 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, and end-to-end HTTP integration tests.
+Latest verified suite run: **141 tests total — 141 passed, 0 failed, 0 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, process supervision, real throughput probing, node secret masking, and end-to-end HTTP integration tests.
 
 ---
 

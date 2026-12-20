@@ -160,7 +160,7 @@ test('censorship-detector, learning-engine, blackbox, and network-doctor behave 
   assert.equal(dnsDet.classification, 'dns_interference');
   assert.ok(dnsDet.confidence >= 0.8);
 
-  const sniDet = classifyRestrictions({
+  const unrelatedSniDet = classifyRestrictions({
     ipv4Available: true,
     ipv6Available: true,
     probes: {
@@ -170,7 +170,26 @@ test('censorship-detector, learning-engine, blackbox, and network-doctor behave 
       tlsYoutube: { ok: false, stage: 'timeout' },
     },
   });
+  assert.equal(unrelatedSniDet.classification, 'inconclusive');
+
+  const sniDet = classifyRestrictions({
+    ipv4Available: true,
+    ipv6Available: true,
+    probes: {
+      tcpCloudflare: { ok: true },
+      tcpGoogle: { ok: true },
+      sameIpSni: {
+        ip: '1.1.1.1',
+        controlSni: 'www.cloudflare.com',
+        testSni: 'www.youtube.com',
+        controlOk: true,
+        testOk: false,
+        sameIpMismatch: true,
+      },
+    },
+  });
   assert.equal(sniDet.classification, 'sni_interference');
+  assert.ok(sniDet.confidence >= 0.85);
 
   const udpDet = classifyRestrictions({
     ipv4Available: true,
@@ -266,7 +285,7 @@ test('Sayeban 3.0 HTTP API: ACE, capabilities, strategies, reset, youtube preset
   try {
     const ver = await call('GET', '/api/version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.json.version, '3.2.0');
+    assert.equal(ver.json.version, '3.3.0');
 
     const caps = await call('GET', '/api/v3/capabilities');
     assert.equal(caps.status, 200);

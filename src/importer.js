@@ -1,6 +1,7 @@
 'use strict';
 
 const parser = require('./parser');
+const { safeFetch } = require('./security/url-validator');
 
 const { parseShareLink, decodeBase64, cleanObject } = parser;
 
@@ -126,7 +127,7 @@ async function resolveSsConfLink(ssconfUrl, fetchFn = null) {
   const hashName = raw.includes('#') ? safeDecode(raw.split('#')[1]).trim() : '';
   const httpsUrl = withoutHash.replace(/^ssconf:\/\//i, 'https://');
   const fetcher = fetchFn || (async (u) => {
-    const res = await fetch(u, { redirect: 'follow', headers: { 'User-Agent': 'Outline/1.0 Sayeban/1.0' }, signal: AbortSignal.timeout(12000) });
+    const res = await safeFetch(u, { headers: { 'User-Agent': 'Outline/1.0 Sayeban/1.0' } }, { maxRedirects: 4, timeoutMs: 12000, maxBytes: 2 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });

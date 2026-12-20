@@ -6,7 +6,7 @@ const os = require('os');
 const tls = require('tls');
 const dgram = require('dgram');
 const { execFile } = require('child_process');
-const { validateExternalUrl } = require('../security/url-validator');
+const { validateExternalUrl, safeFetch } = require('../security/url-validator');
 
 function isValidHostOrIp(target) {
   const s = String(target || '').trim();
@@ -277,10 +277,12 @@ async function runHttpCheck(rawUrl) {
   if (!valid.ok) return { ok: false, status: 'failed', error: valid.error };
   const t0 = Date.now();
   try {
-    const res = await fetch(valid.url.toString(), {
+    const res = await safeFetch(valid.url.toString(), {
       method: 'HEAD',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(4500),
+    }, {
+      maxRedirects: 0,
+      timeoutMs: 4500,
+      maxBytes: 256 * 1024,
     });
     return {
       ok: res.status >= 200 && res.status < 400,

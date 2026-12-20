@@ -1258,7 +1258,21 @@ body.compact-sidebar .tooltip-mode-btn {
   border: 1px solid var(--border-soft);
 }
 .port-addr { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--cyan); }
-.port-actions { display: flex; gap: 6px; margin-top: 10px; }
+.port-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.port-actions .btn {
+  flex: 1 1 calc(50% - 3px);
+  min-width: 0;
+  justify-content: center;
+  padding-inline: 8px;
+}
+.port-actions .btn-test-conn {
+  flex: 1 1 100%;
+}
 
 .sub-progress {
   height: 8px;
@@ -3379,6 +3393,116 @@ select.input.select-compact,
   background: color-mix(in srgb, var(--teal) 14%, var(--card-inner-bg));
   border: 1px solid color-mix(in srgb, var(--teal) 34%, var(--border));
   color: var(--teal);
+  white-space: nowrap;
+}
+.speed-badge.is-err {
+  background: color-mix(in srgb, var(--red) 12%, var(--card-inner-bg));
+  border-color: color-mix(in srgb, var(--red) 35%, var(--border));
+  color: var(--red);
+}
+.test-progress-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--teal) 32%, var(--border));
+  background: color-mix(in srgb, var(--teal) 8%, var(--surface));
+}
+.test-progress-banner.is-done {
+  border-color: color-mix(in srgb, var(--green) 36%, var(--border));
+  background: color-mix(in srgb, var(--green) 7%, var(--surface));
+}
+.test-progress-banner .tpb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.test-progress-banner .tpb-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.test-progress-banner svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.test-progress-banner.is-done svg {
+  stroke: var(--green);
+}
+.test-progress-banner .tpb-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+.test-progress-banner .tpb-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--teal), var(--cyan));
+  transition: width 0.25s ease;
+}
+select.input.select-chip {
+  width: auto;
+  min-width: 118px;
+  min-height: 31px;
+  padding-block: 5px;
+  padding-inline-start: 12px;
+  padding-inline-end: 34px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  background-color: var(--surface-2);
+  border-color: color-mix(in srgb, var(--border) 78%, var(--border-soft));
+  box-shadow: none;
+}
+select.input.select-chip:hover {
+  background-color: var(--surface-3);
+  border-color: var(--border-glow);
+}
+html[dir="rtl"] select.input.select-chip {
+  padding-inline-start: 12px;
+  padding-inline-end: 34px;
+}
+.node-row .node-main {
+  cursor: pointer;
+}
+.node-row.is-checked {
+  border-color: color-mix(in srgb, var(--cyan) 50%, var(--border));
+  background: color-mix(in srgb, var(--cyan) 7%, var(--surface));
+}
+.is-core-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.is-core-disabled input,
+.is-core-disabled select {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.core-lock-note {
+  display: inline-block;
+  margin-inline-start: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--amber) 14%, var(--card-inner-bg));
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--border));
+  color: var(--amber);
 }
 
 /* ---------- Node Row Grouped Action Dropdown ---------- */

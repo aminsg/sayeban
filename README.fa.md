@@ -12,11 +12,11 @@
 
 [**فارسی (Persian)**](README.fa.md) · [**English**](README.md) · [**تاریخچه تغییرات**](CHANGELOG.md) · [**مشارکت**](CONTRIBUTING.md) · [**امنیت**](SECURITY.md) · [**راهنمای گیت‌هاب**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.2.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.3.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-111%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-141%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -59,6 +59,14 @@
 - **امنیت داخلی:** محافظت SSRF/DNS-Rebinding، اعتبارسنجی Origin، احراز هویت کوکی Tor، صندوقچه رمزنگاری‌شده AES-256-GCM و حذف خودکار اطلاعات حساس از خروجی‌های گزارش خطا.
 
 ---
+
+## تغییرات کلیدی نسخه ۳.۳
+
+- **توکن امنیتی موقت Electron (`SAYEBAN_API_TOKEN`)**: تولید خودکار در هر اجرا و تزریق ایمن هدر `Authorization: Bearer` فقط برای آدرس لوکال `127.0.0.1:<port>`.
+- **نظارت کامل `ProcessSupervisor`**: انتقال تمام سرویس‌های جانبی (`OpenVPN`، `Psiphon`، `DNSTT`، `I2P`، `ICMP`، `Relay`) و `SSH` به ناظر مرکزی پردازش‌ها.
+- **تست اختیاری سرعت واقعی در ACE (`probeThroughputMbps`)**: محاسبه پهنای باند واقعی با سقف ۵۱۲ کیلوبایت پس از هدر HTTP بدون عددسازی از `generate_204`.
+- **ماسک‌کردن اسرار نودها**: پشتیبانی از `GET /api/state?masked=1` و `securityLock.maskSensitive` به همراه مسیر اختصاصی `GET /api/nodes/:id/secrets`.
+- **کاهش چشم‌گیر حجم خروجی ویندوز**: حذف کپی تکراری `bin/`، حذف فایل‌های زبان اضافی Chromium (نگه‌داری فقط `en-US.pak` و `fa.pak`)، حذف فایل‌های غیرلازم از بسته و افزودن گزینه `SAYEBAN_LIGHT_BUNDLE=1`.
 
 ## تغییرات کلیدی نسخه ۳.۲
 

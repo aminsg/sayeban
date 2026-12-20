@@ -18,6 +18,8 @@ const { enableSystemProxy, disableSystemProxy } = require('./system-proxy');
 const { buildWarpOutbound, buildWarpInWarpOutbounds } = require('./warp');
 const { enableOsKillSwitch, disableOsKillSwitch, recoverOsKillSwitch } = require('./killswitch');
 const { sendSpaKnock } = require('./circumvention-extra');
+const { redactSecrets } = require('./security/secret-vault');
+const { detectBinaryVersion } = require('./intelligence/core-compatibility');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,11 +114,14 @@ class EngineManager extends EventEmitter {
     this.gostBinaryPath = opts.gostBinaryPath || gostBinaryPath();
     this.torManager = opts.torManager || null;
     this.sidecarManager = opts.sidecarManager || null;
+    this.supervisor = opts.supervisor || null;
+    this._supervisedId = null;
     this.runtimeDir = ensureDir(path.join(this.dataDir, 'runtime'));
     this.backupFile = path.join(this.runtimeDir, 'system-proxy-backup.json');
     this.historyLimit = 1500;
 
     this.status = 'stopped';
+    this.readinessStage = 'stopped';
     this.coreType = 'sing-box';
     this.restarting = false;
     this._restartPromise = null;
@@ -237,9 +242,35 @@ class EngineManager extends EventEmitter {
     return true;
   }
 
+  _activeBinaryPathFor(coreType) {
+    return coreType === 'xray'
+      ? this.xrayBinaryPath
+      : coreType === 'mihomo'
+        ? this.mihomoBinaryPath
+        : coreType === 'hysteria'
+          ? this.hysteriaBinaryPath
+          : coreType === 'gost'
+            ? this.gostBinaryPath
+            : this.binaryPath;
+  }
+
+  _coreDisplayLabel(coreType) {
+    const names = {
+      'sing-box': 'sing-box',
+      xray: 'Xray-core',
+      mihomo: 'Mihomo (Clash Meta)',
+      hysteria: 'Hysteria2 Core',
+      gost: 'GoST v3',
+    };
+    const base = names[coreType] || coreType;
+    const det = detectBinaryVersion(coreType, this._activeBinaryPathFor(coreType));
+    return det && det.version ? `${base} ${det.version}` : base;
+  }
+
   statusInfo() {
     return {
       status: this.status,
+      readinessStage: this.readinessStage,
       coreType: this.coreType,
       restarting: this.restarting,
       error: this.error,
@@ -258,15 +289,7 @@ class EngineManager extends EventEmitter {
       autoNow: this.autoNow,
       autoNowName: this.autoNowName,
       historyCount: this.history.length,
-      engineVersion: this.coreType === 'xray'
-        ? 'Xray-core'
-        : this.coreType === 'mihomo'
-          ? 'Mihomo (Clash Meta)'
-          : this.coreType === 'hysteria'
-            ? 'Hysteria2 Core'
-            : this.coreType === 'gost'
-              ? 'GoST v3'
-              : 'sing-box 1.14.9',
+      engineVersion: this._coreDisplayLabel(this.coreType),
       xrayBinaryExists: fs.existsSync(this.xrayBinaryPath),
       mihomoBinaryExists: fs.existsSync(this.mihomoBinaryPath),
       hysteriaBinaryExists: fs.existsSync(this.hysteriaBinaryPath),
@@ -609,43 +632,66 @@ class EngineManager extends EventEmitter {
           : coreType === 'gost'
             ? ['-C', configPath]
             : ['run', '-c', configPath];
-      const child = spawn(activeBinaryPath, spawnArgs, {
-        cwd: this.runtimeDir,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: spawnEnv,
-      });
-      this.child = child;
-      this.pid = child.pid || null;
-      try { if (child.pid) fs.writeFileSync(pidFile, String(child.pid)); } catch {}
+      const attachChild = (child) => {
+        this.child = child;
+        this.pid = child.pid || null;
+        try { if (child.pid) fs.writeFileSync(pidFile, String(child.pid)); } catch {}
+        this._wireOutput(child);
+        child.once('error', (err) => {
+          this.exitInfo = { code: -1, signal: null, error: err.message };
+          if (this.status === 'starting' || this.status === 'running') {
+            this._handleUnexpectedExit();
+          }
+        });
+        child.once('exit', (code, signal) => {
+          try { fs.unlinkSync(pidFile); } catch {}
+          this.exitInfo = { code, signal };
+          if (this.stopping) return;
+          if (this.status === 'starting' || this.status === 'running') {
+            this._handleUnexpectedExit();
+          }
+        });
+      };
 
-      this._wireOutput(child);
-      child.once('error', (err) => {
-        this.exitInfo = { code: -1, signal: null, error: err.message };
-        if (this.status === 'starting' || this.status === 'running') {
-          this._handleUnexpectedExit();
-        }
-      });
-      child.once('exit', (code, signal) => {
-        try { fs.unlinkSync(pidFile); } catch {}
-        this.exitInfo = { code, signal };
-        if (this.stopping) return;
-        if (this.status === 'starting' || this.status === 'running') {
-          this._handleUnexpectedExit();
-        }
-      });
+      if (this.supervisor) {
+        this._supervisedId = `engine:${coreType}`;
+        await this.supervisor.start(this._supervisedId, activeBinaryPath, spawnArgs, {
+          group: 'core-engine',
+          engineId: coreType,
+          cwd: this.runtimeDir,
+          env: spawnEnv,
+          autoRestart: false,
+          stopTimeoutMs: 2200,
+          onSpawn: attachChild,
+        });
+      } else {
+        this._supervisedId = null;
+        const child = spawn(activeBinaryPath, spawnArgs, {
+          cwd: this.runtimeDir,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: spawnEnv,
+        });
+        attachChild(child);
+      }
 
-      if (coreType === 'xray') {
+      this.readinessStage = 'process_started';
+
+      if (coreType === 'xray' || coreType === 'hysteria' || coreType === 'gost') {
         await this._waitForTcpPort(this.mixedPort, '127.0.0.1', 12000);
         if (!this.child || this.exitInfo) {
-          throw new Error('موتور Xray پیش از آماده شدن متوقف شد.');
+          this.readinessStage = 'failed';
+          throw new Error(`موتور ${coreType} پیش از آماده شدن متوقف شد.`);
         }
+        this.readinessStage = 'port_available';
       } else {
         // Creating the TUN adapter on Windows can take 10-30s (wintun / firewall rules / antivirus).
         await this._waitForApi(mode === 'tun' ? 60000 : 12000);
         if (!this.child || this.exitInfo) {
+          this.readinessStage = 'failed';
           throw new Error('موتور پیش از آماده شدن متوقف شد.');
         }
+        this.readinessStage = 'api_available';
         await this._connectEvents();
         try {
           await this._api('PUT', '/proxies/proxy', { name: this.selectedTag }, 3000);
@@ -724,7 +770,8 @@ class EngineManager extends EventEmitter {
   _onLogLine(line, isErr) {
     // sing-box colorizes its console output when attached to a TTY-like pipe.
     line = String(line || '').replace(/\u001b\[[0-9;]*m/g, '');
-    this.engineLogs.push(line.slice(0, 1200));
+    const safeLine = String(redactSecrets(line.slice(0, 1200)));
+    this.engineLogs.push(safeLine);
     if (this.engineLogs.length > 600) this.engineLogs.splice(0, this.engineLogs.length - 600);
 
     if (this.coreType === 'xray') {
@@ -1009,6 +1056,8 @@ class EngineManager extends EventEmitter {
     const message = this._friendlyError(`موتور به‌طور غیرمنتظره متوقف شد (کد خروج ${code}). ${lastLog}`);
     this.child = null;
     this.pid = null;
+    this._supervisedId = null;
+    this.readinessStage = 'failed';
     this._finishActive('closed');
     this.totals = { ...this.totals };
     this.speed = { down: 0, up: 0 };
@@ -1075,11 +1124,15 @@ class EngineManager extends EventEmitter {
       }
     }
     const child = this.child;
-    if (child) {
+    if (this.supervisor && this._supervisedId) {
+      await this.supervisor.stop(this._supervisedId).catch(() => {});
+      this._supervisedId = null;
+    } else if (child) {
       await this._killChild(child);
     }
     this.child = null;
     this.pid = null;
+    this.readinessStage = 'failed';
     this._finishActive('closed');
     this.mode = null;
     this.apiPort = null;
@@ -1896,11 +1949,17 @@ class EngineManager extends EventEmitter {
       }
     }
     const child = this.child;
-    if (child) await this._killChild(child);
+    if (this.supervisor && this._supervisedId) {
+      await this.supervisor.stop(this._supervisedId).catch(() => {});
+      this._supervisedId = null;
+    } else if (child) {
+      await this._killChild(child);
+    }
     this.child = null;
     this.pid = null;
     this._finishActive('closed');
     this.status = 'stopped';
+    this.readinessStage = 'stopped';
     this.error = null;
     this.warning = warning || null;
     this.mode = null;

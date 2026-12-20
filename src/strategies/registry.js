@@ -264,8 +264,14 @@ function createStrategyRegistry({ store, engine, tor, sidecars, unblocker } = {}
     for (const s of map.values()) {
       let avail;
       try { avail = await s.isAvailable(); } catch (err) { avail = { status: STRATEGY_STATUS.UNAVAILABLE, reasonFa: err.message }; }
+      let metrics = {};
+      try { metrics = (await s.getMetrics()) || {}; } catch {}
       const stKey = avail.status || STRATEGY_STATUS.UNAVAILABLE;
       const lbl = STRATEGY_STATUS_LABELS[stKey] || STRATEGY_STATUS_LABELS.unavailable;
+      const installed = stKey !== STRATEGY_STATUS.REQUIRES_INSTALL && stKey !== STRATEGY_STATUS.UNSUPPORTED;
+      const configured = installed && stKey !== STRATEGY_STATUS.REQUIRES_CONFIG && stKey !== STRATEGY_STATUS.REQUIRES_INFRA;
+      const connected = Boolean(metrics && metrics.active);
+      const reachable = Boolean(connected || (stKey === STRATEGY_STATUS.AVAILABLE && !s.requiresExternalInfrastructure));
       out.push({
         id: s.id,
         name: s.name,
@@ -277,6 +283,10 @@ function createStrategyRegistry({ store, engine, tor, sidecars, unblocker } = {}
         estimatedCost: s.estimatedCost,
         requiresExternalInfrastructure: s.requiresExternalInfrastructure,
         status: stKey,
+        installed,
+        configured,
+        reachable,
+        connected,
         statusLabelFa: lbl.fa,
         statusLabelEn: lbl.en,
         reasonFa: avail.reasonFa || '',

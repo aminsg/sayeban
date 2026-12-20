@@ -2,11 +2,14 @@
 
 /**
  * Multi-evidence Censorship & Restriction Classifier.
- * Rule: Never claims definitive censorship from a single signal alone.
- * Confidence is calculated from number, quality, and independence of observations.
+ * Key rules:
+ * - Never claims definitive SNI interference by comparing unrelated IPs alone.
+ * - Prefers controlled same-IP SNI comparisons when available.
+ * - Emits explicit `inconclusive` status when evidence is weak or incomplete.
  */
 function classifyRestrictions(fingerprint = {}) {
   const probes = fingerprint.probes || {};
+  const summary = fingerprint.summaryMetrics || {};
   const findings = [];
 
   const dns = probes.dns;
@@ -15,6 +18,21 @@ function classifyRestrictions(fingerprint = {}) {
   const udp = probes.udpDns;
   const tlsCf = probes.tlsCloudflare;
   const tlsYt = probes.tlsYoutube;
+  const sameIpSni = probes.sameIpSni;
+  const quic = probes.quic;
+  const mtu = probes.mtu;
+
+  const hasAnyProbe = Boolean(dns || tcpCf || tcpG || udp || tlsCf || tlsYt || sameIpSni || quic || mtu);
+  if (!hasAnyProbe) {
+    return {
+      classification: 'inconclusive',
+      confidence: 0.2,
+      evidence: ['تست فعالی در پروفایل سریع اجرا نشده است؛ برای طبقه‌بندی دقیق‌تر از اسکن عمیق (deep) استفاده کنید.'],
+      recommendedStrategies: ['proxy', 'dpi_unblocker', 'warp'],
+      findings: [],
+      timestamp: Date.now(),
+    };
+  }
 
   const tcpOkCount = [tcpCf, tcpG].filter((p) => p && p.ok).length;
   const tcpFailCount = [tcpCf, tcpG].filter((p) => p && p.ok === false).length;
@@ -24,7 +42,7 @@ function classifyRestrictions(fingerprint = {}) {
     const independentConfirm = Boolean(dns.resolvers && dns.resolvers.some((r) => r.ok));
     findings.push({
       classification: 'dns_interference',
-      confidence: independentConfirm ? 0.88 : 0.62,
+      confidence: independentConfirm ? 0.9 : 0.64,
       evidence: [
         'پاسخ DNS سیستم به آدرس sinkhole/مسدودسازی شبیه است.',
         ...(independentConfirm ? ['Resolverهای مستقل خارجی پاسخ معتبر متفاوتی دادند.'] : ['شاهد مستقل دوم موجود نیست.']),
@@ -34,7 +52,7 @@ function classifyRestrictions(fingerprint = {}) {
   } else if (dns && dns.signals && dns.signals.resolverMismatch) {
     findings.push({
       classification: 'dns_interference',
-      confidence: 0.45,
+      confidence: 0.44,
       evidence: ['تفاوت بین پاسخ DNS سیستم و Resolver مستقل مشاهده شد (ممکن است CDN/GeoDNS باشد).'],
       recommendedStrategies: ['dpi_unblocker', 'proxy'],
     });
@@ -47,12 +65,19 @@ function classifyRestrictions(fingerprint = {}) {
     });
   }
 
-  // TCP / Upstream / International loss
+  // TCP / Upstream / Routing / International loss
   if (tcpFailCount >= 2 && !(dns && dns.system && dns.system.ok)) {
     findings.push({
       classification: 'upstream_outage',
-      confidence: 0.68,
+      confidence: 0.7,
       evidence: ['هر دو تست TCP مستقل و DNS همزمان شکست خوردند (احتمال قطعی اینترنت یا شبکه بالادستی).'],
+      recommendedStrategies: ['direct'],
+    });
+  } else if (tcpFailCount >= 2 && !fingerprint.gateway) {
+    findings.push({
+      classification: 'routing_failure',
+      confidence: 0.75,
+      evidence: ['مسیر پیش‌فرض (Gateway) شناسایی نشد و تمام اتصال‌های TCP ناموفق بودند.'],
       recommendedStrategies: ['direct'],
     });
   } else if (tcpFailCount >= 2) {
@@ -65,19 +90,19 @@ function classifyRestrictions(fingerprint = {}) {
   } else if (tcpFailCount === 1 && tcpOkCount >= 1) {
     findings.push({
       classification: 'ip_blocking',
-      confidence: 0.52,
+      confidence: 0.54,
       evidence: ['یکی از IPهای هدف TCP پاسخ نداد در حالی که مقصد مستقل دیگری در دسترس بود.'],
       recommendedStrategies: ['proxy', 'warp', 'tor'],
     });
   }
 
-  // SNI / TLS interference & TCP Reset (require TCP ok first!)
+  // TCP Reset during TLS
   const rstSignals = [tlsCf, tlsYt].filter((p) => p && !p.ok && p.stage === 'tcp_reset');
   const tlsFailSignals = [tlsCf, tlsYt].filter((p) => p && !p.ok);
   if (tcpOkCount >= 1 && rstSignals.length >= 1) {
     findings.push({
       classification: 'tcp_reset',
-      confidence: rstSignals.length >= 2 ? 0.84 : 0.56,
+      confidence: rstSignals.length >= 2 ? 0.85 : 0.58,
       evidence: [
         'اتصال TCP برقرار بود اما در مرحله TLS با ECONNRESET قطع شد.',
         rstSignals.length >= 2 ? 'تکرار RST در بیش از یک مقصد مستقل.' : 'تکرار فقط در یک مقصد (نیاز به بررسی بیشتر).',
@@ -85,14 +110,28 @@ function classifyRestrictions(fingerprint = {}) {
       recommendedStrategies: ['dpi_unblocker', 'proxy', 'psiphon', 'tor'],
     });
   }
-  if (tlsYt && !tlsYt.ok && tlsCf && tlsCf.ok) {
+
+  // SNI interference: REQUIRE controlled same-IP comparison for high confidence.
+  // Comparing unrelated IPs (e.g., 1.1.1.1 vs YouTube) is downgraded to `inconclusive`!
+  if (sameIpSni && sameIpSni.sameIpMismatch) {
     findings.push({
       classification: 'sni_interference',
-      confidence: 0.78,
+      confidence: 0.88,
       evidence: [
-        'TLS به Cloudflare موفق بود اما Handshake به YouTube ناموفق شد (تفاوت بر اساس SNI).',
+        `روی همان IP (${sameIpSni.ip})، SNI کنترل (${sameIpSni.controlSni}) موفق بود ولی SNI هدف (${sameIpSni.testSni}) شکست خورد.`,
+        'مقایسه کنترل‌شده هم‌IP نشانگر قوی مداخله مبتنی بر SNI است.',
       ],
       recommendedStrategies: ['dpi_unblocker', 'proxy', 'warp', 'psiphon'],
+    });
+  } else if (tlsYt && !tlsYt.ok && tlsCf && tlsCf.ok) {
+    findings.push({
+      classification: 'inconclusive',
+      confidence: 0.42,
+      evidence: [
+        'TLS به Cloudflare موفق بود اما به YouTube (روی IP متفاوت) ناموفق شد.',
+        'بدون مقایسه کنترل‌شده روی همان IP نمی‌توان مداخله SNI را از مسدودیت IP/مسیر تفکیک کرد.',
+      ],
+      recommendedStrategies: ['dpi_unblocker', 'proxy', 'warp'],
     });
   } else if (tlsFailSignals.length >= 2 && tcpOkCount >= 1) {
     findings.push({
@@ -103,7 +142,17 @@ function classifyRestrictions(fingerprint = {}) {
     });
   }
 
-  // UDP Blocking (compare UDP against TCP)
+  // QUIC / HTTP3 blocking (compare UDP/443 against TCP/443 on same target)
+  if (quic && quic.verdict === 'quic_filtered') {
+    findings.push({
+      classification: 'quic_blocking',
+      confidence: 0.78,
+      evidence: ['TCP/443 برقرار است اما UDP/443 (QUIC / Hysteria2 / HTTP3) روی همان مقصد فیلتر یا بی‌پاسخ بود.'],
+      recommendedStrategies: ['proxy', 'dpi_unblocker', 'psiphon', 'tor'],
+    });
+  }
+
+  // UDP Blocking (compare UDP/53 against TCP)
   if (udp && !udp.ok && tcpOkCount >= 1) {
     findings.push({
       classification: 'udp_blocking',
@@ -113,11 +162,33 @@ function classifyRestrictions(fingerprint = {}) {
     });
   }
 
-  // IPv6 awareness
+  // Throttling / high jitter or latency degradation
+  if (tcpOkCount >= 1 && (Number(summary.avgLatencyMs) > 1200 || Number(summary.jitterMs) > 250)) {
+    findings.push({
+      classification: 'throttling',
+      confidence: 0.52,
+      evidence: [
+        `تاخیر یا نوسان غیرعادی مشاهده شد (میانگین ${summary.avgLatencyMs || '—'}ms · Jitter ${summary.jitterMs || '—'}ms).`,
+      ],
+      recommendedStrategies: ['proxy', 'warp', 'dpi_unblocker'],
+    });
+  }
+
+  // MTU / PMTU issue
+  if (mtu && mtu.ok && Number.isFinite(mtu.suggestedMtu) && mtu.suggestedMtu < 1450) {
+    findings.push({
+      classification: 'mtu_issue',
+      confidence: 0.66,
+      evidence: [`بزرگ‌ترین MTU بدون Fragment برابر ${mtu.suggestedMtu} بایت بود (کمتر از استاندارد 1500).`],
+      recommendedStrategies: ['proxy', 'warp'],
+    });
+  }
+
+  // IPv6 awareness (informational)
   if (fingerprint.ipv4Available && !fingerprint.ipv6Available) {
     findings.push({
       classification: 'ipv6_failure',
-      confidence: 0.35,
+      confidence: 0.3,
       evidence: ['شبکه فعلی فقط دارای IPv4 است (استفاده از استراتژی ipv4_only پیشنهاد می‌شود).'],
       recommendedStrategies: ['proxy', 'dpi_unblocker'],
     });

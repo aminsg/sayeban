@@ -6,6 +6,7 @@ const net = require('net');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { nodeKey } = require('./analyzer');
+const { safeFetch } = require('./security/url-validator');
 
 const BACKUP_FORMAT = 'sayeban-backup-v1';
 
@@ -433,7 +434,7 @@ async function runRouteBenchmark({ url, activeNode = null, warpOutbound = null, 
   const testDirect = async () => {
     const started = Date.now();
     try {
-      const res = await fetch(targetUrl, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      const res = await safeFetch(targetUrl, { method: 'GET' }, { maxRedirects: 0, timeoutMs, maxBytes: 1024 * 1024 });
       return { id: 'direct', label: 'Direct', ok: res.status >= 200 && res.status < 400, status: res.status, ms: Date.now() - started };
     } catch (err) {
       return { id: 'direct', label: 'Direct', ok: false, status: null, ms: null, error: err.message };

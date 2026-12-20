@@ -17,6 +17,35 @@ const APP_VERSION = readPackageVersion();
 
 const CHANGELOG = [
   {
+    version: '3.3.0',
+    date: '2026-12-20',
+    titleFa: 'سایه‌بان ۳.۳ — سخت‌سازی امنیتی و توکن داخلی Electron، نظارت کامل پردازش‌ها، تست واقعی سرعت ACE، ماسک اسرار سرور و بهینه‌سازی حجم خروجی ویندوز',
+    titleEn: 'Sayeban 3.3 — Electron Ephemeral API Auth, Full Process Supervision, Real ACE Throughput Probe, Secret Masking & Smaller Windows Builds',
+    categories: [
+      { key: 'sec', labelFa: 'امنیت و کنترل دسترسی', labelEn: 'Security & Access Control' },
+      { key: 'fix', labelFa: 'پایداری و رفع باگ', labelEn: 'Stability & Fixes' },
+      { key: 'ops', labelFa: 'بسته‌بندی و حجم خروجی', labelEn: 'Packaging & Size' },
+    ],
+    changesFa: [
+      '[sec] تولید خودکار توکن موقت (Ephemeral) `SAYEBAN_API_TOKEN` در هر اجرای Electron و تزریق ایمن هدر `Authorization: Bearer` فقط برای آدرس لوکال `127.0.0.1:<port>` بدون افشای توکن در جاوااسکریپت صفحه.',
+      '[sec] افزودن ماسک‌کردن اسرار نودها (`maskNodeSecrets`) در `GET /api/state?masked=1` و هنگام فعال‌بودن `securityLock.maskSensitive` همراه با مسیر اختصاصی `GET /api/nodes/:id/secrets`.',
+      '[sec] تکمیل اصلاحات امنیتی و ردیابی SSRF/Redirect، سقف پاسخ و حذف نشت اسرار در لاگ‌ها و `publicState()`.',
+      '[fix] انتقال تمام سرویس‌های جانبی (`OpenVPN`، `Psiphon`، `DNSTT`، `I2P`، `ICMP`، `Relay`) و وظایف `SSH` زیر چتر `ProcessSupervisor` برای ردیابی PID، سانسور لاگ و پاک‌سازی کامل هنگام خروج.',
+      '[fix] افزودن تست واقعی و اختیاری پهنای باند (`probeThroughputMbps`) با سقف ۵۱۲ کیلوبایت پس از هدر HTTP برای ACE بدون محاسبه جعلی Mbps از پاسخ‌های `generate_204`.',
+      '[fix] رفع سرریز دکمه «تست اتصال» در بخش پورت پروکسی محلی و رفع مشکلات ظاهری داشبورد و نوار انتخاب سرورها.',
+      '[ops] حذف کپی تکراری باینری‌های هسته از پوشه `bin/` در `scripts/build-installer.mjs` (صرفه‌جویی ~۸۰ تا ۱۹۴ مگابایت)، حذف زبان‌های اضافی Chromium (نگه‌داری فقط `en-US.pak` و `fa.pak` با ~۲۵ تا ۳۰ مگابایت صرفه‌جویی) و افزودن حالت `SAYEBAN_LIGHT_BUNDLE=1`.',
+    ],
+    changesEn: [
+      '[sec] Auto-generate an ephemeral per-launch `SAYEBAN_API_TOKEN` in Electron and inject `Authorization: Bearer` strictly for loopback `127.0.0.1:<port>` without exposing it to renderer JavaScript.',
+      '[sec] Added `maskNodeSecrets` support in `GET /api/state?masked=1` and when `securityLock.maskSensitive` is enabled, plus a dedicated `GET /api/nodes/:id/secrets` endpoint.',
+      '[sec] Consolidated SSRF/redirect validation, response-size caps, and secret redaction across outbound requests, logs, and `publicState()`.',
+      '[fix] Routed all remaining sidecars (`OpenVPN`, `Psiphon`, `DNSTT`, `I2P`, `ICMP`, `Relay`) and `SSH` jobs through `ProcessSupervisor` via `attachExternal` for PID tracking, redacted logs, and clean shutdown.',
+      '[fix] Added optional bounded real-payload throughput probing (`probeThroughputMbps`) for ACE without deriving fake Mbps from tiny `generate_204` responses.',
+      '[fix] Fixed the Local Proxy Port test-connection button overflow and dashboard UI alignment issues.',
+      '[ops] Eliminated duplicate core binary copying into `bin/` during installer staging (~80–194 MB saved), pruned unused Chromium locale packs (keeping `en-US.pak` and `fa.pak`), tightened packager ignore rules, and added `SAYEBAN_LIGHT_BUNDLE=1`.',
+    ],
+  },
+  {
     version: '3.2.0',
     date: '2026-12-19',
     titleFa: 'سایه‌بان ۳.۲ — مقاوم‌سازی DNS، بنچمارک ۵ هسته، تحلیل‌گر تداخل قوانین، QUIC/HTTP3، همگام‌سازی رمزنگاری‌شده و بسته گیت‌هاب',

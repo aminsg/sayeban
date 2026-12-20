@@ -42,6 +42,7 @@ const {
   inspectSayebanPack,
   openSayebanPack,
 } = require('../v33-suite');
+const { analyzeConfigCompatibility, annotateNodeCoreMeta } = require('../intelligence/core-compatibility');
 
 /**
  * Modular HTTP route handler for Sayeban 3.0 features & Settings Reset.
@@ -168,6 +169,34 @@ function createV3Router({
       });
     }
 
+    if (sub === 'compatibility') {
+      const capsList = capabilities ? capabilities.listCapabilities() : [];
+      const installedCores = {};
+      capsList.forEach((c) => { installedCores[c.id] = Boolean(c.installed); });
+      const st = store.get();
+      const preferredCore = (st.settings && st.settings.coreType) || 'sing-box';
+      const mode = (st.settings && st.settings.mode) || 'system';
+
+      if (method === 'GET') {
+        const items = (st.nodes || []).map((n) => analyzeConfigCompatibility(n, {
+          installedCores,
+          preferredCore,
+          mode,
+        }));
+        return sendJson(res, 200, { ok: true, items, total: items.length });
+      }
+      if (sub2 === 'analyze' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const node = body.nodeId ? store.findNode(body.nodeId) : body.node;
+        if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
+        const analysis = body.persist
+          ? annotateNodeCoreMeta(node, { installedCores, preferredCore, mode })
+          : analyzeConfigCompatibility(node, { installedCores, preferredCore, mode });
+        if (body.persist) store.save();
+        return sendJson(res, 200, { ok: true, analysis });
+      }
+    }
+
     if (sub === 'strategies' && method === 'GET') {
       const items = registry ? await registry.listWithStatus() : [];
       return sendJson(res, 200, { ok: true, items });
@@ -176,7 +205,14 @@ function createV3Router({
     if (sub === 'verify-traffic' && method === 'POST') {
       const body = await readBody(req).catch(() => ({}));
       const targetUrl = String(body.url || 'https://cp.cloudflare.com/generate_204');
-      const result = await ace.verifyActiveTraffic(targetUrl, Math.max(2500, Math.min(12000, Number(body.timeoutMs) || 6000)));
+      const result = await ace.verifyActiveTraffic(
+        targetUrl,
+        Math.max(2500, Math.min(12000, Number(body.timeoutMs) || 6000)),
+        {
+          measureThroughput: Boolean(body.measureThroughput),
+          throughputUrl: typeof body.throughputUrl === 'string' && body.throughputUrl ? body.throughputUrl : undefined,
+        },
+      );
       return sendJson(res, 200, { ok: true, result });
     }
 
@@ -186,13 +222,23 @@ function createV3Router({
       }
       if (sub2 === 'analyze' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
-        const status = await ace.analyze({ fast: Boolean(body.fast) });
+        const profile = ['fast', 'standard', 'deep'].includes(body.profile)
+          ? body.profile
+          : (body.fast ? 'fast' : 'deep');
+        const status = await ace.analyze({ fast: profile === 'fast', profile });
         broadcastState();
         return sendJson(res, 200, { ok: true, ace: status });
       }
       if (sub2 === 'autopilot' && method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
-        const status = await ace.runAutoPilot({ allowConnect: body.allowConnect !== false });
+        const profile = ['fast', 'standard', 'deep'].includes(body.profile)
+          ? body.profile
+          : (body.fast ? 'fast' : 'deep');
+        const status = await ace.runAutoPilot({
+          allowConnect: body.allowConnect !== false,
+          profile,
+          measureThroughput: Boolean(body.measureThroughput),
+        });
         broadcastState();
         return sendJson(res, 200, { ok: true, ace: status, state: publicState() });
       }

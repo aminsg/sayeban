@@ -12,8 +12,13 @@ const SENSITIVE_KEY_RE = /(password|passwd|pinHash|pinSalt|privateKey|private_ke
 function redactSecrets(value, depth = 0) {
   if (depth > 8 || value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    if (/^(Bearer\s+)\S+/i.test(value)) return 'Bearer [REDACTED]';
-    return value;
+    let s = value;
+    s = s.replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]');
+    s = s.replace(/\bbot\d{6,}:[A-Za-z0-9_-]{8,}/g, 'bot[REDACTED]');
+    s = s.replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1[REDACTED]@');
+    s = s.replace(/([?&](?:token|access_token|api_?key|key|secret|pass|password|passwd|auth|sig|signature)=)[^&#\s]+/gi, '$1[REDACTED]');
+    s = s.replace(/((?:password|passwd|token|secret|api_?key|private_?key|innerPrivateKey|botToken|passphrase|authorization)\s*[:=]\s*["']?)([^\s"',;]+)/gi, '$1[REDACTED]');
+    return s;
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactSecrets(item, depth + 1));

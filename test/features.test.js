@@ -511,13 +511,13 @@ test('kill switch plan, dead-node prune, route benchmark, elevated task status, 
     assert.equal(prune.json.state.nodes.length, 1);
     assert.equal(prune.json.state.nodes[0].name, 'UntestedNode');
 
-    // Route benchmark against local healthz URL
+    // Route benchmark against local healthz URL must be blocked by SSRF protection
     const bench = await call('POST', '/api/tools/route-benchmark', { url: `${info.url}/healthz` });
     assert.equal(bench.status, 200);
     assert.equal(bench.json.routes.length, 4);
     const direct = bench.json.routes.find((x) => x.id === 'direct');
-    assert.equal(direct.ok, true);
-    assert.equal(direct.status, 200);
+    assert.equal(direct.ok, false);
+    assert.match(String(direct.error || ''), /خصوصی|مجاز|localhost|blocked|private/i);
 
     // Elevated task status + clipboard detection + settings toggles
     const elev = await call('GET', '/api/system/elevated-task');

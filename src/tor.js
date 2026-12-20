@@ -77,6 +77,7 @@ class TorManager extends EventEmitter {
     this.dataDir = opts.dataDir;
     this.torDir = ensureDir(path.join(this.dataDir, 'tor'));
     this.torDataDir = ensureDir(path.join(this.torDir, 'data'));
+    this.supervisor = opts.supervisor || null;
     this.child = null;
     this.status = 'stopped';
     this.bootstrapPct = 0;
@@ -211,14 +212,6 @@ class TorManager extends EventEmitter {
       env.DYLD_LIBRARY_PATH = env.DYLD_LIBRARY_PATH ? `${binDir}:${env.DYLD_LIBRARY_PATH}` : binDir;
     }
 
-    const child = spawn(bin, ['-f', torrcPath], {
-      cwd: binDir,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env,
-    });
-    this.child = child;
-
     const handleLines = (chunk) => {
       for (const raw of String(chunk || '').split(/\r?\n/)) {
         const line = raw.trim();
@@ -239,18 +232,41 @@ class TorManager extends EventEmitter {
         }
       }
     };
-    if (child.stdout) { child.stdout.setEncoding('utf8'); child.stdout.on('data', handleLines); }
-    if (child.stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', handleLines); }
 
-    child.once('exit', (code) => {
-      this.child = null;
-      if (this.stopping) return;
-      this.status = code === 0 ? 'stopped' : 'error';
-      if (code !== 0 && !this.error) {
-        this.error = `فرایند Tor متوقف شد (کد خروج ${code})`;
-      }
-      this._emitState();
-    });
+    const attachChild = (child) => {
+      this.child = child;
+      if (child.stdout) { child.stdout.setEncoding('utf8'); child.stdout.on('data', handleLines); }
+      if (child.stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', handleLines); }
+      child.once('exit', (code) => {
+        this.child = null;
+        if (this.stopping) return;
+        this.status = code === 0 ? 'stopped' : 'error';
+        if (code !== 0 && !this.error) {
+          this.error = `فرایند Tor متوقف شد (کد خروج ${code})`;
+        }
+        this._emitState();
+      });
+    };
+
+    if (this.supervisor) {
+      await this.supervisor.start('sidecar:tor', bin, ['-f', torrcPath], {
+        group: 'sidecar:tor',
+        engineId: 'tor',
+        cwd: binDir,
+        env,
+        autoRestart: false,
+        stopTimeoutMs: 1800,
+        onSpawn: attachChild,
+      });
+    } else {
+      const child = spawn(bin, ['-f', torrcPath], {
+        cwd: binDir,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+      });
+      attachChild(child);
+    }
 
     // Wait up to 60s (bridged networks often need extra handshake time)
     const timeoutMs = Math.max(15000, Math.min(120000, Number(torSettings.bootstrapTimeoutMs) || (torSettings.useBridges ? 60000 : 45000)));
@@ -301,7 +317,9 @@ class TorManager extends EventEmitter {
     this.stopping = true;
     const child = this.child;
     this.child = null;
-    if (child && child.exitCode === null) {
+    if (this.supervisor) {
+      await this.supervisor.stop('sidecar:tor', 1800).catch(() => {});
+    } else if (child && child.exitCode === null) {
       await new Promise((resolve) => {
         let done = false;
         const finish = () => { if (!done) { done = true; resolve(); } };

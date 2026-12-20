@@ -343,6 +343,54 @@
     return norm;
   }
 
+  const CORE_FEATURE_SUPPORT = {
+    'sing-box': { tun: true, fragment: true, recordFragment: true, mux: true, ech: true, warp: true, ipv6: true, dnsRules: true, reality: true },
+    xray: { tun: false, fragment: true, recordFragment: false, mux: true, ech: false, warp: true, ipv6: true, dnsRules: true, reality: true },
+    mihomo: { tun: true, fragment: false, recordFragment: false, mux: false, ech: false, warp: true, ipv6: true, dnsRules: true, reality: true },
+    hysteria: { tun: false, fragment: false, recordFragment: false, mux: false, ech: false, warp: false, ipv6: true, dnsRules: false, reality: false },
+    gost: { tun: false, fragment: false, recordFragment: false, mux: false, ech: false, warp: false, ipv6: true, dnsRules: false, reality: false },
+  };
+  function getCoreFeatureSupport(coreId) {
+    return CORE_FEATURE_SUPPORT[coreId] || CORE_FEATURE_SUPPORT['sing-box'];
+  }
+  const CORE_DISPLAY_SHORT = {
+    'sing-box': 'sing-box',
+    xray: 'Xray',
+    mihomo: 'Mihomo',
+    hysteria: 'Hysteria2',
+    gost: 'GoST',
+  };
+
+  let _jobPollTimer = null;
+  let _lastJobSyncMs = 0;
+  async function syncTestJobResults(forceRender = false) {
+    const now = Date.now();
+    if (!forceRender && now - _lastJobSyncMs < 750) return;
+    _lastJobSyncMs = now;
+    try {
+      const res = await api('GET', '/api/test/status');
+      if (res && res.results && state.S) {
+        state.S.results = res.results;
+      }
+      if (res && res.job) {
+        state.job = res.job;
+      }
+      if (state.view === 'configs') renderConfigs();
+      else if (state.view === 'diagnostics') renderDiagnostics();
+    } catch {}
+  }
+  function ensureJobPolling() {
+    if (_jobPollTimer) return;
+    _jobPollTimer = setInterval(async () => {
+      if (!state.job || !state.job.running) {
+        clearInterval(_jobPollTimer);
+        _jobPollTimer = null;
+        return;
+      }
+      await syncTestJobResults(true);
+    }, 1500);
+  }
+
   const state = {
     S: null,
     view: 'dashboard',
@@ -428,7 +476,10 @@
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.data = data;
+      throw err;
     }
     if (data.state) {
       state.S = data.state;
@@ -513,30 +564,52 @@
 
     if ($('#theme-quick-btn')) $('#theme-quick-btn').title = t('themeQuickTitle');
     const eng = (S && S.engine) || {};
+    const cs = (S && S.coreState) || null;
     const engStatus = eng.status || 'stopped';
-    const isRestarting = Boolean(eng.restarting || state.busy.coreSwitch);
-    const up = engStatus === 'running' && !isRestarting;
-    const busy = engStatus === 'starting' || isRestarting;
+    const switching = cs && cs.switching ? cs.switching : null;
+    const isRestarting = Boolean(eng.restarting || state.busy.coreSwitch || switching);
+    const up = cs ? cs.connectionState === 'connected' && !isRestarting : (engStatus === 'running' && !isRestarting);
+    const busy = cs ? (cs.connectionState === 'connecting' || cs.connectionState === 'switching' || isRestarting) : (engStatus === 'starting' || isRestarting);
+    const coreDisplayName = (id, ver) => {
+      if (id === 'mihomo') return ver ? `Mihomo ${ver}` : 'Mihomo (Clash Meta)';
+      if (id === 'xray') return ver ? `Xray ${ver}` : 'Xray-core';
+      if (id === 'hysteria') return ver ? `Hysteria2 ${ver}` : 'Hysteria2 Core';
+      if (id === 'gost') return ver ? `GoST ${ver}` : 'GoST v3';
+      if (id === 'sing-box') return ver ? (String(ver).startsWith('sing-box') ? ver : `sing-box ${ver}`) : (eng.coreType === 'sing-box' && eng.engineVersion ? eng.engineVersion : 'sing-box');
+      return id || 'sing-box';
+    };
 
     const chip = $('#engine-chip');
     if (chip) {
       chip.classList.toggle('is-up', up);
       chip.classList.toggle('is-busy', busy);
     }
+    const statusText = switching
+      ? (lang === 'en' ? `Switching ${switching.from || ''} → ${switching.to || ''}` : `تغییر هسته: ${switching.from || ''} ← ${switching.to || ''}`)
+      : (isRestarting ? t('restarting') : (up ? t('connected') : (busy ? t('connecting') : t('ready'))));
     if ($('#engine-chip-text')) {
-      $('#engine-chip-text').textContent = isRestarting ? t('restarting') : (up ? t('connected') : (busy ? t('connecting') : t('ready')));
+      $('#engine-chip-text').textContent = statusText;
     }
     if ($('#sidebar-engine-ver')) {
-      const coreLabel = eng.coreType === 'mihomo'
-        ? (eng.engineVersion || 'mihomo')
-        : eng.coreType === 'xray'
-          ? (eng.engineVersion || 'xray')
-          : eng.coreType === 'hysteria'
-            ? (eng.engineVersion || 'hysteria2')
-            : eng.coreType === 'gost'
-              ? (eng.engineVersion || 'gost v3')
-              : (eng.engineVersion || 'sing-box 1.14.9');
-      $('#sidebar-engine-ver').innerHTML = `${esc(t('engineLabel'))} <bdi class="ltr">${esc(coreLabel)}</bdi>`;
+      if (switching) {
+        const msg = lang === 'en'
+          ? `Switching from ${switching.from} to ${switching.to}...`
+          : `در حال تغییر از ${switching.from} به ${switching.to}...`;
+        $('#sidebar-engine-ver').innerHTML = `<bdi class="ltr">${esc(msg)}</bdi>`;
+      } else {
+        const shownCore = cs
+          ? (cs.runningCore || cs.activeCore || cs.selectedCore || settings.coreType || 'sing-box')
+          : ((up || busy) ? (eng.coreType || settings.coreType || 'sing-box') : (settings.coreType || eng.coreType || 'sing-box'));
+        const verStr = cs && cs.coreVersion ? cs.coreVersion : '';
+        const coreLabel = coreDisplayName(shownCore, verStr);
+        const prefix = up
+          ? (lang === 'en' ? 'Active engine:' : 'موتور فعال:')
+          : (lang === 'en' ? 'Selected engine:' : 'موتور انتخاب‌شده:');
+        const modeTag = (!up && cs && cs.coreSelectionMode === 'auto')
+          ? (lang === 'en' ? ' (Auto)' : ' (خودکار)')
+          : '';
+        $('#sidebar-engine-ver').innerHTML = `${esc(prefix)} <bdi class="ltr">${esc(coreLabel)}</bdi>${esc(modeTag)}`;
+      }
     }
 
     const topSt = $('#top-status');
@@ -545,7 +618,7 @@
       topSt.classList.toggle('is-busy', busy);
     }
     if ($('#top-status-text')) {
-      $('#top-status-text').textContent = isRestarting ? t('restarting') : (up ? t('connected') : (busy ? t('connecting') : t('ready')));
+      $('#top-status-text').textContent = statusText;
     }
 
     const dnsBtn = $('#top-dns-btn');
@@ -725,6 +798,7 @@
     const root = $('#dash-root');
     if (!root || !state.S) return;
     const S = state.S;
+    const lang = I18N.getLang();
     const eng = S.engine || {};
     const settings = S.settings || {};
     const mode = settings.mode || 'system';
@@ -736,7 +810,7 @@
     const coreType = ['xray', 'mihomo', 'hysteria', 'gost'].includes(settings.coreType) ? settings.coreType : 'sing-box';
     const activeInfo = getActiveNodeInfo();
     const nodes = sortedNodes(S.nodes || []);
-    const hasWarp = Boolean(settings.warp && settings.warp.enabled && settings.warp.privateKey);
+    const hasWarp = Boolean(settings.warp && settings.warp.enabled && (settings.warp.hasPrivateKey || settings.warp.privateKey));
     const hasWarp2 = Boolean(settings.warpInWarp && settings.warpInWarp.enabled && settings.warpInWarp.innerPrivateKey);
     const hasTor = Boolean(S.tor && S.tor.status === 'running');
     const sidecars = S.sidecars || {};
@@ -864,7 +938,12 @@
                       <button type="button" class="core-switch-btn ltr ${coreType === 'gost' ? 'is-active' : ''}" data-core-switch="gost" ${state.busy.coreSwitch ? 'disabled' : ''}>GoST</button>
                     </div>
                   </div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    <select class="input select-chip" id="dash-core-mode" aria-label="Core Selection Mode">
+                      <option value="auto" ${(settings.coreSelectionMode || 'auto') === 'auto' ? 'selected' : ''}>${esc(I18N.getLang() === 'en' ? 'Auto Core' : 'انتخاب خودکار هسته')}</option>
+                      <option value="ask" ${settings.coreSelectionMode === 'ask' ? 'selected' : ''}>${esc(I18N.getLang() === 'en' ? 'Ask Before Switch' : 'پرسش قبل از تغییر')}</option>
+                      <option value="manual" ${settings.coreSelectionMode === 'manual' ? 'selected' : ''}>${esc(I18N.getLang() === 'en' ? 'Manual Only' : 'فقط دستی')}</option>
+                    </select>
                     ${eng.xrayBinaryExists === false && coreType !== 'xray' ? `
                       <button type="button" class="btn ghost small" id="hero-install-xray" ${(S.installer && S.installer.running) ? 'disabled' : ''}>
                         ${ICONS.plus} ${esc((S.installer && S.installer.running && S.installer.kind === 'install-xray') ? (S.installer.message || '...') : t('dash.xrayInstall'))}
@@ -1062,7 +1141,6 @@
             </div>
             <div class="flow-graph-wrap">
               ${(() => {
-                const lang = I18N.getLang();
                 const allLogs = [...state.logs.active, ...state.logs.history.slice(0, 60)];
                 const appBytes = new Map();
                 const routeBytes = { proxy: 0, direct: 0, block: 0 };
@@ -1143,14 +1221,20 @@
           <section class="card">
             <div class="card-head-row"><h3 class="card-title">${ICONS.route} ${esc(t('dash.connectionMode'))}</h3></div>
             <div class="mode-list">
-              <button type="button" class="mode-card-btn ${mode === 'tun' ? 'is-active' : ''}" data-mode="tun">
-                <span class="mode-icon">${ICONS.shield}</span>
-                <span class="mode-copy">
-                  <strong>${esc(t('dash.tunTitle'))}</strong>
-                  <small>${esc(t('dash.tunSub'))}</small>
-                </span>
-                <span class="mode-tag">${esc(settings.gamingMode ? t('dash.gamingUdp') : t('dash.recommended'))}</span>
-              </button>
+              ${(() => {
+                const feat = getCoreFeatureSupport(coreType);
+                const tunDisabled = !feat.tun;
+                const tunNote = lang === 'en' ? 'sing-box / Mihomo only' : 'فقط sing-box / Mihomo';
+                return `
+                  <button type="button" class="mode-card-btn ${mode === 'tun' ? 'is-active' : ''} ${tunDisabled ? 'is-core-disabled' : ''}" data-mode="tun" ${tunDisabled ? 'disabled' : ''} title="${tunDisabled ? esc(lang === 'en' ? `TUN mode is not supported by ${CORE_DISPLAY_SHORT[coreType] || coreType}` : `حالت TUN در هسته ${CORE_DISPLAY_SHORT[coreType] || coreType} پشتیبانی نمی‌شود`) : ''}">
+                    <span class="mode-icon">${ICONS.shield}</span>
+                    <span class="mode-copy">
+                      <strong>${esc(t('dash.tunTitle'))}</strong>
+                      <small>${esc(tunDisabled ? tunNote : t('dash.tunSub'))}</small>
+                    </span>
+                    <span class="mode-tag">${esc(tunDisabled ? (CORE_DISPLAY_SHORT[coreType] || coreType) : (settings.gamingMode ? t('dash.gamingUdp') : t('dash.recommended')))}</span>
+                  </button>`;
+              })()}
               <button type="button" class="mode-card-btn ${mode === 'system' ? 'is-active' : ''}" data-mode="system" ${S.app && S.app.capabilities && !S.app.capabilities.systemProxy ? 'disabled' : ''}>
                 <span class="mode-icon">${ICONS.globe}</span>
                 <span class="mode-copy">
@@ -1190,9 +1274,9 @@
               <span class="caption">HTTP / SOCKS5</span>
             </div>
             <div class="port-actions">
-              <button type="button" class="btn ghost small" style="flex:1" id="dash-copy-port">${ICONS.copy} ${esc(t('dash.copyPort'))}</button>
-              <button type="button" class="btn ghost small" style="flex:1" id="dash-lan-share">${ICONS.qr} ${esc(t('dash.lanShareBtn'))}</button>
-              <button type="button" class="btn ghost small" style="flex:1" id="dash-test-conn">${ICONS.refresh} ${esc(t('dash.testConn'))}</button>
+              <button type="button" class="btn ghost small" id="dash-copy-port">${ICONS.copy} ${esc(t('dash.copyPort'))}</button>
+              <button type="button" class="btn ghost small" id="dash-lan-share">${ICONS.qr} ${esc(t('dash.lanShareBtn'))}</button>
+              <button type="button" class="btn ghost small btn-test-conn" id="dash-test-conn">${ICONS.refresh} ${esc(t('dash.testConn'))}</button>
             </div>
           </section>
 
@@ -1225,6 +1309,15 @@
         } catch (err) { toast(err.message, 'err'); }
         finally { state.busy.coreSwitch = false; syncChrome(); renderDashboard(); }
       });
+    });
+    $('#dash-core-mode', root)?.addEventListener('change', async (e) => {
+      const nextMode = e.target.value;
+      try {
+        await api('POST', '/api/settings', { settings: { coreSelectionMode: nextMode } });
+        toast(I18N.getLang() === 'en' ? `Core selection mode: ${nextMode}` : `حالت انتخاب هسته: ${nextMode === 'auto' ? 'خودکار' : (nextMode === 'ask' ? 'پرسش قبل از تغییر' : 'دستی')}`, 'ok');
+        syncChrome();
+        renderDashboard();
+      } catch (err) { toast(err.message, 'err'); }
     });
     bindUnblockerCard(root, 'dash', renderDashboard);
     $('#hero-server-select', root)?.addEventListener('change', async (e) => {
@@ -1554,7 +1647,7 @@
     const allNodes = S.nodes || [];
     const results = S.results || {};
     const engDelays = (S.engine && S.engine.delays) || {};
-    const hasWarp = Boolean(S.settings && S.settings.warp && S.settings.warp.enabled && S.settings.warp.privateKey);
+    const hasWarp = Boolean(S.settings && S.settings.warp && S.settings.warp.enabled && (S.settings.warp.hasPrivateKey || S.settings.warp.privateKey));
     const hasTor = Boolean(S.tor && S.tor.status === 'running');
     const hasPsiphon = Boolean(S.sidecars && S.sidecars.psiphon && S.sidecars.psiphon.status === 'running');
     const q = state.configFilter.query.trim().toLowerCase();
@@ -1659,13 +1752,93 @@
     const circuitBreakers = (S.engine && S.engine.circuitBreakers) || {};
     const warpDetourId = (S.settings && S.settings.warp && S.settings.warp.detourNodeId) || '';
 
+    const activeCoreId = (S.coreState && (S.coreState.runningCore || S.coreState.selectedCore)) || (S.settings && S.settings.coreType) || 'sing-box';
+    const activeCoreFeat = getCoreFeatureSupport(activeCoreId);
+    const activeJob = state.job && !state.jobBannerDismissed ? state.job : null;
+    const renderJobBannerHtml = () => {
+      if (!activeJob) return '';
+      const total = Math.max(0, Number(activeJob.total || 0));
+      const done = Math.max(0, Number(activeJob.done || 0));
+      const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      const typeLabel = activeJob.type === 'speed'
+        ? (lang === 'en' ? 'Speed Test (Mbps)' : 'تست سرعت دانلود (Mbps)')
+        : (activeJob.type === 'tcp'
+          ? (lang === 'en' ? 'TCP Ping Test' : 'تست پینگ TCP')
+          : (activeJob.type === 'real' ? (lang === 'en' ? 'Real Delay Test' : 'تست تاخیر واقعی') : (lang === 'en' ? 'Full Test' : 'تست کامل')));
+      if (activeJob.running) {
+        return `
+          <div class="test-progress-banner">
+            <div class="tpb-row">
+              <strong class="tpb-title">${ICONS.activity || ICONS.zap} <span>${esc(typeLabel)} — ${fmtNum(done)} / ${fmtNum(total)} (${fmtNum(pct)}%)</span></strong>
+              <button type="button" class="btn ghost small" id="cfg-job-cancel">${esc(lang === 'en' ? 'Stop' : 'توقف')}</button>
+            </div>
+            <div class="tpb-track"><div class="tpb-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+      }
+      if (!activeJob.finishedAt) return '';
+      const testedIds = Array.isArray(activeJob.ids) && activeJob.ids.length ? activeJob.ids : allNodes.map((n) => n.id);
+      if (activeJob.type === 'speed' || activeJob.type === 'full') {
+        let okCnt = 0;
+        let errCnt = 0;
+        let bestNode = null;
+        let bestMbps = 0;
+        let lastErr = '';
+        testedIds.forEach((id) => {
+          const nd = allNodes.find((x) => x.id === id);
+          if (!nd) return;
+          const sp = getSpeedMbps(nd);
+          const rr = results[id] || {};
+          if (sp > 0) {
+            okCnt += 1;
+            if (sp > bestMbps) { bestMbps = sp; bestNode = nd; }
+          } else if (rr.speedError) {
+            errCnt += 1;
+            if (!lastErr) lastErr = rr.speedError;
+          }
+        });
+        const summary = okCnt > 0
+          ? (lang === 'en'
+            ? `Speed test done: ${okCnt} succeeded${errCnt ? `, ${errCnt} failed` : ''}${bestNode ? ` · Fastest: ${bestNode.name} (${bestMbps} Mbps)` : ''}`
+            : `تست سرعت پایان یافت: ${fmtNum(okCnt)} موفق${errCnt ? `، ${fmtNum(errCnt)} ناموفق` : ''}${bestNode ? ` · سریع‌ترین: ${bestNode.name} (${fmtNum(bestMbps)} Mbps)` : ''}`)
+          : (lang === 'en'
+            ? `Speed test finished with 0 results${errCnt ? ` (${errCnt} failed)` : ''}${lastErr ? ` — ${lastErr}` : '. Make sure the engine binary is installed.'}`
+            : `تست سرعت نتیجه‌ای برنگرداند${errCnt ? ` (${fmtNum(errCnt)} ناموفق)` : ''}${lastErr ? ` — ${lastErr}` : '. از نصب بودن باینری موتور مطمئن شوید.'}`);
+        return `
+          <div class="test-progress-banner is-done">
+            <div class="tpb-row">
+              <span>${esc(summary)}</span>
+              <div style="display:flex;gap:6px">
+                ${okCnt > 0 ? `<button type="button" class="btn primary small" id="cfg-sort-speed-now">${esc(lang === 'en' ? 'Sort by Speed' : 'مرتب‌سازی بر اساس سرعت')}</button>` : ''}
+                <button type="button" class="icon-btn" id="cfg-job-dismiss" aria-label="Dismiss">✕</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      const okTcp = testedIds.filter((id) => {
+        const rr = results[id] || {};
+        return rr.tcp != null || rr.realDelay != null;
+      }).length;
+      return `
+        <div class="test-progress-banner is-done">
+          <div class="tpb-row">
+            <span>${esc(lang === 'en' ? `${typeLabel} finished: ${okTcp}/${testedIds.length} reachable.` : `${typeLabel} پایان یافت: ${fmtNum(okTcp)} از ${fmtNum(testedIds.length)} سرور در دسترس.`)}</span>
+            <button type="button" class="icon-btn" id="cfg-job-dismiss" aria-label="Dismiss">✕</button>
+          </div>
+        </div>
+      `;
+    };
+
     const nodeCardHtml = (n) => {
       const r = results[n.id] || {};
       const ms = engDelays[n.id] || r.realDelay || r.tcp || null;
       const mbps = getSpeedMbps(n);
+      const speedErr = mbps <= 0 && r.speedError ? String(r.speedError) : '';
       const isSelected = S.selected === n.id;
       const isChecked = state.selectedNodes.has(n.id);
       const isWarpHost = warpDetourId === n.id;
+      const warpLocked = !activeCoreFeat.warp && !isWarpHost;
       const cb = circuitBreakers[n.id];
       const pingClass = ms == null ? '' : (ms < 220 ? 'is-good' : ms < 550 ? 'is-mid' : 'is-bad');
       const detourName = n.detourNodeId
@@ -1673,8 +1846,8 @@
         : '';
 
       return `
-        <div class="node-row ${isSelected ? 'is-selected' : ''} ${n.pinned ? 'is-pinned' : ''}" data-node-id="${esc(n.id)}">
-          <div class="node-main">
+        <div class="node-row ${isSelected ? 'is-selected' : ''} ${isChecked ? 'is-checked' : ''} ${n.pinned ? 'is-pinned' : ''}" data-node-id="${esc(n.id)}">
+          <div class="node-main" title="${esc(lang === 'en' ? 'Click to select · Double-click to ping · Ctrl+Click to check' : 'کلیک: انتخاب · دابل‌کلیک: تست پینگ · Ctrl+کلیک: تیک زدن')}">
             <input type="checkbox" class="node-chk" data-chk="${esc(n.id)}" ${isChecked ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--teal)">
             ${flagImg(countryCodeOfNode(n), 22)}
             <span class="proto-tag">${esc(n.protocol)}</span>
@@ -1718,13 +1891,13 @@
           </div>
           <div class="node-actions">
             <span class="ping-badge ${pingClass} ltr">${ms ? `${fmtNum(ms)} ms` : '—'}</span>
-            ${mbps > 0 ? `<span class="speed-badge ltr">${fmtNum(mbps)} Mbps</span>` : ''}
+            ${mbps > 0 ? `<span class="speed-badge ltr">${fmtNum(mbps)} Mbps</span>` : (speedErr ? `<span class="speed-badge is-err" title="${esc(speedErr)}">${esc(lang === 'en' ? 'Speed Err' : 'خطای سرعت')}</span>` : '')}
             ${cb && cb.open ? `<button type="button" class="btn small ghost" data-act="reset-circuit" data-id="${esc(n.id)}">${esc(t('configs.resetCircuit'))}</button>` : ''}
             ${n.quarantine ? `<button type="button" class="btn small ghost" data-act="unquarantine" data-id="${esc(n.id)}">${esc(t('configs.releaseQuarantine'))}</button>` : ''}
             <button type="button" class="btn small ${isSelected ? 'primary' : 'ghost'}" data-act="select" data-id="${esc(n.id)}">
               ${esc(isSelected ? t('configs.selectedNode') : t('configs.connectNode'))}
             </button>
-            <button type="button" class="btn small ${isWarpHost ? 'primary' : 'ghost'}" data-act="warp-over" data-id="${esc(n.id)}" aria-pressed="${isWarpHost ? 'true' : 'false'}" title="${esc(isWarpHost ? (lang === 'en' ? 'Click to disable WARP over this server' : 'برای غیرفعال کردن WARP روی این سرور کلیک کنید') : t('ext.warpChainHint'))}">
+            <button type="button" class="btn small ${isWarpHost ? 'primary' : 'ghost'} ${warpLocked ? 'is-core-disabled' : ''}" data-act="warp-over" data-id="${esc(n.id)}" ${warpLocked ? 'disabled' : ''} aria-pressed="${isWarpHost ? 'true' : 'false'}" title="${esc(warpLocked ? (lang === 'en' ? `WARP chaining is not supported by ${CORE_DISPLAY_SHORT[activeCoreId] || activeCoreId}` : `زنجیره‌سازی WARP در هسته ${CORE_DISPLAY_SHORT[activeCoreId] || activeCoreId} پشتیبانی نمی‌شود`) : (isWarpHost ? (lang === 'en' ? 'Click to disable WARP over this server' : 'برای غیرفعال کردن WARP روی این سرور کلیک کنید') : t('ext.warpChainHint')))}">
               ☁ ${esc(isWarpHost ? (lang === 'en' ? 'WARP Active ✕' : 'WARP فعال ✕') : t('ext.warpChainBtn'))}
             </button>
             <button type="button" class="icon-btn ${n.pinned ? 'is-pinned' : ''}" data-act="pin" data-id="${esc(n.id)}" title="${esc(n.pinned ? t('configs.unpin') : t('configs.pin'))}">${ICONS.pin}</button>
@@ -1777,12 +1950,13 @@
           <button type="button" class="btn ghost small" id="cfg-paste-btn">${ICONS.plus} ${esc(t('configs.addLink'))}</button>
           <button type="button" class="btn ghost small" id="cfg-qr-scan-btn">${ICONS.qr} ${esc(lang === 'en' ? 'Scan QR Image' : 'اسکن عکس QR')}</button>
           <button type="button" class="btn ghost small" id="cfg-test-tcp">${ICONS.zap} ${esc(t('configs.testAllTcp'))}</button>
+          <button type="button" class="btn ghost small" id="cfg-test-speed" ${!filtered.length ? 'disabled' : ''}>${ICONS.activity || ICONS.zap} ${esc(lang === 'en' ? 'Speed Test (Mbps)' : 'تست سرعت (Mbps)')}</button>
           <button type="button" class="btn ghost small" id="cfg-test-offline" ${state.busy.offlineTest ? 'disabled' : ''}>${ICONS.shield} ${esc(I18N.getLang() === 'en' ? 'Offline Test (No VPN)' : 'تست بدون VPN')}</button>
           <button type="button" class="btn ghost small" id="cfg-check-google" ${state.busy.googleCheck ? 'disabled' : ''}>${ICONS.globe} ${esc(state.busy.googleCheck ? (I18N.getLang() === 'en' ? 'Checking...' : 'در حال بررسی...') : (I18N.getLang() === 'en' ? 'Google/Gemini 403' : 'تست گوگل/جمینای 403'))}</button>
           <button type="button" class="btn ghost small" id="cfg-npv-btn">${ICONS.copy} ${esc(I18N.getLang() === 'en' ? 'NPV / NPVT / NPVS' : 'فایل NPV / NPVT')}</button>
           <button type="button" class="btn ghost small" id="cfg-wg-btn">${ICONS.shield} ${esc(lang === 'en' ? 'WireGuard .conf' : 'وایرگارد .conf')}</button>
           <button type="button" class="btn ghost small" id="cfg-syb-btn">${ICONS.shield} ${esc(lang === 'en' ? 'Sayeban Pack .syb' : 'بسته انحصاری .syb')}</button>
-          <button type="button" class="btn ghost small" id="cfg-ext-cores-btn">${ICONS.server} ${esc(lang === 'en' ? '+4 Extra Cores' : '+۴ هسته دیگر')}</button>
+          <button type="button" class="btn ghost small" id="cfg-ext-cores-btn">${ICONS.server} ${esc(lang === 'en' ? '4 Helper Cores' : '۴ هسته کمکی')}</button>
           <button type="button" class="btn ghost small" id="cfg-cdn-scan">${ICONS.globe} ${esc(t('configs.cleanIpBtn'))}</button>
           <button type="button" class="btn ghost small" id="cfg-rotate-ip" ${state.busy.rotateIp ? 'disabled' : ''}>${ICONS.refresh} ${esc(t('configs.rotateIpBtn'))}</button>
           <button type="button" class="btn ghost small" id="cfg-dedupe">${esc(t('configs.dedupe'))}</button>
@@ -1808,13 +1982,18 @@
         </div>
       </div>
 
+      ${renderJobBannerHtml()}
+
       ${selCount ? `
         <div class="bulk-bar">
           <strong>${fmtNum(selCount)} ${esc(t('configs.bulkSelected'))}</strong>
           <div class="toolbar-group">
+            <button type="button" class="btn small primary" id="bulk-ping">${ICONS.zap} ${esc(lang === 'en' ? 'Ping Selected' : 'پینگ انتخاب‌شده‌ها')}</button>
+            <button type="button" class="btn small ghost" id="bulk-speed">${ICONS.zap} ${esc(lang === 'en' ? 'Speed Test' : 'تست سرعت')}</button>
             <button type="button" class="btn small ghost" id="bulk-pin">${ICONS.pin} ${esc(t('configs.bulkPin'))}</button>
             <button type="button" class="btn small ghost" id="bulk-unpin">${esc(t('configs.bulkUnpin'))}</button>
             <button type="button" class="btn small danger-ghost" id="bulk-del">${ICONS.trash} ${esc(t('configs.bulkDelete'))}</button>
+            <button type="button" class="btn small ghost" id="bulk-invert">${esc(lang === 'en' ? 'Invert' : 'معکوس')}</button>
             <button type="button" class="btn small ghost" id="bulk-clear">${esc(t('configs.bulkClearSel'))}</button>
           </div>
         </div>
@@ -1879,22 +2058,36 @@
         renderConfigs();
       } catch (err) { toast(err.message, 'err'); }
     });
-    $('#subgrp-test-tcp', root)?.addEventListener('click', async () => {
-      const ids = groupNodes.map((n) => n.id);
-      if (!ids.length) return;
+    const startSpeedTestFor = async (ids, label) => {
+      if (!ids || !ids.length) return;
       try {
-        await api('POST', '/api/test/tcp', { ids });
-        toast(lang === 'en' ? `Testing ${ids.length} servers in "${activeGroup.label}"...` : `تست پینگ ${fmtNum(ids.length)} سرور دسته «${activeGroup.label}» شروع شد`, 'ok');
+        const res = await api('POST', '/api/test/speed', { ids });
+        state.jobBannerDismissed = false;
+        if (res && res.job) state.job = res.job;
+        toast(lang === 'en' ? `Speed test (Mbps) started for ${ids.length} server(s)${label ? ` in "${label}"` : ''}` : `تست سرعت (Mbps) برای ${fmtNum(ids.length)} سرور${label ? ` دسته «${label}»` : ''} شروع شد`, 'ok');
+        renderConfigs();
+        ensureJobPolling();
       } catch (err) { toast(err.message, 'err'); }
-    });
-    $('#subgrp-test-speed', root)?.addEventListener('click', async () => {
-      const ids = groupNodes.map((n) => n.id);
-      if (!ids.length) return;
+    };
+    const startPingTestFor = async (ids, label) => {
+      if (!ids || !ids.length) return;
       try {
-        await api('POST', '/api/test/speed', { ids });
-        toast(lang === 'en' ? `Real speed test (Mbps) started for ${ids.length} servers in "${activeGroup.label}"` : `تست سرعت واقعی (Mbps) برای ${fmtNum(ids.length)} سرور دسته «${activeGroup.label}» شروع شد`, 'ok');
+        const res = await api('POST', '/api/test/tcp', { ids });
+        state.jobBannerDismissed = false;
+        if (res && res.job) state.job = res.job;
+        toast(lang === 'en' ? `Ping test started for ${ids.length} server(s)${label ? ` in "${label}"` : ''}` : `تست پینگ برای ${fmtNum(ids.length)} سرور${label ? ` دسته «${label}»` : ''} شروع شد`, 'ok');
+        renderConfigs();
+        ensureJobPolling();
       } catch (err) { toast(err.message, 'err'); }
+    };
+    $('#subgrp-test-tcp', root)?.addEventListener('click', () => startPingTestFor(groupNodes.map((n) => n.id), activeGroup.label));
+    $('#subgrp-test-speed', root)?.addEventListener('click', () => startSpeedTestFor(groupNodes.map((n) => n.id), activeGroup.label));
+    $('#cfg-test-speed', root)?.addEventListener('click', () => startSpeedTestFor(filtered.map((n) => n.id), activeGroupId !== 'all' ? activeGroup.label : ''));
+    $('#cfg-job-cancel', root)?.addEventListener('click', async () => {
+      try { await api('POST', '/api/test/cancel', {}); await syncTestJobResults(true); } catch (err) { toast(err.message, 'err'); }
     });
+    $('#cfg-job-dismiss', root)?.addEventListener('click', () => { state.jobBannerDismissed = true; renderConfigs(); });
+    $('#cfg-sort-speed-now', root)?.addEventListener('click', () => { state.configFilter.sort = 'speed'; state.jobBannerDismissed = true; renderConfigs(); });
     $('#subgrp-test-offline', root)?.addEventListener('click', async () => {
       if (!groupNodes.length) return;
       state.busy.offlineTest = true;
@@ -2075,6 +2268,7 @@
     });
 
     $$('.node-chk', root).forEach((chk) => {
+      chk.addEventListener('click', (e) => e.stopPropagation());
       chk.addEventListener('change', () => {
         const id = chk.dataset.chk;
         if (chk.checked) state.selectedNodes.add(id);
@@ -2083,6 +2277,43 @@
       });
     });
 
+    // v2rayNG-style click-to-select, Ctrl/Shift+Click to multi-check, double-click to ping
+    $$('.node-row .node-main', root).forEach((el) => {
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('input, button, a')) return;
+        const row = el.closest('.node-row');
+        const id = row && row.dataset.nodeId;
+        if (!id) return;
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          if (state.selectedNodes.has(id)) state.selectedNodes.delete(id);
+          else state.selectedNodes.add(id);
+          renderConfigs();
+          return;
+        }
+        if (S.selected === id) return;
+        try {
+          await api('POST', '/api/select', { id });
+          renderConfigs();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+      el.addEventListener('dblclick', async (e) => {
+        if (e.target.closest('input, button, a')) return;
+        const row = el.closest('.node-row');
+        const id = row && row.dataset.nodeId;
+        if (!id) return;
+        await startPingTestFor([id], '');
+      });
+    });
+
+    $('#bulk-ping', root)?.addEventListener('click', () => startPingTestFor(Array.from(state.selectedNodes), ''));
+    $('#bulk-speed', root)?.addEventListener('click', () => startSpeedTestFor(Array.from(state.selectedNodes), ''));
+    $('#bulk-invert', root)?.addEventListener('click', () => {
+      filtered.forEach((n) => {
+        if (state.selectedNodes.has(n.id)) state.selectedNodes.delete(n.id);
+        else state.selectedNodes.add(n.id);
+      });
+      renderConfigs();
+    });
     $('#bulk-pin', root)?.addEventListener('click', async () => {
       await api('POST', '/api/nodes/bulk', { ids: Array.from(state.selectedNodes), action: 'pin', value: true });
       renderConfigs();
@@ -3917,13 +4148,13 @@
                 </div>
                 <div class="health-monitor-controls">
                   <label class="check-row" style="margin:0"><input type="checkbox" id="fm-enabled" ${fm.enabled ? 'checked' : ''}> <span>${esc(lang === 'en' ? 'Auto' : 'خودکار')}</span></label>
-                  <select class="input" id="fm-interval" style="width:auto;min-width:105px;padding:5px 8px">
+                  <select class="input select-chip" id="fm-interval" style="min-width:105px">
                     <option value="60" ${Number(fm.intervalMinutes) === 60 ? 'selected' : ''}>${lang === 'en' ? 'Every 1h' : 'هر ۱ ساعت'}</option>
                     <option value="180" ${Number(fm.intervalMinutes) === 180 || !fm.intervalMinutes ? 'selected' : ''}>${lang === 'en' ? 'Every 3h' : 'هر ۳ ساعت'}</option>
                     <option value="360" ${Number(fm.intervalMinutes) === 360 ? 'selected' : ''}>${lang === 'en' ? 'Every 6h' : 'هر ۶ ساعت'}</option>
                     <option value="720" ${Number(fm.intervalMinutes) === 720 ? 'selected' : ''}>${lang === 'en' ? 'Every 12h' : 'هر ۱۲ ساعت'}</option>
                   </select>
-                  <select class="input" id="fm-action" style="width:auto;min-width:110px;padding:5px 8px">
+                  <select class="input select-chip" id="fm-action" style="min-width:110px">
                     <option value="quarantine" ${fm.action !== 'delete' ? 'selected' : ''}>${lang === 'en' ? 'Quarantine dead' : 'قرنطینه ناسالم'}</option>
                     <option value="delete" ${fm.action === 'delete' ? 'selected' : ''}>${lang === 'en' ? 'Delete dead' : 'حذف ناسالم'}</option>
                   </select>
@@ -4552,7 +4783,7 @@
               <div class="ed-grid">
                 <label class="field ed-span2">
                   <span>${esc(t('ext.tgBotToken'))}</span>
-                  <input type="password" class="input ltr" id="tg-token" value="${esc(tg.botToken || '')}" placeholder="123456:ABC-DEF...">
+                  <input type="password" class="input ltr" id="tg-token" value="" placeholder="${tg.hasBotToken ? (I18N.getLang() === 'en' ? '•••••••• (saved — leave blank to keep)' : '•••••••• (ذخیره شده — برای حفظ خالی بگذارید)') : '123456:ABC-DEF...'}">
                 </label>
                 <label class="field ed-span2">
                   <span>${esc(t('ext.tgChatId'))}</span>
@@ -5385,13 +5616,13 @@
               <small class="caption">${esc(lang === 'en' ? 'Generate a harmonious theme palette with one click or rotate automatically.' : 'با یک کلیک یک تم هماهنگ و خوانا بسازید یا چرخش خودکار تم را فعال کنید.')}</small>
             </div>
             <div class="random-theme-controls">
-              <select class="input" id="theme-rand-mood" style="width:auto;min-width:110px;padding:5px 8px">
+              <select class="input select-chip" id="theme-rand-mood" style="min-width:110px">
                 <option value="all">${esc(lang === 'en' ? 'Any mood' : 'همه سبک‌ها')}</option>
                 <option value="dark">${esc(lang === 'en' ? 'Dark only' : 'فقط تیره')}</option>
                 <option value="light">${esc(lang === 'en' ? 'Light only' : 'فقط روشن')}</option>
               </select>
               <button type="button" class="btn primary small" id="theme-rand-btn">${ICONS.zap} ${esc(lang === 'en' ? 'Random Theme' : 'تم رندوم بساز')}</button>
-              <select class="input" id="theme-autorotate-sel" style="width:auto;min-width:140px;padding:5px 8px" aria-label="${esc(lang === 'en' ? 'Auto rotate theme' : 'چرخش خودکار تم')}">
+              <select class="input select-chip" id="theme-autorotate-sel" style="min-width:140px" aria-label="${esc(lang === 'en' ? 'Auto rotate theme' : 'چرخش خودکار تم')}">
                 <option value="off" ${autoRotVal === 'off' ? 'selected' : ''}>${esc(lang === 'en' ? 'Auto-rotate: Off' : 'چرخش خودکار: خاموش')}</option>
                 <option value="launch" ${autoRotVal === 'launch' ? 'selected' : ''}>${esc(lang === 'en' ? 'On every launch' : 'هر بار باز شدن برنامه')}</option>
                 <option value="1" ${autoRotVal === '1' ? 'selected' : ''}>${esc(lang === 'en' ? 'Every 1 min' : 'هر ۱ دقیقه')}</option>
@@ -5512,6 +5743,14 @@
                 <option value="gost" ${coreType === 'gost' ? 'selected' : ''}>GoST v3 (Multi-Hop Relay)</option>
               </select>
             </label>
+            <label class="field" style="margin-bottom:6px">
+              <span>${esc(lang === 'en' ? 'Core Selection Mode' : 'حالت انتخاب هسته')}</span>
+              <select class="input" id="set-core-mode">
+                <option value="auto" ${(S.coreSelectionMode || 'auto') === 'auto' ? 'selected' : ''}>${esc(lang === 'en' ? 'Automatic (recommended — best compatible core)' : 'خودکار (پیشنهادی — بهترین هسته سازگار)')}</option>
+                <option value="ask" ${S.coreSelectionMode === 'ask' ? 'selected' : ''}>${esc(lang === 'en' ? 'Ask Before Switching' : 'پرسش قبل از تغییر هسته')}</option>
+                <option value="manual" ${S.coreSelectionMode === 'manual' ? 'selected' : ''}>${esc(lang === 'en' ? 'Manual (warn if incompatible)' : 'دستی (هشدار در صورت ناسازگاری)')}</option>
+              </select>
+            </label>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <small class="caption">${esc(t('settings.coreHint'))}</small>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -5558,7 +5797,7 @@
           <label class="check-row"><input type="checkbox" id="set-auth" ${S.authEnabled ? 'checked' : ''}><span>${esc(t('settings.authEnabled'))}</span></label>
           <div class="ed-grid">
             <label class="field"><span>${esc(t('settings.authUser'))}</span><input class="input ltr" id="set-user" value="${esc(S.authUser || '')}"></label>
-            <label class="field"><span>${esc(t('settings.authPass'))}</span><input class="input ltr" type="password" id="set-pass" value="${esc(S.authPass || '')}"></label>
+            <label class="field"><span>${esc(t('settings.authPass'))}</span><input class="input ltr" type="password" id="set-pass" value="" placeholder="${S.hasAuthPass ? (lang === 'en' ? '•••••••• (saved)' : '•••••••• (ذخیره شده)') : ''}"></label>
           </div>
         </section>
 
@@ -6056,11 +6295,44 @@
         if (recEl) recEl.checked = false;
       }
     });
+    const applySettingsCoreLocks = (coreId) => {
+      const f = getCoreFeatureSupport(coreId);
+      const label = CORE_DISPLAY_SHORT[coreId] || coreId;
+      const noteText = lang === 'en' ? `Not supported in ${label}` : `در ${label} پشتیبانی نمی‌شود`;
+      const setLocked = (el, supported) => {
+        if (!el) return;
+        el.disabled = !supported;
+        const wrap = el.closest('.check-row, .field');
+        if (!wrap) return;
+        wrap.classList.toggle('is-core-disabled', !supported);
+        let note = wrap.querySelector('.core-lock-note');
+        if (!supported) {
+          if (!note) {
+            note = document.createElement('span');
+            note.className = 'core-lock-note';
+            const host = wrap.querySelector('span') || wrap;
+            host.appendChild(note);
+          }
+          note.textContent = noteText;
+        } else if (note) {
+          note.remove();
+        }
+      };
+      setLocked($('#set-stack', root), f.tun);
+      setLocked($('#set-frag', root), f.fragment);
+      setLocked($('#set-frag-preset', root), f.fragment);
+      setLocked($('#set-frag-delay', root), f.fragment);
+      setLocked($('#set-rec-frag', root), f.recordFragment);
+      setLocked($('#set-mux', root), f.mux);
+    };
+    applySettingsCoreLocks($('#set-core-type', root)?.value || 'sing-box');
+    $('#set-core-type', root)?.addEventListener('change', (e) => applySettingsCoreLocks(e.target.value));
     $('#set-save', root)?.addEventListener('click', async () => {
       try {
         await api('POST', '/api/settings', {
           settings: {
             coreType: $('#set-core-type', root)?.value || 'sing-box',
+            coreSelectionMode: $('#set-core-mode', root)?.value || 'auto',
             localPort: Number($('#set-port', root).value),
             autoPortFallback: $('#set-port-fallback', root).checked,
             tunStack: $('#set-stack', root).value,
@@ -6205,17 +6477,83 @@
     }
   }
 
+  function showCoreSwitchConfirm(info) {
+    return new Promise((resolve) => {
+      const root = $('#modal-root');
+      if (!root) { resolve(false); return; }
+      const lang = I18N.getLang();
+      const fromCore = (info && info.currentCore) || '—';
+      const toCore = (info && info.recommendedCore) || '—';
+      const analysis = (info && info.analysis) || {};
+      const reason = (info && (info.reason || analysis.reason || info.error)) || (lang === 'en' ? 'No additional compatibility details available.' : 'توضیح تکمیلی در دسترس نیست.');
+      const compatStatus = analysis.status || (info && info.compatibilityStatus) || 'compatible';
+      const recInstalled = analysis.recommendedCoreInstalled !== false;
+      const statusLabel = compatStatus === 'compatible'
+        ? (lang === 'en' ? 'Compatible' : 'سازگار')
+        : (compatStatus === 'requires_install' ? (lang === 'en' ? 'Needs Install' : 'نیاز به نصب') : compatStatus);
+      root.hidden = false;
+      root.innerHTML = `
+        <div class="modal-backdrop" id="cs-backdrop">
+          <div class="modal-card" role="dialog" aria-modal="true" style="max-width:460px">
+            <div class="modal-head">
+              <h3>${esc(lang === 'en' ? 'Core Switch Required' : 'پیشنهاد تغییر خودکار هسته')}</h3>
+              <button type="button" class="icon-btn" id="cs-close" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body" style="padding:14px 18px;font-size:13px;line-height:1.7">
+              <p>${esc(lang === 'en'
+                ? `This configuration works best with "${toCore}" instead of "${fromCore}".`
+                : `این کانفیگ با هسته «${toCore}» به جای «${fromCore}» سازگارتر است.`)}</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+                <span class="badge">${esc(lang === 'en' ? `Status: ${statusLabel}` : `وضعیت: ${statusLabel}`)}</span>
+                <span class="badge ${recInstalled ? 'ok' : 'warn'}">${esc(recInstalled ? (lang === 'en' ? 'Installed' : 'نصب‌شده') : (lang === 'en' ? 'Not Installed' : 'نصب‌نشده'))}</span>
+              </div>
+              <p class="caption" style="margin:6px 0 0">${esc(reason)}</p>
+            </div>
+            <div class="modal-foot" style="display:flex;gap:8px;justify-content:flex-end;padding:12px 18px">
+              <button type="button" class="btn ghost small" id="cs-cancel">${esc(lang === 'en' ? 'Cancel' : 'انصراف')}</button>
+              <button type="button" class="btn primary small" id="cs-ok" ${recInstalled ? '' : 'disabled'}>${esc(lang === 'en' ? `Switch to ${toCore}` : `تغییر به ${toCore} و اتصال`)}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const done = (val) => { root.hidden = true; root.innerHTML = ''; resolve(val); };
+      $('#cs-close', root)?.addEventListener('click', () => done(false));
+      $('#cs-cancel', root)?.addEventListener('click', () => done(false));
+      $('#cs-backdrop', root)?.addEventListener('click', (e) => { if (e.target.id === 'cs-backdrop') done(false); });
+      $('#cs-ok', root)?.addEventListener('click', () => done(true));
+    });
+  }
+
   async function toggleConnection() {
     if (!state.S || state.busy.connect) return;
     state.busy.connect = true;
     renderDashboard();
     try {
       const up = state.S.engine && state.S.engine.status === 'running';
-      await api('POST', up ? '/api/disconnect' : '/api/connect', {});
+      if (up) {
+        await api('POST', '/api/disconnect', {});
+      } else {
+        try {
+          await api('POST', '/api/connect', {});
+        } catch (err) {
+          if (err && err.status === 409 && err.data && err.data.needsCoreSwitchConfirmation) {
+            const approved = await showCoreSwitchConfirm(err.data);
+            if (approved) {
+              await api('POST', '/api/connect', {
+                confirmCoreSwitch: true,
+                targetCore: err.data.recommendedCore,
+              });
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
     } catch (err) {
       toast(err.message, 'err');
     } finally {
       state.busy.connect = false;
+      syncChrome();
       renderDashboard();
       refreshAdvisor();
     }
@@ -6279,9 +6617,99 @@
 
   /* --------------------------------- SSE ----------------------------------- */
   function connectSse() {
-    if (state.sse) state.sse.close();
-    const es = new EventSource('/api/events');
+    if (state.sse) {
+      try { state.sse.close(); } catch {}
+      state.sse = null;
+    }
+    const listeners = new Map();
+    const ctrl = new AbortController();
+    let closed = false;
+    let retryMs = 1500;
+    let retryTimer = null;
+
+    const addEventListener = (name, fn) => {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    };
+    const dispatch = (name, data) => {
+      const fns = listeners.get(name) || [];
+      for (const fn of fns) {
+        try { fn({ data }); } catch {}
+      }
+    };
+
+    const startStream = async () => {
+      if (closed) return;
+      try {
+        const headers = { Accept: 'text/event-stream' };
+        if (state.apiToken) headers.Authorization = `Bearer ${state.apiToken}`;
+        const res = await fetch('/api/events', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+          signal: ctrl.signal,
+        });
+        if (res.status === 401 || res.status === 403) {
+          closed = true;
+          return;
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`SSE HTTP ${res.status}`);
+        }
+        retryMs = 1500;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buf = '';
+        let curEvent = 'message';
+        let curData = [];
+
+        const flush = () => {
+          if (curData.length) {
+            dispatch(curEvent, curData.join('\n'));
+          }
+          curEvent = 'message';
+          curData = [];
+        };
+
+        while (!closed) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n')) >= 0) {
+            const rawLine = buf.slice(0, idx).replace(/\r$/, '');
+            buf = buf.slice(idx + 1);
+            if (rawLine === '') {
+              flush();
+            } else if (rawLine.startsWith(':')) {
+              continue;
+            } else if (rawLine.startsWith('event:')) {
+              curEvent = rawLine.slice(6).trim() || 'message';
+            } else if (rawLine.startsWith('data:')) {
+              curData.push(rawLine.slice(5).replace(/^ /, ''));
+            }
+          }
+        }
+        flush();
+      } catch (err) {
+        if (closed || (err && err.name === 'AbortError')) return;
+      }
+      if (!closed) {
+        retryTimer = setTimeout(startStream, retryMs);
+        retryMs = Math.min(15000, Math.round(retryMs * 1.6));
+      }
+    };
+
+    const es = {
+      addEventListener,
+      close: () => {
+        closed = true;
+        if (retryTimer) clearTimeout(retryTimer);
+        try { ctrl.abort(); } catch {}
+      },
+    };
     state.sse = es;
+    setTimeout(startStream, 0);
     es.addEventListener('state', (e) => {
       try {
         state.S = JSON.parse(e.data);
@@ -6327,9 +6755,16 @@
     es.addEventListener('job', (e) => {
       try {
         state.job = JSON.parse(e.data);
+        if (state.job && state.job.running) {
+          state.jobBannerDismissed = false;
+          ensureJobPolling();
+        }
         if (state.view === 'diagnostics') renderDiagnostics();
+        if (state.view === 'configs') {
+          renderConfigs();
+          syncTestJobResults(state.job && state.job.running === false);
+        }
         if (state.job && state.job.running === false) {
-          if (state.view === 'configs') renderConfigs();
           refreshAdvisor();
         }
       } catch {}

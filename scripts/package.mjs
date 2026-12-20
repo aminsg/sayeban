@@ -51,8 +51,13 @@ const appPaths = await packager({
     /^\/release($|\/)/,
     /^\/node_modules($|\/)/,
     /^\/resources($|\/)/,
-    /^\/README\.md$/,
-    /^\/THIRD_PARTY_NOTICES\.md$/,
+    /^\/docs($|\/)/,
+    /^\/\.github($|\/)/,
+    /^\/\.git($|\/)/,
+    /^\/[^/]+\.md$/i,
+    /^\/build-windows\.bat$/i,
+    /^\/bun\.lock$/i,
+    /^\/\.env(\.|$)/i,
     /^\/\.gitignore$/,
   ],
 });
@@ -61,11 +66,49 @@ function requireVersion() {
   return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 }
 
+function dirSizeBytes(dir) {
+  let total = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += dirSizeBytes(full);
+    else if (entry.isFile()) total += fs.statSync(full).size;
+  }
+  return total;
+}
+
+function shouldIncludeInLightBundle(name) {
+  return /^(sing-box(\.exe)?|wintun\.dll|libcronet(\.dll|\.so|\.dylib)?|geoip\.dat|geosite\.dat)$/i.test(name);
+}
+
+const lightBundle = process.env.SAYEBAN_LIGHT_BUNDLE === '1' || process.env.SAYEBAN_LIGHT_BUNDLE === 'true';
+
 for (const appDir of appPaths) {
   const resDir = path.join(appDir, 'resources');
   const destBin = path.join(resDir, 'bin', platformKey);
   fs.mkdirSync(destBin, { recursive: true });
-  fs.cpSync(binDir, destBin, { recursive: true });
+  if (lightBundle) {
+    for (const entry of fs.readdirSync(binDir, { withFileTypes: true })) {
+      if (entry.isFile() && shouldIncludeInLightBundle(entry.name)) {
+        fs.copyFileSync(path.join(binDir, entry.name), path.join(destBin, entry.name));
+      }
+    }
+  } else {
+    fs.cpSync(binDir, destBin, { recursive: true });
+  }
+
+  // Prune unused Chromium locale .pak files (~25-30 MB savings on Windows/Linux).
+  const localesDir = path.join(appDir, 'locales');
+  let removedLocales = 0;
+  if (fs.existsSync(localesDir)) {
+    const keepLocales = new Set(['en-US.pak', 'fa.pak']);
+    for (const file of fs.readdirSync(localesDir)) {
+      if (file.endsWith('.pak') && !keepLocales.has(file)) {
+        fs.rmSync(path.join(localesDir, file), { force: true });
+        removedLocales += 1;
+      }
+    }
+  }
+
   // wintun.dll must sit next to sing-box.exe; libcronet too.
   const seedSrc = path.join(root, 'resources', 'seed');
   const seedDest = path.join(resDir, 'seed');
@@ -85,6 +128,8 @@ for (const appDir of appPaths) {
     const src = path.join(root, notice);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(appDir, notice));
   }
-  console.log(`Built: ${appDir}`);
+  const totalMb = (dirSizeBytes(appDir) / (1024 * 1024)).toFixed(1);
+  console.log(`Built: ${appDir} (${totalMb} MB${lightBundle ? ', light bundle' : ''})`);
   console.log(`  resources/bin/${platformKey} (${fs.readdirSync(destBin).join(', ')})`);
+  if (removedLocales > 0) console.log(`  pruned ${removedLocales} unused locale files (kept en-US.pak, fa.pak)`);
 }

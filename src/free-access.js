@@ -12,6 +12,7 @@ const { resourcesDir, platformKey, ensureDir } = require('./paths');
 const { parseAnyContent } = require('./importer');
 const { nodeKey } = require('./analyzer');
 const { buildNodeFromEditor } = require('./serializer');
+const { safeFetch } = require('./security/url-validator');
 const {
   registerWarp,
   buildWarpShareLink,
@@ -183,14 +184,12 @@ async function harvestFreeConfigs(store, {
   probeFn = null,
 } = {}) {
   const fetcher = fetchFn || (async (url) => {
-    const res = await fetch(url, {
-      redirect: 'follow',
+    const res = await safeFetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 Sayeban/2.0',
         Accept: 'text/plain, */*;q=0.8',
       },
-      signal: AbortSignal.timeout(9000),
-    });
+    }, { maxRedirects: 4, timeoutMs: 9000, maxBytes: 5 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
@@ -672,14 +671,12 @@ async function fetchVpnGateRelays({
   ];
   const cacheFile = dataDir ? path.join(dataDir, 'vpngate-cache.json') : '';
   const fetcher = fetchFn || (async (u) => {
-    const res = await fetch(u, {
-      redirect: 'follow',
+    const res = await safeFetch(u, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sayeban/2.0',
         Accept: 'text/plain, text/csv, */*;q=0.8',
       },
-      signal: AbortSignal.timeout(12000),
-    });
+    }, { maxRedirects: 4, timeoutMs: 12000, maxBytes: 10 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
@@ -882,11 +879,9 @@ async function harvestFreeProxies(store, {
 } = {}) {
   const targetFeeds = PUBLIC_PROXY_FEEDS.filter((f) => type === 'all' || f.type === type);
   const fetcher = fetchFn || (async (url) => {
-    const res = await fetch(url, {
-      redirect: 'follow',
+    const res = await safeFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 Sayeban/2.1' },
-      signal: AbortSignal.timeout(9000),
-    });
+    }, { maxRedirects: 4, timeoutMs: 9000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
@@ -1346,12 +1341,50 @@ class FreeSidecarManager extends EventEmitter {
   constructor(opts = {}) {
     super();
     this.dataDir = opts.dataDir;
+    this.supervisor = opts.supervisor || null;
     this.psiphon = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.dnstt = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.i2p = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.icmp = { status: 'stopped', socksPort: null, pid: null, error: null, child: null };
     this.openvpn = { status: 'stopped', name: null, pid: null, error: null, child: null };
     this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: null, child: null };
+  }
+
+  async _spawnManaged(id, bin, args, { cwd, onSpawn } = {}) {
+    if (this.supervisor) {
+      let spawned = null;
+      await this.supervisor.start(`sidecar:${id}`, bin, args, {
+        group: `sidecar:${id}`,
+        engineId: id,
+        cwd,
+        autoRestart: false,
+        stopTimeoutMs: 1500,
+        onSpawn: (child) => {
+          spawned = child;
+          if (typeof onSpawn === 'function') onSpawn(child);
+        },
+      });
+      return spawned;
+    }
+    const child = spawn(bin, args, {
+      cwd,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (typeof onSpawn === 'function') onSpawn(child);
+    return child;
+  }
+
+  async _stopManaged(id, child) {
+    if (this.supervisor) {
+      await this.supervisor.stop(`sidecar:${id}`, 1500).catch(() => {});
+      return;
+    }
+    if (child && child.exitCode === null) {
+      try { child.kill('SIGTERM'); } catch {}
+      await new Promise((r) => setTimeout(r, 200));
+      try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
+    }
   }
 
   openvpnBin() {
@@ -1472,15 +1505,15 @@ class FreeSidecarManager extends EventEmitter {
     const workDir = ensureDir(path.join(this.dataDir, 'openvpn'));
     const cfgPath = path.join(workDir, 'active.ovpn');
     fs.writeFileSync(cfgPath, safeCfg, { encoding: 'utf8', mode: 0o600 });
-    const child = spawn(bin, ['--config', cfgPath, '--script-security', '0', '--connect-retry-max', '2'], {
+    await this._spawnManaged('openvpn', bin, ['--config', cfgPath, '--script-security', '0', '--connect-retry-max', '2'], {
       cwd: workDir,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    this.openvpn = { status: 'running', name: String(name || 'VPNGate').slice(0, 64), pid: child.pid || null, error: null, child };
-    child.once('exit', (code) => {
-      this.openvpn = { status: code === 0 ? 'stopped' : 'error', name: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+      onSpawn: (child) => {
+        this.openvpn = { status: 'running', name: String(name || 'VPNGate').slice(0, 64), pid: child.pid || null, error: null, child };
+        child.once('exit', (code) => {
+          this.openvpn = { status: code === 0 ? 'stopped' : 'error', name: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     this.emit('state', this.statusInfo());
     return this.statusInfo().openvpn;
@@ -1498,22 +1531,22 @@ class FreeSidecarManager extends EventEmitter {
     const osTag = process.platform === 'win32' ? 'Windows_Sayeban' : process.platform === 'darwin' ? 'macOS_Sayeban' : 'Linux_Sayeban';
     fs.writeFileSync(cfgPath, JSON.stringify({
       ClientPlatform: osTag,
-      ClientVersion: '3.2.0',
+      ClientVersion: '3.3.0',
       LocalSocksProxyPort: socksPort,
       EgressRegion: String(cfg.region || '').trim() || undefined,
       PropagationChannelId: 'FFFFFFFFFFFFFFFF',
       SponsorId: 'FFFFFFFFFFFFFFFF',
     }, null, 2), 'utf8');
 
-    const child = spawn(bin, ['-config', cfgPath, '-dataRootDirectory', workDir], {
+    await this._spawnManaged('psiphon', bin, ['-config', cfgPath, '-dataRootDirectory', workDir], {
       cwd: workDir,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    this.psiphon = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
-    child.once('exit', (code) => {
-      this.psiphon = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+      onSpawn: (child) => {
+        this.psiphon = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
+        child.once('exit', (code) => {
+          this.psiphon = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     this.emit('state', this.statusInfo());
     return this.statusInfo().psiphon;
@@ -1536,11 +1569,14 @@ class FreeSidecarManager extends EventEmitter {
       args.push('-udp', String(resolver || '1.1.1.1:53').trim());
     }
     args.push('-pubkey', String(pubkey).trim(), String(domain).trim(), `127.0.0.1:${socksPort}`);
-    const child = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    this.dnstt = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
-    child.once('exit', (code) => {
-      this.dnstt = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+    await this._spawnManaged('dnstt', bin, args, {
+      onSpawn: (child) => {
+        this.dnstt = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
+        child.once('exit', (code) => {
+          this.dnstt = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     this.emit('state', this.statusInfo());
     return this.statusInfo().dnstt;
@@ -1561,15 +1597,15 @@ class FreeSidecarManager extends EventEmitter {
     }
     const freePort = await findFreeLocalPort();
     const workDir = ensureDir(path.join(this.dataDir, 'i2p'));
-    const child = spawn(bin, [`--datadir=${workDir}`, '--socksproxy.enabled=true', '--socksproxy.address=127.0.0.1', `--socksproxy.port=${freePort}`], {
+    await this._spawnManaged('i2p', bin, [`--datadir=${workDir}`, '--socksproxy.enabled=true', '--socksproxy.address=127.0.0.1', `--socksproxy.port=${freePort}`], {
       cwd: workDir,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    this.i2p = { status: 'running', socksPort: freePort, pid: child.pid || null, error: null, child };
-    child.once('exit', (code) => {
-      this.i2p = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+      onSpawn: (child) => {
+        this.i2p = { status: 'running', socksPort: freePort, pid: child.pid || null, error: null, child };
+        child.once('exit', (code) => {
+          this.i2p = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     this.emit('state', this.statusInfo());
     return this.statusInfo().i2p;
@@ -1585,11 +1621,14 @@ class FreeSidecarManager extends EventEmitter {
     const socksPort = await findFreeLocalPort();
     const args = ['-p', String(server).trim(), `-l${socksPort}`, '-s', '-d5'];
     if (password) args.push('-x', String(password));
-    const child = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    this.icmp = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
-    child.once('exit', (code) => {
-      this.icmp = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+    await this._spawnManaged('icmp', bin, args, {
+      onSpawn: (child) => {
+        this.icmp = { status: 'running', socksPort, pid: child.pid || null, error: null, child };
+        child.once('exit', (code) => {
+          this.icmp = { status: code === 0 ? 'stopped' : 'error', socksPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     this.emit('state', this.statusInfo());
     return this.statusInfo().icmp;
@@ -1606,8 +1645,6 @@ class FreeSidecarManager extends EventEmitter {
     const args = m === 'bore'
       ? ['local', String(targetPort), '--to', 'bore.pub']
       : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${targetPort}`];
-    const child = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    this.relay = { status: 'starting', method: m, publicUrl: null, localPort: targetPort, pid: child.pid || null, error: null, child };
 
     const parseOutput = (chunk) => {
       const txt = chunk.toString('utf8');
@@ -1623,11 +1660,17 @@ class FreeSidecarManager extends EventEmitter {
         this.emit('state', this.statusInfo());
       }
     };
-    if (child.stdout) child.stdout.on('data', parseOutput);
-    if (child.stderr) child.stderr.on('data', parseOutput);
-    child.once('exit', (code) => {
-      this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
-      this.emit('state', this.statusInfo());
+
+    await this._spawnManaged('relay', bin, args, {
+      onSpawn: (child) => {
+        this.relay = { status: 'starting', method: m, publicUrl: null, localPort: targetPort, pid: child.pid || null, error: null, child };
+        if (child.stdout) child.stdout.on('data', parseOutput);
+        if (child.stderr) child.stderr.on('data', parseOutput);
+        child.once('exit', (code) => {
+          this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: code ? `Exited ${code}` : null, child: null };
+          this.emit('state', this.statusInfo());
+        });
+      },
     });
     await new Promise((resolve) => {
       const t = setTimeout(resolve, 1000);
@@ -1639,13 +1682,9 @@ class FreeSidecarManager extends EventEmitter {
   }
 
   async stopSidecar(kind) {
-    const slot = ['dnstt', 'i2p', 'icmp', 'openvpn', 'relay'].includes(kind) ? this[kind] : this.psiphon;
-    const child = slot.child;
-    if (child && child.exitCode === null) {
-      try { child.kill('SIGTERM'); } catch {}
-      await new Promise((r) => setTimeout(r, 200));
-      try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
-    }
+    const id = ['dnstt', 'i2p', 'icmp', 'openvpn', 'relay'].includes(kind) ? kind : 'psiphon';
+    const slot = this[id];
+    await this._stopManaged(id, slot && slot.child);
     if (kind === 'relay') {
       this.relay = { status: 'stopped', method: null, publicUrl: null, localPort: null, pid: null, error: null, child: null };
     } else if (kind === 'openvpn') {

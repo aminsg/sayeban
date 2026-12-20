@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { defaultMode, capabilities } = require('./platform');
 const { nodeKey } = require('./analyzer');
 const secure = require('./secure');
+const { redactSecrets } = require('./security/secret-vault');
 
 const DEFAULT_TEST_URL = 'https://cp.cloudflare.com/generate_204';
 const DEFAULT_SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=';
@@ -39,6 +40,7 @@ function defaultState() {
     settings: {
       mode: defaultMode(),
       coreType: 'sing-box',
+      coreSelectionMode: 'auto', // auto | manual | ask
       localPort: 2080,
       allowLan: false,
       authEnabled: false,
@@ -432,7 +434,15 @@ class Store {
   }
 
   addEvent(type, message, extra = {}) {
-    const event = { id: randomId(10), t: Date.now(), type, message, ok: extra.ok !== false, ...extra };
+    const safeExtra = redactSecrets(extra && typeof extra === 'object' ? extra : {});
+    const event = {
+      id: randomId(10),
+      t: Date.now(),
+      type,
+      message: redactSecrets(String(message || '')),
+      ok: safeExtra.ok !== false,
+      ...safeExtra,
+    };
     delete event.id2;
     this.state.timeline.push(event);
     if (this.state.timeline.length > TIMELINE_LIMIT) this.state.timeline = this.state.timeline.slice(-TIMELINE_LIMIT);

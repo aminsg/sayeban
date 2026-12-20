@@ -500,11 +500,11 @@
         <div class="modal-backdrop" id="ec-backdrop">
           <div class="modal-card" style="max-width:700px" role="dialog" aria-modal="true">
             <div class="modal-head">
-              <h3>${esc(lang === 'en' ? `Extended Anti-Censorship Cores (${totalCores} Total)` : `هسته‌های تکمیلی ضدسانسور (مجموع ${totalCores} هسته)`)}</h3>
+              <h3>${esc(lang === 'en' ? 'Helper Anti-Censorship Cores (Config & Download)' : 'هسته‌های تخصصی کمکی ضدسانسور (کانفیگ و دانلود)')}</h3>
               <button type="button" class="icon-btn" id="ec-close">✕</button>
             </div>
             <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
-              <p class="caption" style="margin:0">${esc(lang === 'en' ? 'Alongside sing-box, Xray, Mihomo, Hysteria2 & GoST, Sayeban includes native config builders, readiness checks, and GitHub release lookup for these 4 specialized cores.' : 'در کنار sing-box، Xray، Mihomo، Hysteria2 و GoST، سایه‌بان سازنده کانفیگ، بررسی آمادگی و دریافت نسخه رسمی GitHub این ۴ هسته تخصصی را دارد.')}</p>
+              <p class="caption" style="margin:0">${esc(lang === 'en' ? 'The Dashboard switches between the 5 main engine cores (sing-box, Xray, Mihomo, Hysteria2, GoST). Below are 4 optional specialized helper cores with config builders and official GitHub release lookup.' : 'در داشبورد بین ۵ هسته اصلی (sing-box، Xray، Mihomo، Hysteria2 و GoST) سوییچ می‌کنید. ۴ مورد زیر هسته‌های کمکی تخصصی با سازنده کانفیگ و لینک دانلود رسمی GitHub هستند.')}</p>
               ${items.map((c) => {
                 const rel = releaseMap[c.id];
                 const isBusy = Boolean(busyMap[c.id]);

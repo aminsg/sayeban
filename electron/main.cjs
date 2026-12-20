@@ -1,8 +1,13 @@
 'use strict';
 
 const path = require('path');
+const crypto = require('crypto');
 const { app, BrowserWindow, Menu, shell, dialog, Tray, nativeImage, Notification, clipboard } = require('electron');
 const { createApp } = require('../src/server');
+
+// Ephemeral per-launch API token so local loopback endpoints stay protected even without user env config.
+const APP_API_TOKEN = process.env.SAYEBAN_API_TOKEN || crypto.randomBytes(24).toString('hex');
+process.env.SAYEBAN_API_TOKEN = APP_API_TOKEN;
 
 const ROOT = path.resolve(__dirname, '..');
 const isDev = !app.isPackaged;
@@ -75,7 +80,10 @@ function startClipboardWatcher() {
       if (!/(vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard|wg|warp):\/\//i.test(text)) return;
       await fetch(`http://127.0.0.1:${appServer.port}/api/clipboard/detected`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${APP_API_TOKEN}`,
+        },
         body: JSON.stringify({ text }),
       });
     } catch {}
@@ -133,6 +141,18 @@ function createWindow(url) {
     if (/^https?:\/\//i.test(target)) shell.openExternal(target);
     return { action: 'deny' };
   });
+  const origin = new URL(url).origin;
+  const authFilter = { urls: [`${origin}/*`] };
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders(authFilter, (details, callback) => {
+    const reqHeaders = { ...details.requestHeaders };
+    if (details.url === origin || details.url.startsWith(`${origin}/`)) {
+      for (const k of Object.keys(reqHeaders)) {
+        if (k.toLowerCase() === 'authorization') delete reqHeaders[k];
+      }
+      reqHeaders.Authorization = `Bearer ${APP_API_TOKEN}`;
+    }
+    callback({ requestHeaders: reqHeaders });
+  });
   mainWindow.webContents.on('will-navigate', (event, target) => {
     if (!target.startsWith(url)) event.preventDefault();
   });
@@ -152,7 +172,10 @@ async function trayApi(endpoint, body, notifyLabel) {
   try {
     const res = await fetch(`http://127.0.0.1:${appServer.port}${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${APP_API_TOKEN}`,
+      },
       body: JSON.stringify(body || {}),
     });
     const data = await res.json().catch(() => null);

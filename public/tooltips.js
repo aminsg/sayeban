@@ -379,7 +379,7 @@
       '#subgrp-del': 'Delete this subscription and its servers.',
       '#cfg-wg-btn': 'WireGuard / AmneziaWG (.conf) Studio: import or export standard INI .conf files and tune anti-DPI obfuscation.',
       '#cfg-syb-btn': 'Sayeban Exclusive Pack (.syb / sayeban://): create or open AES-256-GCM encrypted, locked, expiring config packs.',
-      '#cfg-ext-cores-btn': 'View & inspect 4 additional specialized cores (AmneziaWG-go, NaïveProxy, WireProxy, Juicity — 9 cores total).',
+      '#cfg-ext-cores-btn': 'View 4 optional helper cores (AmneziaWG-go, NaïveProxy, WireProxy, Juicity) alongside the 5 main switchable dashboard cores.',
     },
   };
 
@@ -474,7 +474,7 @@
     '#subgrp-del': 'حذف کامل این اشتراک به همراه سرورهای آن.',
     '#cfg-wg-btn': 'استودیوی WireGuard / AmneziaWG: ورود و خروجی فایل .conf و اعمال پروفایل ضدDPI.',
     '#cfg-syb-btn': 'بسته‌های انحصاری سایه‌بان (.syb / sayeban://): ساخت و ورود بسته‌های رمزنگاری‌شده، قفل‌شده و دارای تاریخ انقضا.',
-    '#cfg-ext-cores-btn': 'مشاهده ۴ هسته تخصصی دیگر (AmneziaWG-go، NaïveProxy، WireProxy و Juicity — مجموع ۹ هسته).',
+    '#cfg-ext-cores-btn': 'مشاهده ۴ هسته تخصصی کمکی (AmneziaWG-go، NaïveProxy، WireProxy و Juicity) در کنار ۵ هسته اصلی قابل سوییچ در داشبورد.',
   });
 
   const MEDIUM_SELECTORS = [

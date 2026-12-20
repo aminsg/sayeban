@@ -290,9 +290,128 @@ function createCapabilityRegistry(engineRef) {
   };
 }
 
+/**
+ * Bounded real-payload throughput probe over the active local proxy port.
+ * Starts timing after HTTP response headers end so TLS handshake latency does not skew Mbps.
+ * Caps downloaded bytes to avoid wasting user quota and returns null Mbps if payload is too small.
+ */
+function probeThroughputMbps(
+  proxyPort,
+  {
+    targetUrl = 'https://speed.cloudflare.com/__down?bytes=524288',
+    maxBytes = 512 * 1024,
+    timeoutMs = 6500,
+    minBytesForRate = 16384,
+  } = {},
+) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(targetUrl); } catch {
+      return resolve({ ok: false, throughputMbps: null, bytes: 0, elapsedMs: 0, error: 'آدرس تست سرعت نامعتبر است.' });
+    }
+    const targetPort = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    let settled = false;
+    let bodyBytes = 0;
+    let bodyStartedAt = 0;
+    const cap = Math.max(minBytesForRate, Math.min(2 * 1024 * 1024, Number(maxBytes) || 512 * 1024));
+
+    const finish = (res, sockToClose = null) => {
+      if (settled) return;
+      settled = true;
+      if (sockToClose) {
+        try { sockToClose.destroy(); } catch {}
+      }
+      resolve(res);
+    };
+
+    const creq = http.request({
+      host: '127.0.0.1',
+      port: Number(proxyPort),
+      method: 'CONNECT',
+      path: `${u.hostname}:${targetPort}`,
+      timeout: timeoutMs,
+    });
+    creq.on('timeout', () => {
+      creq.destroy();
+      finish({ ok: false, throughputMbps: null, bytes: 0, elapsedMs: 0, error: 'مهلت تست سرعت به پایان رسید.' });
+    });
+    creq.on('error', (err) => {
+      finish({ ok: false, throughputMbps: null, bytes: 0, elapsedMs: 0, error: err.message });
+    });
+    creq.on('connect', (cres, socket) => {
+      if (cres.statusCode !== 200) {
+        return finish({ ok: false, throughputMbps: null, bytes: 0, elapsedMs: 0, error: `اتصال پروکسی رد شد (${cres.statusCode})` }, socket);
+      }
+      const stream = u.protocol === 'https:'
+        ? tls.connect({ socket, servername: u.hostname, timeout: timeoutMs })
+        : socket;
+      if (u.protocol !== 'https:') stream.setTimeout(timeoutMs);
+
+      let headerDone = false;
+      let headerBuf = Buffer.alloc(0);
+      let statusCode = 0;
+
+      const sendReq = () => {
+        stream.write(`GET ${u.pathname || '/'}${u.search || ''} HTTP/1.1\r\nHost: ${u.hostname}\r\nConnection: close\r\nUser-Agent: Sayeban-SpeedProbe/3.3\r\n\r\n`);
+      };
+      if (u.protocol === 'https:') stream.once('secureConnect', sendReq);
+      else sendReq();
+
+      const finalize = () => {
+        const elapsedMs = bodyStartedAt ? Math.max(1, Date.now() - bodyStartedAt) : 0;
+        const okStatus = statusCode >= 200 && statusCode < 300;
+        if (!okStatus || bodyBytes < minBytesForRate || elapsedMs <= 0) {
+          return finish({
+            ok: false,
+            statusCode,
+            bytes: bodyBytes,
+            elapsedMs,
+            throughputMbps: null,
+            error: !okStatus ? `کد HTTP ناموفق: ${statusCode || 0}` : 'حجم داده دریافتی برای محاسبه دقیق سرعت کافی نبود.',
+          }, stream);
+        }
+        const throughputMbps = Number((((bodyBytes * 8) / (elapsedMs / 1000)) / 1e6).toFixed(3));
+        finish({ ok: true, statusCode, bytes: bodyBytes, elapsedMs, throughputMbps, error: null }, stream);
+      };
+
+      stream.on('data', (chunk) => {
+        if (!headerDone) {
+          headerBuf = Buffer.concat([headerBuf, chunk]);
+          const sep = headerBuf.indexOf('\r\n\r\n');
+          if (sep >= 0) {
+            headerDone = true;
+            const headStr = headerBuf.subarray(0, sep).toString('latin1');
+            const m = headStr.match(/^HTTP\/\d\.\d\s+(\d{3})/i);
+            statusCode = m ? Number(m[1]) : 0;
+            bodyStartedAt = Date.now();
+            const rest = headerBuf.subarray(sep + 4);
+            bodyBytes += rest.length;
+            headerBuf = Buffer.alloc(0);
+          } else if (headerBuf.length > 32768) {
+            return finish({ ok: false, throughputMbps: null, bytes: 0, elapsedMs: 0, error: 'پاسخ هدر بیش از حد بزرگ است.' }, stream);
+          }
+        } else {
+          bodyBytes += chunk.length;
+        }
+        if (headerDone && bodyBytes >= cap) {
+          finalize();
+        }
+      });
+      stream.on('end', finalize);
+      stream.on('timeout', () => finalize());
+      stream.on('error', (err) => {
+        if (bodyBytes >= minBytesForRate) finalize();
+        else finish({ ok: false, throughputMbps: null, bytes: bodyBytes, elapsedMs: 0, error: err.message }, stream);
+      });
+    });
+    creq.end();
+  });
+}
+
 module.exports = {
   ENGINE_CAPABILITIES,
   EngineAdapter,
   createCapabilityRegistry,
   verifyProxyTraffic,
+  probeThroughputMbps,
 };

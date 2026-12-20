@@ -2,6 +2,7 @@
 
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
+const { redactSecrets } = require('../security/secret-vault');
 
 /**
  * Central Process Supervisor for external engines and sidecars.
@@ -22,11 +23,13 @@ class ProcessSupervisor extends EventEmitter {
     if (!rec) return null;
     return {
       id: rec.id,
+      engineId: rec.engineId || rec.id,
       group: rec.group,
-      pid: rec.child ? rec.child.pid : null,
+      pid: rec.child ? rec.child.pid : (rec.lastPid || null),
       status: rec.status,
       startedAt: rec.startedAt,
       exitCode: rec.exitCode,
+      exitSignal: rec.exitSignal || null,
       restarts: rec.restarts,
       lastError: rec.lastError,
       logs: rec.logs.slice(-40),
@@ -38,13 +41,15 @@ class ProcessSupervisor extends EventEmitter {
   }
 
   _pushLog(rec, line) {
-    const clean = String(line || '').trim().slice(0, 400);
-    if (!clean) return;
-    rec.logs.push(clean);
+    const raw = String(line || '').trim().slice(0, 400);
+    if (!raw) return;
+    const masked = String(redactSecrets(raw))
+      .replace(/((?:password|passwd|token|secret|apiKey|privateKey|authorization)\s*[:=]\s*)(\S+)/gi, '$1[REDACTED]');
+    rec.logs.push(masked);
     if (rec.logs.length > this.maxLogsPerProc) {
       rec.logs.splice(0, rec.logs.length - this.maxLogsPerProc);
     }
-    this.emit('log', { id: rec.id, line: clean, timestamp: Date.now() });
+    this.emit('log', { id: rec.id, line: masked, timestamp: Date.now() });
   }
 
   /**
@@ -61,7 +66,7 @@ class ProcessSupervisor extends EventEmitter {
     }
     if (group) {
       for (const [otherId, rec] of this.procs.entries()) {
-        if (otherId !== id && rec.group === group && rec.status === 'running') {
+        if (otherId !== id && rec.group === group && (rec.status === 'running' || rec.status === 'starting')) {
           await this.stop(otherId);
         }
       }
@@ -69,13 +74,16 @@ class ProcessSupervisor extends EventEmitter {
 
     const rec = {
       id,
+      engineId: opts.engineId || id,
       group,
       binaryPath,
       args: Array.isArray(args) ? args.slice() : [],
       child: null,
+      lastPid: null,
       status: 'starting',
       startedAt: Date.now(),
       exitCode: null,
+      exitSignal: null,
       restarts: 0,
       lastError: null,
       logs: [],
@@ -83,6 +91,10 @@ class ProcessSupervisor extends EventEmitter {
       env: opts.env || process.env,
       cwd: opts.cwd || undefined,
       autoRestart: Boolean(opts.autoRestart),
+      onSpawn: typeof opts.onSpawn === 'function' ? opts.onSpawn : null,
+      onExit: typeof opts.onExit === 'function' ? opts.onExit : null,
+      onError: typeof opts.onError === 'function' ? opts.onError : null,
+      stopTimeoutMs: Number.isFinite(opts.stopTimeoutMs) ? opts.stopTimeoutMs : 2200,
     };
     this.procs.set(id, rec);
 
@@ -99,13 +111,23 @@ class ProcessSupervisor extends EventEmitter {
         });
       } catch (err) {
         rec.status = 'error';
-        rec.lastError = err.message;
+        rec.lastError = String(redactSecrets(err.message || String(err)));
+        if (rec.onError) {
+          try { rec.onError(err, rec); } catch {}
+        }
         return reject(err);
       }
 
       rec.child = child;
+      rec.lastPid = child.pid || null;
       rec.status = 'running';
+      rec.exitCode = null;
+      rec.exitSignal = null;
       this.emit('state', this.get(id));
+
+      if (rec.onSpawn) {
+        try { rec.onSpawn(child, rec); } catch {}
+      }
 
       const onData = (chunk) => {
         for (const l of String(chunk || '').split(/\r?\n/)) {
@@ -116,26 +138,36 @@ class ProcessSupervisor extends EventEmitter {
       if (child.stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', onData); }
 
       child.once('error', (err) => {
-        rec.lastError = err.message;
+        rec.lastError = String(redactSecrets(err.message || String(err)));
         rec.status = 'error';
         this.emit('state', this.get(id));
+        if (rec.onError) {
+          try { rec.onError(err, rec); } catch {}
+        }
         if (!settled) { settled = true; reject(err); }
       });
 
-      child.once('exit', (code) => {
+      child.once('exit', (code, signal) => {
         rec.child = null;
         rec.exitCode = code;
+        rec.exitSignal = signal || null;
         if (rec.stopping || this.shuttingDown) {
           rec.status = 'stopped';
           this.emit('state', this.get(id));
+          if (rec.onExit) {
+            try { rec.onExit(code, signal, rec); } catch {}
+          }
           return;
         }
         rec.status = code === 0 ? 'stopped' : 'crashed';
         if (code !== 0 && !rec.lastError) {
           rec.lastError = `Process exited with code ${code}`;
         }
-        this.emit('crash', { id: rec.id, code, lastError: rec.lastError, timestamp: Date.now() });
+        this.emit('crash', { id: rec.id, engineId: rec.engineId, code, signal: signal || null, lastError: rec.lastError, timestamp: Date.now() });
         this.emit('state', this.get(id));
+        if (rec.onExit) {
+          try { rec.onExit(code, signal, rec); } catch {}
+        }
         if (rec.autoRestart && rec.restarts < this.maxRestartAttempts && !this.shuttingDown) {
           rec.restarts += 1;
           const backoff = Math.min(8000, 800 * (2 ** (rec.restarts - 1)));
@@ -159,10 +191,70 @@ class ProcessSupervisor extends EventEmitter {
     return launch();
   }
 
-  async stop(id, timeoutMs = 2000) {
+  /**
+   * Register an externally spawned child process (e.g., stdin-piped SSH job)
+   * so it receives PID tracking, redacted log buffering, crash events, and stopAll cleanup.
+   */
+  attachExternal(id, child, opts = {}) {
+    if (!child) return null;
+    const rec = {
+      id,
+      engineId: opts.engineId || id,
+      group: opts.group || null,
+      binaryPath: opts.binaryPath || id,
+      args: Array.isArray(opts.args) ? opts.args.slice() : [],
+      child,
+      lastPid: child.pid || null,
+      status: 'running',
+      startedAt: Date.now(),
+      exitCode: null,
+      exitSignal: null,
+      restarts: 0,
+      lastError: null,
+      logs: [],
+      stopping: false,
+      env: process.env,
+      cwd: undefined,
+      autoRestart: false,
+      stopTimeoutMs: Number.isFinite(opts.stopTimeoutMs) ? opts.stopTimeoutMs : 2000,
+    };
+    this.procs.set(id, rec);
+    this.emit('state', this.get(id));
+
+    const onData = (chunk) => {
+      for (const l of String(chunk || '').split(/\r?\n/)) {
+        this._pushLog(rec, l);
+      }
+    };
+    if (child.stdout) child.stdout.on('data', onData);
+    if (child.stderr) child.stderr.on('data', onData);
+
+    child.once('error', (err) => {
+      rec.lastError = String(redactSecrets(err.message || String(err)));
+      rec.status = 'error';
+      this.emit('state', this.get(id));
+    });
+    child.once('exit', (code, signal) => {
+      rec.child = null;
+      rec.exitCode = code;
+      rec.exitSignal = signal || null;
+      rec.status = rec.stopping || this.shuttingDown || code === 0 ? 'stopped' : 'crashed';
+      if (rec.status === 'crashed' && !rec.lastError) {
+        rec.lastError = `Process exited with code ${code}`;
+      }
+      if (rec.status === 'crashed') {
+        this.emit('crash', { id: rec.id, engineId: rec.engineId, code, signal: signal || null, lastError: rec.lastError, timestamp: Date.now() });
+      }
+      this.emit('state', this.get(id));
+    });
+    return this.get(id);
+  }
+
+  async stop(id, timeoutMs = null) {
     const rec = this.procs.get(id);
     if (!rec) return false;
     rec.stopping = true;
+    const waitMs = Number.isFinite(timeoutMs) ? timeoutMs : (rec.stopTimeoutMs || 2200);
     const child = rec.child;
     rec.child = null;
     if (child && child.exitCode === null) {
@@ -179,7 +271,7 @@ class ProcessSupervisor extends EventEmitter {
             try { child.kill('SIGKILL'); } catch {}
             setTimeout(finish, 250);
           }
-        }, timeoutMs);
+        }, waitMs);
       });
     }
     rec.status = 'stopped';

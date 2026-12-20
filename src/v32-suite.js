@@ -15,7 +15,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const tls = require('tls');
 const { normalizeDomain, parseDomainEntries } = require('./config');
-const { assertSafeExternalUrl } = require('./security/url-validator');
+const { safeFetch } = require('./security/url-validator');
 const { APP_VERSION } = require('./version');
 
 /* ------------------------ Rule Conflict Linter ------------------------ */
@@ -681,48 +681,46 @@ function basicAuthHeader(user, pass) {
   return `Basic ${Buffer.from(`${user || ''}:${pass || ''}`, 'utf8').toString('base64')}`;
 }
 
-async function pushSyncToWebDav({ url, username = '', password = '', state, passphrase }) {
-  const safeUrl = await assertSafeExternalUrl(url);
+async function pushSyncToWebDav({ url, username = '', password = '', state, passphrase, safeFetchOpts = {} }) {
   const envelope = encryptSyncBundle(state, passphrase);
   const headers = { 'Content-Type': 'application/json; charset=utf-8' };
   const auth = basicAuthHeader(username, password);
   if (auth) headers.Authorization = auth;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(safeUrl.href, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify(envelope),
-      redirect: 'error',
-      signal: ctrl.signal,
-    });
-    if (!res.ok) throw new Error(`WebDAV HTTP ${res.status}`);
-    return { ok: true, status: res.status, exportedAt: envelope.exportedAt, bytes: JSON.stringify(envelope).length };
-  } finally {
-    clearTimeout(timer);
-  }
+  const body = JSON.stringify(envelope);
+  const res = await safeFetch(url, {
+    method: 'PUT',
+    headers,
+    body,
+  }, {
+    maxRedirects: 3,
+    timeoutMs: 15000,
+    maxBytes: 2 * 1024 * 1024,
+    ...safeFetchOpts,
+  });
+  if (!res.ok) throw new Error(`WebDAV HTTP ${res.status}`);
+  return { ok: true, status: res.status, exportedAt: envelope.exportedAt, bytes: body.length };
 }
 
-async function pullSyncFromWebDav({ url, username = '', password = '', passphrase }) {
-  const safeUrl = await assertSafeExternalUrl(url);
+async function pullSyncFromWebDav({ url, username = '', password = '', passphrase, safeFetchOpts = {} }) {
   const headers = {};
   const auth = basicAuthHeader(username, password);
   if (auth) headers.Authorization = auth;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(safeUrl.href, { method: 'GET', headers, redirect: 'error', signal: ctrl.signal });
-    if (!res.ok) throw new Error(`WebDAV HTTP ${res.status}`);
-    const envelope = await res.json();
-    const data = decryptSyncBundle(envelope, passphrase);
-    return { ok: true, data, exportedAt: envelope.exportedAt };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await safeFetch(url, {
+    method: 'GET',
+    headers,
+  }, {
+    maxRedirects: 3,
+    timeoutMs: 15000,
+    maxBytes: 12 * 1024 * 1024,
+    ...safeFetchOpts,
+  });
+  if (!res.ok) throw new Error(`WebDAV HTTP ${res.status}`);
+  const envelope = await res.json();
+  const data = decryptSyncBundle(envelope, passphrase);
+  return { ok: true, data, exportedAt: envelope.exportedAt };
 }
 
-async function pushSyncToGist({ token, gistId = '', state, passphrase }) {
+async function pushSyncToGist({ token, gistId = '', state, passphrase, safeFetchOpts = {} }) {
   const tok = String(token || '').trim();
   if (!tok) throw new Error('توکن دسترسی GitHub (با دسترسی gist) الزامی است.');
   const cleanId = String(gistId || '').trim();
@@ -732,35 +730,33 @@ async function pushSyncToGist({ token, gistId = '', state, passphrase }) {
   const envelope = encryptSyncBundle(state, passphrase);
   const endpoint = cleanId ? `https://api.github.com/gists/${cleanId}` : 'https://api.github.com/gists';
   const method = cleanId ? 'PATCH' : 'POST';
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(endpoint, {
-      method,
-      headers: {
-        Authorization: `Bearer ${tok}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-        'User-Agent': `Sayeban/${APP_VERSION}`,
+  const res = await safeFetch(endpoint, {
+    method,
+    headers: {
+      Authorization: `Bearer ${tok}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': `Sayeban/${APP_VERSION}`,
+    },
+    body: JSON.stringify({
+      description: 'Sayeban Encrypted Backup (AES-256-GCM)',
+      public: false,
+      files: {
+        'sayeban-sync.enc.json': { content: JSON.stringify(envelope) },
       },
-      body: JSON.stringify({
-        description: 'Sayeban Encrypted Backup (AES-256-GCM)',
-        public: false,
-        files: {
-          'sayeban-sync.enc.json': { content: JSON.stringify(envelope) },
-        },
-      }),
-      signal: ctrl.signal,
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out.message || `GitHub Gist HTTP ${res.status}`);
-    return { ok: true, gistId: out.id, htmlUrl: out.html_url || '', exportedAt: envelope.exportedAt };
-  } finally {
-    clearTimeout(timer);
-  }
+    }),
+  }, {
+    maxRedirects: 2,
+    timeoutMs: 15000,
+    allowedHosts: ['api.github.com'],
+    ...safeFetchOpts,
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.message || `GitHub Gist HTTP ${res.status}`);
+  return { ok: true, gistId: out.id, htmlUrl: out.html_url || '', exportedAt: envelope.exportedAt };
 }
 
-async function pullSyncFromGist({ token, gistId, passphrase }) {
+async function pullSyncFromGist({ token, gistId, passphrase, safeFetchOpts = {} }) {
   const tok = String(token || '').trim();
   const cleanId = String(gistId || '').trim();
   if (!/^[a-f0-9]{16,64}$/i.test(cleanId)) throw new Error('شناسه Gist نامعتبر است.');
@@ -769,20 +765,22 @@ async function pullSyncFromGist({ token, gistId, passphrase }) {
     'User-Agent': `Sayeban/${APP_VERSION}`,
   };
   if (tok) headers.Authorization = `Bearer ${tok}`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(`https://api.github.com/gists/${cleanId}`, { method: 'GET', headers, signal: ctrl.signal });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out.message || `GitHub Gist HTTP ${res.status}`);
-    const file = out.files && out.files['sayeban-sync.enc.json'];
-    if (!file || !file.content) throw new Error('فایل sayeban-sync.enc.json در این Gist یافت نشد.');
-    const envelope = JSON.parse(file.content);
-    const data = decryptSyncBundle(envelope, passphrase);
-    return { ok: true, data, exportedAt: envelope.exportedAt };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await safeFetch(`https://api.github.com/gists/${cleanId}`, {
+    method: 'GET',
+    headers,
+  }, {
+    maxRedirects: 2,
+    timeoutMs: 15000,
+    allowedHosts: ['api.github.com'],
+    ...safeFetchOpts,
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.message || `GitHub Gist HTTP ${res.status}`);
+  const file = out.files && out.files['sayeban-sync.enc.json'];
+  if (!file || !file.content) throw new Error('فایل sayeban-sync.enc.json در این Gist یافت نشد.');
+  const envelope = JSON.parse(file.content);
+  const data = decryptSyncBundle(envelope, passphrase);
+  return { ok: true, data, exportedAt: envelope.exportedAt };
 }
 
 function applySyncPayloadToStore(store, payload) {

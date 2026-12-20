@@ -393,12 +393,14 @@ test('server API exposes free hub, CF worker bundle, Tor presets, sidecar status
   await new Promise((resolve) => subSrv.listen(0, '127.0.0.1', resolve));
   const subUrl = `http://127.0.0.1:${subSrv.address().port}/sub.txt`;
 
+  const { safeFetch } = require('../src/security/url-validator');
   const app = createApp({
     dataDir,
     resourcesDir: path.resolve(__dirname, '..', 'resources'),
     publicDir: path.resolve(__dirname, '..', 'public'),
     host: '127.0.0.1',
     port: 0,
+    safeFetchFn: (url, init, opts) => safeFetch(url, init, { ...opts, allowPrivate: true }),
   });
   const info = await app.listen();
   const call = async (method, p, body) => {

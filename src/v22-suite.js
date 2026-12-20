@@ -9,6 +9,7 @@ const crypto = require('crypto');
 
 const { parseAnyContent } = require('./importer');
 const { ensureDir } = require('./paths');
+const { safeFetch } = require('./security/url-validator');
 
 /* -------------------------------------------------------------------------- */
 /* 1. Google / Gemini / AI Service 403 & Geo-Block Checker                    */
@@ -523,11 +524,9 @@ function extractDomainLines(text, max = 300) {
 
 async function updateGfwRuleLists({ dataDir = '', fetchFn = null, maxPerList = 200 } = {}) {
   const fetcher = fetchFn || (async (u) => {
-    const res = await fetch(u, {
-      redirect: 'follow',
+    const res = await safeFetch(u, {
       headers: { 'User-Agent': 'Sayeban/2.2' },
-      signal: AbortSignal.timeout(10000),
-    });
+    }, { maxRedirects: 4, timeoutMs: 10000, maxBytes: 8 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });

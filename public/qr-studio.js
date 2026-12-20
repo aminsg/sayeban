@@ -56,10 +56,14 @@
     const style = opts.style || 'sayeban';
     const shape = opts.shape || 'rounded';
     const showLogo = opts.showLogo !== false && style !== 'classic';
-    const showHeader = opts.showHeader !== false && style !== 'classic';
-    const title = String(opts.title || 'Sayeban').slice(0, 34);
-    const proto = String(opts.protocol || '').toUpperCase().slice(0, 12);
-    const subtitle = String(opts.subtitle || '').slice(0, 42);
+    const showHeader = opts.showHeader === true && style !== 'classic';
+    const clipText = (val, maxLen) => {
+      const s = String(val || '').trim();
+      return s.length > maxLen ? `${s.slice(0, Math.max(1, maxLen - 1))}…` : s;
+    };
+    const title = clipText(opts.title || 'Sayeban', 22);
+    const proto = String(opts.protocol || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 10);
+    const subtitle = clipText(opts.subtitle || 'Sayeban Secure Config', 28);
     const { c1, c2 } = resolvePalette(opts.palette || 'theme', style);
 
     const n = mat.length;
@@ -139,22 +143,35 @@
       `;
     }
 
+    const badgeW = proto ? Math.max(48, Math.min(86, proto.length * 7.2 + 16)) : 0;
+    const badgeX = cardW - padX - badgeW;
+    const textStartX = padX + 42;
+    const textMaxW = Math.max(80, (proto ? badgeX - 10 : cardW - padX) - textStartX);
+    const headerClipId = `sybQrHdrClip_${Math.floor(Math.random() * 1e6)}`;
+
     const headerSvg = showHeader ? `
-      <g>
+      <defs>
+        <clipPath id="${headerClipId}">
+          <rect x="${textStartX}" y="14" width="${textMaxW}" height="44"/>
+        </clipPath>
+      </defs>
+      <g direction="ltr">
         <rect x="${padX}" y="20" width="32" height="32" rx="10" fill="url(#${gradId})"/>
         <path transform="translate(${padX + 7},27) scale(0.75)" d="M12 2 4 6v6c0 5 3.4 9.2 8 10 4.6-.8 8-5 8-10V6l-8-4Z" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linejoin="round"/>
-        <text x="${padX + 42}" y="35" font-family="Vazirmatn, system-ui, sans-serif" font-size="14" font-weight="800" fill="${textMain}">${esc(title)}</text>
-        <text x="${padX + 42}" y="51" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" fill="${textSub}">${esc(subtitle || 'Sayeban Secure Config')}</text>
+        <g clip-path="url(#${headerClipId})">
+          <text x="${textStartX}" y="35" text-anchor="start" direction="ltr" unicode-bidi="plaintext" font-family="Vazirmatn, system-ui, sans-serif" font-size="13.5" font-weight="800" fill="${textMain}">${esc(title)}</text>
+          <text x="${textStartX}" y="51" text-anchor="start" direction="ltr" unicode-bidi="plaintext" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" fill="${textSub}">${esc(subtitle || 'Sayeban Secure Config')}</text>
+        </g>
         ${proto ? `
-          <rect x="${cardW - padX - Math.max(46, proto.length * 8 + 14)}" y="24" width="${Math.max(46, proto.length * 8 + 14)}" height="22" rx="11" fill="${isDarkCard ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)'}" stroke="${c1}" stroke-opacity="0.5"/>
-          <text x="${cardW - padX - Math.max(46, proto.length * 8 + 14) / 2}" y="38.5" text-anchor="middle" font-family="Vazirmatn, system-ui, sans-serif" font-size="9.5" font-weight="800" fill="${isDarkCard ? c1 : '#0f172a'}">${esc(proto)}</text>
+          <rect x="${badgeX}" y="25" width="${badgeW}" height="22" rx="11" fill="${isDarkCard ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)'}" stroke="${c1}" stroke-opacity="0.5"/>
+          <text x="${badgeX + badgeW / 2}" y="39.5" text-anchor="middle" direction="ltr" font-family="Vazirmatn, system-ui, sans-serif" font-size="9.5" font-weight="800" fill="${isDarkCard ? c1 : '#0f172a'}">${esc(proto)}</text>
         ` : ''}
       </g>
     ` : '';
 
     const footerSvg = style === 'classic'
       ? ''
-      : `<text x="${cardW / 2}" y="${cardH - 18}" text-anchor="middle" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.6" fill="${textSub}">SAYEBAN · SECURE QR</text>`;
+      : `<text x="${cardW / 2}" y="${cardH - 18}" text-anchor="middle" direction="ltr" font-family="Vazirmatn, system-ui, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.6" fill="${textSub}">SAYEBAN · SECURE QR</text>`;
 
     return {
       svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cardW} ${cardH}" width="${cardW}" height="${cardH}" role="img" aria-label="Sayeban Branded QR Code">
@@ -237,7 +254,7 @@
       shape: 'rounded',
       palette: 'theme',
       showLogo: true,
-      showHeader: true,
+      showHeader: false,
     };
 
     const renderPreview = () => {
@@ -302,7 +319,7 @@
                 </select>
               </label>
               <label class="check-row"><input type="checkbox" id="qrs-logo" checked><span>${esc(lang === 'en' ? 'Show Sayeban Shield Logo' : 'نمایش لوگوی سایه‌بان در مرکز')}</span></label>
-              <label class="check-row"><input type="checkbox" id="qrs-header" checked><span>${esc(lang === 'en' ? 'Show Server Name & Protocol Badge' : 'نمایش نام سرور و نشان پروتکل')}</span></label>
+              <label class="check-row"><input type="checkbox" id="qrs-header"><span>${esc(lang === 'en' ? 'Show Server Name & Protocol Badge' : 'نمایش نام سرور و نشان پروتکل')}</span></label>
               <textarea class="input ltr" rows="2" readonly style="font-size:11px;margin-top:4px">${esc(masked || node.sybLocked ? '••••••••••••••••' : displayLink)}</textarea>
             </div>
           </div>

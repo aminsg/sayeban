@@ -130,12 +130,19 @@ const {
 } = require('./v22-suite');
 const { SayebanEventBus } = require('./core/event-bus');
 const { ProcessSupervisor } = require('./core/process-supervisor');
-const { createCapabilityRegistry } = require('./core/engine-manager');
-const { SecretVault } = require('./security/secret-vault');
-const { validateApiRequest } = require('./security/api-security');
+const { createCapabilityRegistry, verifyProxyTraffic } = require('./core/engine-manager');
+const { SecretVault, redactSecrets } = require('./security/secret-vault');
+const { validateApiRequest, createSseTicket } = require('./security/api-security');
+const { safeFetch } = require('./security/url-validator');
 const { createStrategyRegistry } = require('./strategies/registry');
 const { NetworkBlackBox } = require('./intelligence/network-history');
 const { AceEngine } = require('./intelligence/ace-engine');
+const {
+  CORE_CAPABILITY_MATRIX,
+  analyzeConfigCompatibility,
+  annotateNodeCoreMeta,
+  detectBinaryVersion,
+} = require('./intelligence/core-compatibility');
 const { createV3Router } = require('./server/routes-v3');
 
 const MIME = {
@@ -187,8 +194,9 @@ function createApp(options = {}) {
   store.ensureDefaults();
   store.save();
 
-  const tor = new TorManager({ dataDir });
-  const sidecars = new FreeSidecarManager({ dataDir });
+  const supervisor = new ProcessSupervisor();
+  const tor = new TorManager({ dataDir, supervisor });
+  const sidecars = new FreeSidecarManager({ dataDir, supervisor });
   const unblocker = new DpiUnblocker({ dataDir });
   const engine = new EngineManager({
     dataDir,
@@ -200,11 +208,18 @@ function createApp(options = {}) {
     gostBinaryPath: gostBinaryPath(),
     torManager: tor,
     sidecarManager: sidecars,
+    supervisor,
   });
+
+  const verifyTrafficFn = typeof options.verifyTrafficFn === 'function'
+    ? options.verifyTrafficFn
+    : verifyProxyTraffic;
+  const safeFetchFn = typeof options.safeFetchFn === 'function'
+    ? options.safeFetchFn
+    : safeFetch;
 
   // Sayeban 3.0 modular subsystems
   const eventBus = new SayebanEventBus();
-  const supervisor = new ProcessSupervisor();
   const capabilityRegistry = createCapabilityRegistry(engine);
   const secretVault = new SecretVault(dataDir);
   const blackBox = new NetworkBlackBox(dataDir);
@@ -247,7 +262,7 @@ function createApp(options = {}) {
       broadcastState();
     }
   });
-  const sshRunner = new SshLiveRunner();
+  const sshRunner = new SshLiveRunner({ supervisor });
 
   const chaff = new DecoyChaffGenerator();
   const p2p = new P2PShareManager();
@@ -588,25 +603,194 @@ function createApp(options = {}) {
 
   let installer = { running: false, kind: null, message: '', error: null, finishedAt: null };
 
-  function publicState() {
+  let coreSwitching = null;
+  let autoSelectedCore = null;
+
+  function getInstalledCoresMap() {
+    return {
+      'sing-box': fs.existsSync(engine.binaryPath),
+      xray: fs.existsSync(engine.xrayBinaryPath),
+      mihomo: fs.existsSync(engine.mihomoBinaryPath),
+      hysteria: fs.existsSync(engine.hysteriaBinaryPath),
+      gost: fs.existsSync(engine.gostBinaryPath),
+    };
+  }
+
+  function getCoreVersionDetailsMap() {
+    return {
+      'sing-box': detectBinaryVersion('sing-box', engine.binaryPath),
+      xray: detectBinaryVersion('xray', engine.xrayBinaryPath),
+      mihomo: detectBinaryVersion('mihomo', engine.mihomoBinaryPath),
+      hysteria: detectBinaryVersion('hysteria', engine.hysteriaBinaryPath),
+      gost: detectBinaryVersion('gost', engine.gostBinaryPath),
+    };
+  }
+
+  function getCoreVersionsMap() {
+    const details = getCoreVersionDetailsMap();
+    return {
+      'sing-box': details['sing-box'].version,
+      xray: details.xray.version,
+      mihomo: details.mihomo.version,
+      hysteria: details.hysteria.version,
+      gost: details.gost.version,
+    };
+  }
+
+  function buildCoreState(rawState) {
+    const rawSettings = (rawState && rawState.settings) || {};
+    const validCores = ['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'];
+    const preferredCore = validCores.includes(rawSettings.coreType) ? rawSettings.coreType : 'sing-box';
+    const coreSelectionMode = ['auto', 'manual', 'ask'].includes(rawSettings.coreSelectionMode)
+      ? rawSettings.coreSelectionMode
+      : 'auto';
+    const installedCores = getInstalledCoresMap();
+    const coreVersionDetails = getCoreVersionDetailsMap();
+    const coreVersions = {
+      'sing-box': coreVersionDetails['sing-box'].version,
+      xray: coreVersionDetails.xray.version,
+      mihomo: coreVersionDetails.mihomo.version,
+      hysteria: coreVersionDetails.hysteria.version,
+      gost: coreVersionDetails.gost.version,
+    };
+    const nodes = (rawState && rawState.nodes) || [];
+    const selectedNode = nodes.find((n) => n && n.id === rawState.selected) || null;
+    const analysis = selectedNode
+      ? analyzeConfigCompatibility(selectedNode, {
+        installedCores,
+        coreVersions,
+        preferredCore,
+        mode: rawSettings.mode || 'system',
+      })
+      : null;
+
+    const engStatus = engine.status || 'stopped';
+    const isRunning = engStatus === 'running';
+    const isStarting = engStatus === 'starting';
+    const runningCore = (isRunning || isStarting) ? (engine.coreType || preferredCore) : null;
+    const recommendedCore = analysis && analysis.recommendedCore ? analysis.recommendedCore : preferredCore;
+    const selectedCore = coreSelectionMode === 'auto'
+      ? (autoSelectedCore || (analysis && analysis.recommendedCore) || preferredCore)
+      : preferredCore;
+    const activeCore = runningCore || selectedCore;
+    const coreVersion = coreVersions[activeCore] || null;
+    const connectionState = coreSwitching
+      ? 'switching'
+      : (isRunning ? 'connected' : (isStarting ? 'connecting' : (engStatus === 'error' ? 'error' : 'stopped')));
+
+    return {
+      preferredCore,
+      autoSelectedCore: coreSelectionMode === 'auto' ? autoSelectedCore : null,
+      coreSelectionMode,
+      selectedCore,
+      recommendedCore,
+      activeCore,
+      runningCore,
+      coreVersion,
+      readinessStage: engine.readinessStage || 'stopped',
+      connectionState,
+      switching: coreSwitching ? { ...coreSwitching } : null,
+      installedCores,
+      coreVersions,
+      coreVersionDetails,
+      selectedNodeCompatibility: analysis,
+    };
+  }
+
+  function maskNodeSecrets(node) {
+    if (!node || typeof node !== 'object') return node;
+    const out = { ...node };
+    let hasSecret = false;
+    if (out.outbound && typeof out.outbound === 'object') {
+      const ob = { ...out.outbound };
+      for (const field of ['uuid', 'password', 'private_key', 'preshared_key', 'auth_str', 'token', 'secret', 'user']) {
+        if (ob[field]) {
+          ob[field] = '';
+          hasSecret = true;
+        }
+      }
+      if (ob.tls && ob.tls.reality && ob.tls.reality.short_id) {
+        ob.tls = { ...ob.tls, reality: { ...ob.tls.reality, short_id: '' } };
+        hasSecret = true;
+      }
+      out.outbound = ob;
+    }
+    if (out.raw) {
+      out.raw = '';
+      hasSecret = true;
+    }
+    if (out.ovpnConfig) {
+      out.ovpnConfig = '';
+      hasSecret = true;
+    }
+    if (hasSecret) {
+      out.hasSecret = true;
+      out.secretMasked = true;
+    }
+    return out;
+  }
+
+  function publicState({ masked = false } = {}) {
     const rawState = store.get();
     const rawSettings = rawState.settings || {};
     const safeLock = rawSettings.securityLock || {};
+    const rawWarp = rawSettings.warp || {};
+    const rawWarp2 = rawSettings.warpInWarp || {};
+    const rawTg = rawSettings.telegramDeadDrop || {};
+    const rawIcmp = rawSettings.icmp || {};
+    const shouldMaskNodes = Boolean(masked || safeLock.maskSensitive);
     const safeSettings = {
       ...rawSettings,
+      coreSelectionMode: ['auto', 'manual', 'ask'].includes(rawSettings.coreSelectionMode) ? rawSettings.coreSelectionMode : 'auto',
+      authPass: '',
+      hasAuthPass: Boolean(rawSettings.authPass),
+      warp: {
+        ...rawWarp,
+        privateKey: '',
+        hasPrivateKey: Boolean(rawWarp.privateKey),
+      },
+      warpInWarp: {
+        ...rawWarp2,
+        innerPrivateKey: '',
+        hasInnerPrivateKey: Boolean(rawWarp2.innerPrivateKey),
+      },
+      telegramDeadDrop: {
+        ...rawTg,
+        botToken: '',
+        hasBotToken: Boolean(rawTg.botToken),
+      },
+      icmp: {
+        ...rawIcmp,
+        password: '',
+        hasPassword: Boolean(rawIcmp.password),
+      },
       securityLock: {
         enabled: Boolean(safeLock.enabled && safeLock.pinHash),
         maskSensitive: Boolean(safeLock.maskSensitive),
       },
     };
+    const safeSubscriptions = (rawState.subscriptions || []).map((sub) => {
+      if (!sub || typeof sub !== 'object') return sub;
+      const maskedUrl = typeof sub.url === 'string' ? redactSecrets(sub.url) : sub.url;
+      return {
+        ...sub,
+        url: maskedUrl,
+        hasSecretUrl: Boolean(typeof sub.url === 'string' && maskedUrl !== sub.url),
+      };
+    });
+    const safeNodes = shouldMaskNodes
+      ? (rawState.nodes || []).map((n) => maskNodeSecrets(n))
+      : rawState.nodes;
+    const coreState = buildCoreState(rawState);
     const now = Date.now();
     const activeGuests = (rawState.guestUsers || []).filter((g) => g && (!g.expiresAt || g.expiresAt > now));
     return {
-      nodes: rawState.nodes,
-      subscriptions: rawState.subscriptions,
+      nodes: safeNodes,
+      subscriptions: safeSubscriptions,
       selected: rawState.selected,
       routingMode: rawState.routingMode,
       settings: safeSettings,
+      coreState,
       rules: rawState.rules,
       results: rawState.results,
       profiles: rawState.profiles || [],
@@ -860,13 +1044,213 @@ function createApp(options = {}) {
   }
 
   function httpError(res, status, message) {
-    sendJson(res, status, { ok: false, error: message });
+    sendJson(res, status, { ok: false, error: redactSecrets(String(message || '')) });
+  }
+
+  async function connectWithCorePipeline({
+    confirmCoreSwitch = false,
+    targetCore = null,
+    verifyTraffic = true,
+    source = 'manual',
+    keepExistingSystemProxy = false,
+  } = {}) {
+    const curSt = store.get();
+    const activeNode = (curSt.nodes || []).find((n) => n.id === curSt.selected);
+    const installedCores = getInstalledCoresMap();
+    const coreVersions = getCoreVersionsMap();
+    const preferredCore = (curSt.settings && curSt.settings.coreType) || 'sing-box';
+    const selectionMode = ['auto', 'manual', 'ask'].includes(curSt.settings && curSt.settings.coreSelectionMode)
+      ? curSt.settings.coreSelectionMode
+      : 'auto';
+
+    let analysis = null;
+    let candidates = [preferredCore];
+    let compatibilityWarning = null;
+
+    if (activeNode) {
+      analysis = annotateNodeCoreMeta(activeNode, {
+        installedCores,
+        coreVersions,
+        preferredCore,
+        mode: (curSt.settings && curSt.settings.mode) || 'system',
+      });
+      store.save();
+
+      const compatInstalled = analysis.compatibleCores.filter((c) => c.installed).map((c) => c.id);
+      const prefCompatible = analysis.compatibleCores.some((c) => c.id === preferredCore);
+
+      if (selectionMode === 'auto') {
+        if (analysis.status === 'unsupported' || analysis.status === 'invalid') {
+          return {
+            ok: false,
+            status: 400,
+            error: analysis.reason || 'هیچ هسته‌ای با این کانفیگ سازگار نیست.',
+            analysis,
+          };
+        }
+        if (!compatInstalled.length) {
+          return {
+            ok: false,
+            status: 400,
+            error: analysis.reason || 'هسته سازگار با این کانفیگ نصب نیست.',
+            analysis,
+          };
+        }
+        candidates = compatInstalled;
+      } else if (selectionMode === 'ask') {
+        if (source === 'manual' && analysis.recommendedCore && analysis.recommendedCore !== preferredCore && !confirmCoreSwitch) {
+          const recInstalled = Boolean(installedCores[analysis.recommendedCore]);
+          return {
+            ok: false,
+            status: 409,
+            conflict: {
+              ok: false,
+              needsCoreSwitchConfirmation: true,
+              currentCore: preferredCore,
+              recommendedCore: analysis.recommendedCore,
+              recommendedInstalled: recInstalled,
+              compatibilityStatus: analysis.status,
+              reason: analysis.reason || `برای این کانفیگ هسته ${analysis.recommendedCore} پیشنهاد می‌شود.`,
+              analysis,
+              error: analysis.reason || `برای این کانفیگ هسته ${analysis.recommendedCore} پیشنهاد می‌شود.`,
+            },
+          };
+        }
+        if (confirmCoreSwitch && compatInstalled.length) {
+          const chosen = targetCore && compatInstalled.includes(targetCore) ? targetCore : compatInstalled[0];
+          candidates = [chosen, ...compatInstalled.filter((id) => id !== chosen)];
+        } else if (!prefCompatible && source !== 'manual' && compatInstalled.length) {
+          // For background reconnect/autoConnect in ask mode, do not silently switch away from user preference.
+          candidates = [preferredCore];
+          compatibilityWarning = analysis.reason;
+        }
+      } else if (selectionMode === 'manual' && !prefCompatible) {
+        // Never override manual core selection.
+        compatibilityWarning = analysis.reason;
+      }
+    }
+
+    const testUrl = (curSt.settings && curSt.settings.testUrl) || 'https://cp.cloudflare.com/generate_204';
+    let lastErr = null;
+    let startedCore = null;
+    let verifiedTraffic = null;
+    const attempts = [];
+
+    for (const coreId of candidates) {
+      const prevCore = engine.status === 'running' ? engine.coreType : preferredCore;
+      try {
+        if (coreId !== prevCore || engine.status === 'running') {
+          coreSwitching = coreId !== prevCore ? { from: prevCore, to: coreId } : null;
+          if (coreSwitching) broadcastState();
+          if (engine.status === 'running' || engine.status === 'starting') {
+            await engine.stop({ keepSystemProxy: Boolean(keepExistingSystemProxy && coreId === prevCore) });
+          }
+        }
+        const startState = {
+          ...curSt,
+          settings: { ...(curSt.settings || {}), coreType: coreId },
+        };
+        await engine.start(startState, {
+          keepExistingSystemProxy: Boolean(keepExistingSystemProxy && coreId === prevCore),
+        });
+
+        if (verifyTraffic && engine.mixedPort) {
+          const ver = await verifyTrafficFn(engine.mixedPort, testUrl, 6000);
+          verifiedTraffic = ver;
+          if (!ver || !ver.ok) {
+            const failMsg = (ver && ver.error) || 'عبور واقعی ترافیک از پروکسی تأیید نشد.';
+            engine.readinessStage = 'failed';
+            await engine.stop().catch(() => {});
+            const err = new Error(failMsg);
+            attempts.push({ coreId, ok: false, stage: 'traffic_verify', error: failMsg });
+            lastErr = err;
+            if (activeNode) {
+              activeNode.coreMeta = {
+                ...(activeNode.coreMeta || {}),
+                lastTestedCore: coreId,
+                lastTestResult: `traffic_verify_failed: ${failMsg}`,
+                updatedAt: Date.now(),
+              };
+              store.save();
+            }
+            continue;
+          }
+          engine.readinessStage = 'traffic_verified';
+        }
+
+        startedCore = coreId;
+        attempts.push({ coreId, ok: true, stage: verifyTraffic ? 'traffic_verified' : engine.readinessStage });
+        if (selectionMode === 'auto') {
+          // Keep user's preferred coreType intact; record auto-selected core separately.
+          autoSelectedCore = coreId;
+        } else {
+          autoSelectedCore = null;
+          if (confirmCoreSwitch && coreId !== preferredCore) {
+            store.update((s) => { s.settings.coreType = coreId; });
+          }
+        }
+        if (activeNode) {
+          activeNode.coreMeta = {
+            ...(activeNode.coreMeta || {}),
+            lastSuccessfulCore: coreId,
+            lastSuccessfulCoreVersion: coreVersions[coreId] || null,
+            lastTestedCore: coreId,
+            lastTestResult: 'ok',
+            updatedAt: Date.now(),
+          };
+          store.save();
+        }
+        break;
+      } catch (err) {
+        lastErr = err;
+        attempts.push({ coreId, ok: false, stage: 'start', error: err.userMessage || err.message });
+        if (activeNode) {
+          activeNode.coreMeta = {
+            ...(activeNode.coreMeta || {}),
+            lastTestedCore: coreId,
+            lastTestResult: `failed: ${err.message}`,
+            updatedAt: Date.now(),
+          };
+          store.save();
+        }
+      } finally {
+        coreSwitching = null;
+      }
+    }
+
+    if (!startedCore) {
+      autoSelectedCore = null;
+      return {
+        ok: false,
+        status: 400,
+        error: (lastErr && (lastErr.userMessage || lastErr.message)) || 'اتصال ناموفق بود',
+        analysis,
+        attempts,
+        verifiedTraffic,
+      };
+    }
+
+    return {
+      ok: true,
+      activeCore: startedCore,
+      analysis,
+      compatibilityWarning,
+      verifiedTraffic,
+      attempts,
+    };
   }
 
   async function restartIfRunning() {
     if (engine.status !== 'running' && engine.status !== 'starting') return null;
     try {
-      await engine.restart(store.get());
+      const result = await connectWithCorePipeline({
+        verifyTraffic: true,
+        source: 'restart',
+        keepExistingSystemProxy: engine.mode === 'system',
+      });
+      if (!result.ok) {
+        return result.error || (result.conflict && result.conflict.error) || 'راه‌اندازی مجدد ناموفق بود';
+      }
       return null;
     } catch (err) {
       return err.userMessage || err.message;
@@ -881,17 +1265,19 @@ function createApp(options = {}) {
     }
     if (!isDnsTxt && validHttpUrl(url)) {
       try {
-        const res = await fetch(url, {
-          redirect: 'follow',
+        const res = await safeFetchFn(url, {
+          method: 'GET',
           headers: {
             'User-Agent': 'v2rayNG/1.9.0',
             Accept: '*/*',
           },
-          signal: AbortSignal.timeout(20000),
+        }, {
+          maxRedirects: 4,
+          timeoutMs: 20000,
+          maxBytes: 5 * 1024 * 1024,
         });
         if (!res.ok) throw new Error(`سرور اشتراک پاسخ ${res.status} داد`);
         const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length > 5 * 1024 * 1024) throw new Error('حجم اشتراک بیش از ۵ مگابایت است');
         const titleHeader = res.headers.get('profile-title') || '';
         let title = '';
         if (titleHeader) {
@@ -899,7 +1285,7 @@ function createApp(options = {}) {
         }
         return { text: buf.toString('utf8'), title: title.trim(), headers: res.headers };
       } catch (err) {
-        if (!mirrors.length) throw new Error(`دریافت اشتراک ناموفق بود: ${err.message}`);
+        if (!mirrors.length) throw new Error(`دریافت اشتراک ناموفق بود: ${redactSecrets(err.message)}`);
       }
     }
     const resMirror = await fetchSubscriptionWithMirrors([url, ...mirrors]);
@@ -1025,7 +1411,8 @@ function createApp(options = {}) {
     if (v3Handled !== false) return;
 
     if (resource === 'state' && method === 'GET') {
-      sendJson(res, 200, { ok: true, state: publicState() });
+      const masked = url.searchParams.get('masked') === '1' || url.searchParams.get('masked') === 'true';
+      sendJson(res, 200, { ok: true, state: publicState({ masked }) });
       return;
     }
 
@@ -1078,10 +1465,34 @@ function createApp(options = {}) {
           broadcastState();
           return sendJson(res, 200, { ok: true, mode: 'openvpn', state: publicState() });
         }
-        await engine.start(curSt);
+
+        const result = await connectWithCorePipeline({
+          confirmCoreSwitch: Boolean(body.confirmCoreSwitch),
+          targetCore: body.targetCore || null,
+          verifyTraffic: body.verifyTraffic !== false,
+          source: 'manual',
+        });
+
+        if (result.conflict) {
+          return sendJson(res, 409, result.conflict);
+        }
+        if (!result.ok) {
+          broadcastState();
+          return httpError(res, result.status || 400, result.error || 'اتصال ناموفق بود');
+        }
+
         broadcastState();
-        sendJson(res, 200, { ok: true, state: publicState() });
+        sendJson(res, 200, {
+          ok: true,
+          activeCore: result.activeCore,
+          compatibility: result.analysis,
+          compatibilityWarning: result.compatibilityWarning,
+          verifiedTraffic: result.verifiedTraffic,
+          attempts: result.attempts,
+          state: publicState(),
+        });
       } catch (err) {
+        coreSwitching = null;
         broadcastState();
         httpError(res, 400, err.userMessage || err.message || 'اتصال ناموفق بود');
       }
@@ -1089,6 +1500,7 @@ function createApp(options = {}) {
     }
 
     if (resource === 'disconnect' && method === 'POST') {
+      autoSelectedCore = null;
       const info = await engine.stop();
       if (sidecars.openvpn && sidecars.openvpn.status === 'running') {
         await sidecars.stopSidecar('openvpn').catch(() => {});
@@ -1105,19 +1517,28 @@ function createApp(options = {}) {
       const special = ['auto', 'warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(id);
       if (!special && !state.nodes.some((n) => n.id === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
       state.selected = id;
+      const pickedNode = (state.nodes || []).find((n) => n.id === id);
+      let compatibility = null;
+      if (pickedNode) {
+        compatibility = annotateNodeCoreMeta(pickedNode, {
+          installedCores: getInstalledCoresMap(),
+          coreVersions: getCoreVersionsMap(),
+          preferredCore: (state.settings && state.settings.coreType) || 'sing-box',
+          mode: (state.settings && state.settings.mode) || 'system',
+        });
+      }
       store.save();
       try {
-        const pickedNode = (state.nodes || []).find((n) => n.id === id);
         if (pickedNode && pickedNode.protocol === 'openvpn' && pickedNode.ovpnConfig) {
           broadcastState();
-          return sendJson(res, 200, { ok: true, openvpnNode: true, state: publicState() });
+          return sendJson(res, 200, { ok: true, openvpnNode: true, compatibility, state: publicState() });
         }
         await engine.selectNode(state, id);
       } catch (err) {
         return httpError(res, 400, `تغییر کانفیگ فعال ناموفق بود: ${err.message}`);
       }
       broadcastState();
-      sendJson(res, 200, { ok: true, state: publicState() });
+      sendJson(res, 200, { ok: true, compatibility, state: publicState() });
       return;
     }
 
@@ -1521,6 +1942,19 @@ function createApp(options = {}) {
       const node = store.findNode(rest[0]);
       if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
       return sendJson(res, 200, { ok: true, audit: auditFingerprintDrift(node) });
+    }
+
+    if (resource === 'nodes' && rest[0] && rest[1] === 'secrets' && method === 'GET') {
+      const node = store.findNode(rest[0]);
+      if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      res.setHeader('Cache-Control', 'no-store');
+      return sendJson(res, 200, {
+        ok: true,
+        id: node.id,
+        raw: node.raw || '',
+        outbound: node.outbound || null,
+        ovpnConfig: node.ovpnConfig || '',
+      });
     }
 
     if (resource === 'export' && method === 'GET') {
@@ -2218,6 +2652,10 @@ function createApp(options = {}) {
         if (!['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'].includes(patch.coreType)) return httpError(res, 400, 'نوع هسته نامعتبر است');
         next.coreType = patch.coreType;
       }
+      if (patch.coreSelectionMode !== undefined) {
+        if (!['auto', 'manual', 'ask'].includes(patch.coreSelectionMode)) return httpError(res, 400, 'حالت انتخاب هسته نامعتبر است');
+        next.coreSelectionMode = patch.coreSelectionMode;
+      }
       if (patch.localPort !== undefined) {
         const p = Number(patch.localPort);
         if (!Number.isInteger(p) || p < 1024 || p > 65535) return httpError(res, 400, 'شماره پورت باید بین ۱۰۲۴ تا ۶۵۵۳۵ باشد');
@@ -2226,7 +2664,14 @@ function createApp(options = {}) {
       if (patch.allowLan !== undefined) next.allowLan = Boolean(patch.allowLan);
       if (patch.authEnabled !== undefined) next.authEnabled = Boolean(patch.authEnabled);
       if (patch.authUser !== undefined) next.authUser = String(patch.authUser || '').trim().slice(0, 64);
-      if (patch.authPass !== undefined) next.authPass = String(patch.authPass || '').slice(0, 128);
+      if (patch.authPass !== undefined) {
+        const nextPass = String(patch.authPass || '').slice(0, 128);
+        if (nextPass) {
+          next.authPass = nextPass;
+        } else if (patch.clearAuthPass === true) {
+          next.authPass = '';
+        }
+      }
       if (next.authEnabled && (!next.authUser || !next.authPass)) {
         return httpError(res, 400, 'برای فعال‌سازی احراز هویت، نام کاربری و رمز عبور را وارد کنید');
       }
@@ -2400,9 +2845,12 @@ function createApp(options = {}) {
         next.geoIspAutoProfile = Boolean(patch.geoIspAutoProfile);
       }
       if (patch.telegramDeadDrop && typeof patch.telegramDeadDrop === 'object') {
+        const incomingToken = patch.telegramDeadDrop.botToken !== undefined
+          ? String(patch.telegramDeadDrop.botToken || '').trim().slice(0, 128)
+          : undefined;
         next.telegramDeadDrop = {
           ...(next.telegramDeadDrop || {}),
-          ...(patch.telegramDeadDrop.botToken !== undefined ? { botToken: String(patch.telegramDeadDrop.botToken || '').trim().slice(0, 128) } : {}),
+          ...(incomingToken ? { botToken: incomingToken } : (patch.telegramDeadDrop.clearBotToken === true ? { botToken: '' } : {})),
           ...(patch.telegramDeadDrop.chatId !== undefined ? { chatId: String(patch.telegramDeadDrop.chatId || '').trim().slice(0, 64) } : {}),
         };
       }
@@ -2430,7 +2878,15 @@ function createApp(options = {}) {
         };
       }
       if (patch.warpInWarp && typeof patch.warpInWarp === 'object') {
-        next.warpInWarp = { ...(next.warpInWarp || {}), ...patch.warpInWarp };
+        const incomingInnerKey = patch.warpInWarp.innerPrivateKey !== undefined
+          ? String(patch.warpInWarp.innerPrivateKey || '').trim()
+          : undefined;
+        const { innerPrivateKey: _ignoredInner, clearInnerPrivateKey, hasInnerPrivateKey: _ignoredHas, ...restWarp2 } = patch.warpInWarp;
+        next.warpInWarp = {
+          ...(next.warpInWarp || {}),
+          ...restWarp2,
+          ...(incomingInnerKey ? { innerPrivateKey: incomingInnerKey } : (clearInnerPrivateKey === true ? { innerPrivateKey: '' } : {})),
+        };
       }
       if (patch.autopilot && typeof patch.autopilot === 'object') {
         const curAp = next.autopilot || { enabled: false, level: 0, lastStageName: 'normal', allowWarpFallback: true, allowTorFallback: true };
@@ -4099,7 +4555,8 @@ function createApp(options = {}) {
     if (resource === 'dead-drop' && rest[0] === 'telegram' && method === 'POST') {
       const body = await readBody(req).catch(() => ({}));
       const curTg = (store.get().settings && store.get().settings.telegramDeadDrop) || {};
-      const botToken = String(body.botToken !== undefined ? body.botToken : (curTg.botToken || '')).trim();
+      const providedToken = String(body.botToken !== undefined ? body.botToken : '').trim();
+      const botToken = providedToken || String(curTg.botToken || '').trim();
       const chatId = String(body.chatId !== undefined ? body.chatId : (curTg.chatId || '')).trim();
       try {
         const dropRes = await fetchTelegramBotDrop({
@@ -4893,7 +5350,23 @@ function createApp(options = {}) {
     }
     const pathname = url.pathname;
 
+    if (pathname === '/api/events/session' && req.method === 'POST') {
+      const sseSessSec = validateApiRequest(req);
+      if (!sseSessSec.ok) {
+        httpError(res, sseSessSec.status, sseSessSec.error);
+        return;
+      }
+      const ticket = createSseTicket(30000);
+      sendJson(res, 200, { ok: true, ticket, expiresInMs: 30000 });
+      return;
+    }
+
     if (pathname === '/api/events' && req.method === 'GET') {
+      const sseSec = validateApiRequest(req);
+      if (!sseSec.ok) {
+        httpError(res, sseSec.status, sseSec.error);
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -4995,7 +5468,7 @@ function createApp(options = {}) {
     }
     checkSubscriptionAlerts(st.subscriptions || []);
     if (st.settings && st.settings.autoConnect && ((st.nodes && st.nodes.length) || (st.settings.warp && st.settings.warp.enabled))) {
-      engine.start(st).catch(() => {});
+      connectWithCorePipeline({ verifyTraffic: true, source: 'autoConnect' }).catch(() => {});
     }
     return { host, port, url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}` };
   }

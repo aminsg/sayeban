@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const { buildConfig } = require('../src/config');
 const { buildXrayConfig } = require('../src/xray-config');
 const { buildMihomoConfig } = require('../src/mihomo-config');
@@ -15,6 +16,7 @@ const {
   encryptSyncBundle,
   decryptSyncBundle,
   pushSyncToWebDav,
+  pullSyncFromWebDav,
 } = require('../src/v32-suite');
 const { createApp } = require('../src/server');
 const { APP_VERSION } = require('../src/version');
@@ -153,11 +155,34 @@ test('E2E AES-256-GCM Encrypted Sync roundtrip, tamper rejection & SSRF protecti
   const tampered = { ...env, payload: Buffer.from('corrupted-data').toString('base64') };
   assert.throws(() => decryptSyncBundle(tampered, 'StrongPassphrase!123'));
 
-  await assert.rejects(() => pushSyncToWebDav({
-    url: 'http://127.0.0.1:8080/sync.json',
-    state: st,
-    passphrase: 'StrongPassphrase!123',
-  }));
+  let hits = 0;
+  const localSrv = http.createServer((req, res) => {
+    hits += 1;
+    res.writeHead(200);
+    res.end('should-not-be-reached');
+  });
+  await new Promise((r) => localSrv.listen(0, '127.0.0.1', r));
+  const { port } = localSrv.address();
+  try {
+    await assert.rejects(
+      () => pushSyncToWebDav({
+        url: `http://127.0.0.1:${port}/sync.json`,
+        state: st,
+        passphrase: 'StrongPassphrase!123',
+      }),
+      (err) => err && err.code === 'URL_BLOCKED',
+    );
+    await assert.rejects(
+      () => pullSyncFromWebDav({
+        url: `http://127.0.0.1:${port}/sync.json`,
+        passphrase: 'StrongPassphrase!123',
+      }),
+      (err) => err && err.code === 'URL_BLOCKED',
+    );
+    assert.equal(hits, 0, 'loopback server must never be contacted');
+  } finally {
+    await new Promise((r) => localSrv.close(r));
+  }
 });
 
 test('Side-by-side 5-core benchmark reports honest install and protocol compatibility statuses', async () => {
@@ -187,7 +212,7 @@ test('Side-by-side 5-core benchmark reports honest install and protocol compatib
   assert.equal(xr.status, 'requires_install');
 });
 
-test('HTTP v3.2 API endpoints: version 3.2.0, rules lint/fix, site-profiles CRUD, benchmark, and E2E sync', async () => {
+test('HTTP v3.2/v3.3 API endpoints: version 3.3.0, rules lint/fix, site-profiles CRUD, benchmark, and E2E sync', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-v32-api-'));
   const srv = createApp({ dataDir, resourcesDir, publicDir: path.resolve(__dirname, '..', 'public'), host: '127.0.0.1', port: 0 });
   const info = await srv.listen();
@@ -202,7 +227,7 @@ test('HTTP v3.2 API endpoints: version 3.2.0, rules lint/fix, site-profiles CRUD
   try {
     const ver = await req('GET', '/api/version');
     assert.equal(ver.json.version, APP_VERSION);
-    assert.equal(ver.json.version, '3.2.0');
+    assert.equal(ver.json.version, '3.3.0');
 
     // Save bootstrapDns
     const sd = await req('POST', '/api/settings', { settings: { bootstrapDns: '8.8.8.8' } });

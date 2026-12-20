@@ -184,6 +184,8 @@ class Tester extends EventEmitter {
       const sp = await this.speedTest(node, options);
       result.download = sp.download;
       result.upload = sp.upload;
+      if (sp.speedError) result.speedError = sp.speedError;
+      else if (sp.download == null) result.speedError = 'تست سرعت پاسخی دریافت نکرد';
       if (sp.decayRatio !== undefined) result.decayRatio = sp.decayRatio;
       if (sp.throttled !== undefined) result.throttled = sp.throttled;
       if (sp.speedCurve) result.speedCurve = sp.speedCurve;
@@ -418,7 +420,7 @@ class Tester extends EventEmitter {
     const bytes = Number(options.bytes || this.settings().speedBytes || 5000000);
     const downUrl = (this.settings().speedUrl || 'https://speed.cloudflare.com/__down?bytes=') + String(bytes);
     const upUrl = this.settings().uploadUrl || 'https://speed.cloudflare.com/__up';
-    const out = { download: null, upload: null, decayRatio: 0, throttled: false, speedCurve: [] };
+    const out = { download: null, upload: null, decayRatio: 0, throttled: false, speedCurve: [], speedError: null };
     try {
       const down = await this._runTempEngine(node, async (port) => {
         const started = Date.now();
@@ -453,7 +455,9 @@ class Tester extends EventEmitter {
         out.throttled = down.decay.throttled;
         out.speedCurve = down.decay.curve;
       }
-    } catch {}
+    } catch (err) {
+      out.speedError = (err && err.message) ? String(err.message).slice(0, 160) : 'خطای تست دانلود';
+    }
     try {
       const up = await this._runTempEngine(node, async (port) => {
         const body = Buffer.alloc(Math.min(bytes, 2 * 1024 * 1024), 0x61);
@@ -465,6 +469,7 @@ class Tester extends EventEmitter {
       }, timeoutMs);
       out.upload = up.bps;
     } catch {}
+    if (!out.speedError && out.download != null) delete out.speedError;
     return out;
   }
 

@@ -360,8 +360,9 @@ function extractShareLinksFromText(text) {
 }
 
 class SshLiveRunner {
-  constructor() {
+  constructor({ supervisor = null } = {}) {
     this.jobs = new Map();
+    this.supervisor = supervisor || null;
   }
 
   listJobs() {
@@ -427,6 +428,9 @@ class SshLiveRunner {
     try {
       const child = spawn('ssh', args, { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       job.child = child;
+      if (this.supervisor && typeof this.supervisor.attachExternal === 'function') {
+        this.supervisor.attachExternal(`ssh:${id}`, child, { group: 'ssh', engineId: 'ssh', binaryPath: 'ssh', args: [] });
+      }
       const append = (chunk) => {
         job.output = (job.output + chunk.toString('utf8')).slice(-64000);
         job.extractedLinks = extractShareLinksFromText(job.output);
@@ -466,7 +470,11 @@ class SshLiveRunner {
   stopJob(id) {
     const j = this.jobs.get(id);
     if (!j || !j.child) return false;
-    try { j.child.kill('SIGTERM'); } catch {}
+    if (this.supervisor) {
+      this.supervisor.stop(`ssh:${id}`, 1000).catch(() => {});
+    } else {
+      try { j.child.kill('SIGTERM'); } catch {}
+    }
     j.status = 'canceled';
     j.finishedAt = Date.now();
     j.child = null;

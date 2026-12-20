@@ -9,6 +9,7 @@ const tls = require('tls');
 const { EventEmitter } = require('events');
 const { detectNetworkContext, buildProbeClientHello } = require('./circumvention');
 const { outboundToShareLink } = require('./serializer');
+const { safeFetch } = require('./security/url-validator');
 
 /* -------------------------------------------------------------------------- */
 /* 1. Active Decoy Chaff Generator (Anti-Traffic-Analysis Cover Traffic)      */
@@ -842,7 +843,7 @@ async function resolveDeadDropSource(source, { fetchFn = null, resolveTxtFn = nu
   const src = String(source || '').trim();
   if (!src) throw new Error('منبع Dead-Drop خالی است');
   const fetcher = fetchFn || (async (url) => {
-    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000) });
+    const res = await safeFetch(url, {}, { maxRedirects: 4, timeoutMs: 10000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.text();
   });
@@ -1189,7 +1190,7 @@ async function fetchTelegramBotDrop({
   if (!token) throw new Error('توکن ربات تلگرام (Bot Token) وارد نشده است');
   const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/getUpdates?limit=25${offset ? `&offset=${Number(offset) + 1}` : ''}`;
   const fetcher = fetchFn || (async (u) => {
-    const res = await fetch(u, { signal: AbortSignal.timeout(12000) });
+    const res = await safeFetch(u, {}, { maxRedirects: 2, timeoutMs: 12000, allowedHosts: ['api.telegram.org'], maxBytes: 2 * 1024 * 1024 });
     if (!res.ok) throw new Error(`Telegram HTTP ${res.status}`);
     return await res.json();
   });

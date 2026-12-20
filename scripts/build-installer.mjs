@@ -43,11 +43,18 @@ for (const sub of ['bin', 'data', 'logs', 'resources/rules', 'resources/seed']) 
   fs.mkdirSync(path.join(stageDir, sub), { recursive: true });
 }
 
-// Mirror bundled core binaries into bin/ for transparency & manual replacement
-const srcBin = path.join(root, 'resources', 'bin', platformKey);
-if (fs.existsSync(srcBin)) {
-  fs.cpSync(srcBin, path.join(stageDir, 'bin'), { recursive: true });
-}
+// Avoid duplicating core binaries into bin/ (saves ~80-194 MB per release package).
+// Keep bin/ as an empty drop-in inspection folder pointing to resources/bin/<platformKey>.
+fs.writeFileSync(
+  path.join(stageDir, 'bin', 'README.txt'),
+  [
+    `Bundled core binaries are stored once in: resources/bin/${platformKey}/`,
+    'This avoids duplicating 80-194 MB of engine binaries in the portable release.',
+    'To replace or add a core manually, update the files inside resources/bin/' + platformKey + '/.',
+    '',
+  ].join(platform === 'win32' ? '\r\n' : '\n'),
+  'utf8',
+);
 
 // Copy docs & changelog
 for (const doc of ['README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md']) {
