@@ -121,7 +121,7 @@ function findFile(dir, name) {
     for (const e of entries) {
       const full = path.join(d, e.name);
       if (e.isDirectory()) walk(full);
-      else if (e.name === name) { found = full; return; }
+      else if (e.name === name || e.name.toLowerCase() === String(name).toLowerCase()) { found = full; return; }
     }
   })(dir);
   return found;
@@ -350,6 +350,24 @@ const SIDECAR_INSTALLERS = {
     binBase: 'gost',
     repo: 'go-gost/gost',
   },
+  slipstream: {
+    id: 'slipstream',
+    label: 'Slipstream QUIC Client',
+    binBase: 'slipstream-client',
+    repo: 'Mygod/slipstream-rust',
+  },
+  naive: {
+    id: 'naive',
+    label: 'NaiveProxy Client',
+    binBase: 'naive',
+    repo: 'klzgrad/naiveproxy',
+  },
+  amneziawg: {
+    id: 'amneziawg',
+    label: 'AmneziaWG Client',
+    binBase: 'amneziawg-go',
+    repo: 'amnezia-vpn/amneziawg-windows-client',
+  },
 };
 
 function selectReleaseAsset(assets = [], patterns = []) {
@@ -451,6 +469,51 @@ function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.
     };
   }
 
+  if (kind === 'slipstream') {
+    const patterns = isWin
+      ? [isArm64 ? /win(dows)?[-_]?arm64.*\.(zip|exe)$/i : /win(dows)?[-_]?(x86_64|amd64|x64).*\.(zip|exe)$/i, /win.*\.(zip|exe)$/i]
+      : isMac
+        ? [isArm64 ? /(darwin|macos).*(arm64|aarch64).*\.(tar\.gz|tgz|zip)$/i : /(darwin|macos).*(x86_64|amd64|x64).*\.(tar\.gz|tgz|zip)$/i]
+        : [isArm64 ? /linux.*(arm64|aarch64).*\.(tar\.gz|tgz|zip)$/i : /linux.*(x86_64|amd64|x64).*\.(tar\.gz|tgz|zip)$/i];
+    return {
+      binName: `slipstream-client${ext}`,
+      releaseApi: 'https://api.github.com/repos/Mygod/slipstream-rust/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+    };
+  }
+
+  if (kind === 'naive' || kind === 'naiveproxy') {
+    const patterns = isWin
+      ? [isArm64 ? /naiveproxy.*win-arm64\.zip$/i : (arch === 'ia32' ? /naiveproxy.*win-x86\.zip$/i : /naiveproxy.*win-x64\.zip$/i)]
+      : isMac
+        ? [isArm64 ? /naiveproxy.*mac-arm64\.tar\.xz$/i : /naiveproxy.*mac-x64\.tar\.xz$/i]
+        : [isArm64 ? /naiveproxy.*linux-arm64\.tar\.xz$/i : /naiveproxy.*linux-x64\.tar\.xz$/i];
+    return {
+      binName: `naive${ext}`,
+      releaseApi: 'https://api.github.com/repos/klzgrad/naiveproxy/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+    };
+  }
+
+  if (kind === 'amneziawg') {
+    const patterns = isWin
+      ? [isArm64 ? /amneziawg.*arm64.*\.(zip|msi|exe)$/i : /amneziawg.*(amd64|x64).*\.(zip|msi|exe)$/i, /amneziawg.*\.(zip|exe)$/i]
+      : [/amneziawg.*linux.*(amd64|x86_64|arm64).*\.(tar\.gz|zip)$/i];
+    return {
+      binName: `amneziawg-go${ext}`,
+      releaseApi: isWin
+        ? 'https://api.github.com/repos/amnezia-vpn/amneziawg-windows-client/releases/latest'
+        : 'https://api.github.com/repos/amnezia-vpn/amneziawg-go/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+      installHint: isWin
+        ? 'https://github.com/amnezia-vpn/amneziawg-windows-client/releases/latest'
+        : 'go install github.com/amnezia-vpn/amneziawg-go@latest',
+    };
+  }
+
   if (kind === 'hysteria' || kind === 'gost') {
     const { buildExtraCoreDownloadSpec } = require('./v22-suite');
     return buildExtraCoreDownloadSpec(kind, plat, arch);
@@ -513,12 +576,13 @@ async function installSidecar(kind, {
     if (process.platform !== 'win32') {
       try { fs.chmodSync(targetExe, 0o755); } catch {}
     }
+    try { fs.writeFileSync(`${targetExe}.version`, String(version || 'installed'), 'utf8'); } catch {}
     return { ok: true, kind, version, target: targetExe };
   }
 
   const tmpRoot = tmpWorkDir(`sayeban-${kind}-`);
   try {
-    const extArchive = /\.zip$/i.test(chosenAssetName) || /\.zip$/i.test(downloadedUrl || '') ? '.zip' : '.tar.gz';
+    const extArchive = /\.zip$/i.test(chosenAssetName) || /\.zip$/i.test(downloadedUrl || '') ? '.zip' : (/\.tar\.xz$/i.test(chosenAssetName) ? '.tar.xz' : '.tar.gz');
     const archivePath = path.join(tmpRoot, `${kind}${extArchive}`);
     fs.writeFileSync(archivePath, buffer);
     const extractDir = path.join(tmpRoot, 'extracted');
@@ -532,6 +596,7 @@ async function installSidecar(kind, {
     if (process.platform !== 'win32') {
       try { fs.chmodSync(targetExe, 0o755); } catch {}
     }
+    try { fs.writeFileSync(`${targetExe}.version`, String(version || 'installed'), 'utf8'); } catch {}
     return { ok: true, kind, version, target: targetExe };
   } finally {
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}

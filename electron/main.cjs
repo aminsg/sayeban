@@ -2,8 +2,9 @@
 
 const path = require('path');
 const crypto = require('crypto');
-const { app, BrowserWindow, Menu, shell, dialog, Tray, nativeImage, Notification, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, Tray, nativeImage, Notification, clipboard, globalShortcut } = require('electron');
 const { createApp } = require('../src/server');
+const { DEFAULT_GLOBAL_HOTKEYS } = require('../src/v35-suite');
 
 // Ephemeral per-launch API token so local loopback endpoints stay protected even without user env config.
 const APP_API_TOKEN = process.env.SAYEBAN_API_TOKEN || crypto.randomBytes(24).toString('hex');
@@ -46,6 +47,73 @@ function syncLoginItem(settings) {
       args: ['--hidden'],
     });
   } catch {}
+}
+
+let lastHotkeysSig = '';
+
+async function handleGlobalHotkeyAction(action) {
+  if (!appServer || !appServer.port) return;
+  const st = appServer.publicState();
+  const settings = st.settings || {};
+  const isFa = settings.language !== 'en';
+  try {
+    if (action === 'toggleWindow') {
+      if (!mainWindow) return;
+      if (mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
+      else { mainWindow.show(); mainWindow.focus(); }
+      return;
+    }
+    if (action === 'toggleConnect') {
+      const isUp = (st.engine && st.engine.status) === 'running';
+      await trayApi(isUp ? '/api/disconnect' : '/api/connect', {}, isFa ? 'سایه‌بان' : 'Sayeban');
+      return;
+    }
+    if (action === 'nextServer') {
+      const nodes = Array.isArray(st.nodes) ? st.nodes : [];
+      if (!nodes.length) return;
+      const curIdx = nodes.findIndex((n) => n.id === st.selected);
+      const nextNode = nodes[(curIdx + 1) % nodes.length];
+      if (nextNode) {
+        await trayApi('/api/select', { id: nextNode.id }, isFa ? `سرور فعال: ${nextNode.name}` : `Server: ${nextNode.name}`);
+      }
+      return;
+    }
+    if (action === 'toggleGaming') {
+      const next = !Boolean(settings.gamingMode);
+      await trayApi('/api/settings', { settings: { gamingMode: next } }, isFa ? `حالت بازی: ${next ? 'روشن' : 'خاموش'}` : `Gaming Mode: ${next ? 'ON' : 'OFF'}`);
+      return;
+    }
+    if (action === 'toggleKillSwitch') {
+      const next = !Boolean(settings.killSwitch);
+      await trayApi('/api/settings', { settings: { killSwitch: next } }, isFa ? `Kill Switch: ${next ? 'روشن' : 'خاموش'}` : `Kill Switch: ${next ? 'ON' : 'OFF'}`);
+      return;
+    }
+    if (action === 'toggleHttpsUnlock') {
+      const next = !Boolean(settings.httpsUnlock && settings.httpsUnlock.enabled);
+      await trayApi('/api/v3/https-unlock', { enabled: next }, isFa ? `باز کردن HTTPS: ${next ? 'روشن' : 'خاموش'}` : `HTTPS Unlock: ${next ? 'ON' : 'OFF'}`);
+    }
+  } catch {}
+}
+
+function syncGlobalHotkeys(settings, force = false) {
+  if (!globalShortcut || typeof globalShortcut.register !== 'function') return;
+  const raw = (settings && settings.globalHotkeys) || DEFAULT_GLOBAL_HOTKEYS;
+  const cfg = {
+    enabled: raw.enabled !== false,
+    shortcuts: { ...DEFAULT_GLOBAL_HOTKEYS.shortcuts, ...(raw.shortcuts || {}) },
+  };
+  const sig = JSON.stringify(cfg);
+  if (!force && sig === lastHotkeysSig) return;
+  lastHotkeysSig = sig;
+  try { globalShortcut.unregisterAll(); } catch {}
+  if (!cfg.enabled) return;
+  for (const [action, accelerator] of Object.entries(cfg.shortcuts)) {
+    const acc = String(accelerator || '').trim();
+    if (!acc) continue;
+    try {
+      globalShortcut.register(acc, () => { handleGlobalHotkeyAction(action); });
+    } catch {}
+  }
 }
 
 let lastClipboardText = '';
@@ -101,8 +169,11 @@ async function startBackend() {
     version: app.getVersion(),
     exePath: app.getPath('exe'),
     relaunchArgs: isDev ? [ROOT] : [],
-    onSettingsChanged: syncLoginItem,
-    onStateChanged: () => rebuildTrayMenu(),
+    onSettingsChanged: (s) => { syncLoginItem(s); syncGlobalHotkeys(s); },
+    onStateChanged: () => {
+      rebuildTrayMenu();
+      if (appServer && appServer.store) syncGlobalHotkeys(appServer.store.get().settings);
+    },
     onNotify: showDesktopNotification,
     onRelaunch: () => {
       quitting = true;
@@ -111,6 +182,7 @@ async function startBackend() {
   });
   syncLoginItem(appServer.store.get().settings);
   const info = await appServer.listen();
+  syncGlobalHotkeys(appServer.store.get().settings, true);
   startClipboardWatcher();
   return info;
 }
@@ -359,6 +431,7 @@ if (gotLock) {
 
   app.on('before-quit', (event) => {
     if (clipboardTimer) { clearInterval(clipboardTimer); clipboardTimer = null; }
+    try { globalShortcut.unregisterAll(); } catch {}
     if (quitting || !appServer) return;
     event.preventDefault();
     quitting = true;

@@ -98,12 +98,13 @@
             <button type="button" class="btn primary small" id="v3-ace-auto" ${state.busy ? 'disabled' : ''}>${esc(lang === 'en' ? 'Run AutoPilot' : 'اجرای اتصال هوشمند AutoPilot')}</button>
             <button type="button" class="btn ghost small" id="v3-ace-scan" ${state.busy ? 'disabled' : ''}>${esc(lang === 'en' ? 'Analyze Network' : 'تحلیل وضعیت شبکه')}</button>
             <button type="button" class="btn ghost small" id="v3-verify-btn" ${state.busy ? 'disabled' : ''}>${esc(lang === 'en' ? 'Verify Real Traffic' : 'تست عبور واقعی دیتا')}</button>
+            <button type="button" class="btn ghost small" id="v3-verify-speed-btn" ${state.busy ? 'disabled' : ''} title="${esc(lang === 'en' ? 'Downloads up to ~512 KB through the active proxy to measure real Mbps' : 'حداکثر ~۵۱۲ کیلوبایت دیتا برای اندازه‌گیری واقعی Mbps مصرف می‌کند')}">${esc(lang === 'en' ? 'Real Speed Test (~512 KB)' : 'تست سرعت واقعی (~512 KB)')}</button>
             <button type="button" class="btn danger-ghost small" id="v3-ace-cancel">${esc(lang === 'en' ? 'Cancel' : 'لغو')}</button>
           </div>
           ${vr ? `
             <div class="v3-callout ${vr.ok ? 'is-ok' : 'is-err'}" style="margin-top:12px">
               <strong>${vr.ok ? (lang === 'en' ? 'Traffic Verified' : 'عبور واقعی دیتا تأیید شد') : (lang === 'en' ? 'Connected Without Traffic' : 'خطا: دیتایی عبور نکرد')}</strong>
-              <span class="ltr">${esc(vr.elapsedMs || 0)}ms · ${esc(vr.bytes || 0)} bytes ${vr.statusCode ? `· HTTP ${esc(vr.statusCode)}` : ''}</span>
+              <span class="ltr">${esc(vr.elapsedMs || 0)}ms · ${esc(vr.bytes || 0)} bytes ${vr.statusCode ? `· HTTP ${esc(vr.statusCode)}` : ''}${Number.isFinite(vr.throughputMbps) ? ` · ${esc(vr.throughputMbps)} Mbps` : ''}</span>
               ${vr.error ? `<div class="caption" style="margin-top:4px">${esc(vr.error)}</div>` : ''}
             </div>
           ` : ''}
@@ -464,6 +465,19 @@
       const r = await apiCall('POST', '/api/v3/verify-traffic', {});
       state.verifyResult = r.result;
       if (toastFn) toastFn(r.result.ok ? (lang === 'en' ? 'Real traffic verified' : 'عبور واقعی دیتا تأیید شد') : (r.result.error || (lang === 'en' ? 'No traffic passed through' : 'دیتایی عبور نکرد')), r.result.ok ? 'ok' : 'err');
+    }));
+    root.querySelector('#v3-verify-speed-btn')?.addEventListener('click', () => run(async () => {
+      const r = await apiCall('POST', '/api/v3/verify-traffic', { measureThroughput: true });
+      state.verifyResult = r.result;
+      const mbps = r.result && Number.isFinite(r.result.throughputMbps) ? `${r.result.throughputMbps} Mbps` : '';
+      if (toastFn) {
+        toastFn(
+          r.result && r.result.ok
+            ? (mbps ? (lang === 'en' ? `Real speed: ${mbps}` : `سرعت واقعی اندازه‌گیری شد: ${mbps}`) : (lang === 'en' ? 'Traffic verified (throughput unavailable)' : 'ترافیک تأیید شد اما حجم داده برای Mbps کافی نبود'))
+            : ((r.result && r.result.error) || (lang === 'en' ? 'Speed test failed' : 'تست سرعت ناموفق بود')),
+          r.result && r.result.ok ? 'ok' : 'err',
+        );
+      }
     }));
     root.querySelector('#v3-ace-cancel')?.addEventListener('click', async () => {
       const r = await apiCall('POST', '/api/v3/ace/cancel', {});

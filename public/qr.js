@@ -1,8 +1,8 @@
 (function () {
   'use strict';
 
-  // Pure lightweight offline QR Code SVG encoder (Byte mode, ECC Level L, Versions 1..14)
-  // Generates crisp scannable SVG QR codes for any share link or subscription URL.
+  // Pure lightweight offline QR Code SVG encoder (Byte mode, ECC Level L, Versions 1..20)
+  // Generates crisp ISO/IEC 18004 scannable SVG QR codes for any share link or subscription URL.
   const GF_EXP = new Uint8Array(512);
   const GF_LOG = new Uint8Array(256);
   (function initGf() {
@@ -67,12 +67,20 @@
     [12, 370, 24, 2, 92, 2, 93],
     [13, 428, 26, 4, 107, 0, 0],
     [14, 461, 30, 3, 115, 1, 116],
+    [15, 523, 22, 5, 87, 1, 88],
+    [16, 589, 24, 5, 98, 1, 99],
+    [17, 647, 28, 1, 107, 5, 108],
+    [18, 721, 30, 5, 120, 1, 121],
+    [19, 795, 28, 3, 113, 4, 114],
+    [20, 861, 28, 3, 107, 5, 108],
   ];
 
   const ALIGN_POS = {
     1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
     7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50],
     11: [6, 30, 54], 12: [6, 32, 58], 13: [6, 34, 62], 14: [6, 26, 46, 66],
+    15: [6, 26, 48, 70], 16: [6, 26, 50, 74], 17: [6, 30, 54, 78],
+    18: [6, 30, 56, 82], 19: [6, 30, 58, 86], 20: [6, 34, 62, 90],
   };
 
   function encodeMatrix(text) {
@@ -168,7 +176,10 @@
     const align = ALIGN_POS[ver] || [];
     for (const r of align) {
       for (const c of align) {
-        if (fixed[r][c]) continue;
+        // Only skip alignment patterns overlapping the three 7x7 finder + separator zones.
+        // Do NOT check fixed[r][c] — timing patterns pass through row/col 6, and skipping
+        // (6, 22) / (22, 6) etc. corrupts every Version >= 7 QR code (all links > 134 bytes).
+        if ((r <= 8 && c <= 8) || (r <= 8 && c >= size - 9) || (r >= size - 9 && c <= 8)) continue;
         for (let dr = -2; dr <= 2; dr++) {
           for (let dc = -2; dc <= 2; dc++) {
             const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
@@ -274,7 +285,7 @@
         }
       }
     }
-    return `<svg viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" role="img" aria-label="QR Code" style="background:#ffffff;border-radius:12px;display:block;margin:0 auto"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${d}" fill="#060911"/></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" role="img" aria-label="QR Code" style="background:#ffffff;border-radius:12px;display:block;margin:0 auto"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${d}" fill="#000000"/></svg>`;
   }
 
   window.SayebanQR = { renderSvg, encodeMatrix };

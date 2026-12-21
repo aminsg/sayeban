@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.3.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.5.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-141%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-164%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -58,6 +58,16 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 ---
 
+## What's New in v3.4
+
+| Area | Highlights |
+| --- | --- |
+| **SlipNet Suite (Desktop)** | Catalog for `DNSTT`, `NoizDNS`, `Slipstream`, `VayDNS`, `NaiveProxy`, `SSH-chain`, and `DoH`, `slipnet://` URI import/export, and a real built-in UDP DNS resolver scanner with poisoning detection. |
+| **Comprehensive Rescue Test** | Diagnoses DNS poisoning, SNI/DPI drops, and IP filtering with 1-click rescue actions (Clean IP, HTTPS Unlock/Fragment, core switch, WARP/Tor/Psiphon relay, SlipNet). |
+| **Traffic Monitor & PCAP Export** | Filter active/recent flows by IP, domain, app, protocol, and route, and export `PCAP` (libpcap v2.4 L4/L7 flow metadata), `HAR 1.2`, `CSV`, and `JSON`. |
+| **Binary Download Center** | Unified view for all 5 cores, sidecars, SlipNet companions, and Geo files with real versions, disk size, GitHub update checks, and install actions. |
+| **HTTPS Unlock & UX Upgrades** | Global Anti-DPI HTTPS Unlock switch, dynamic contextual topbar per tab, 3 compact dropdown menus in Servers, 3 Diagnostics sub-tabs, real ~512 KB speed probe buttons, supervised Psiphon testing, and upgraded Changelog modal. |
+
 ## What's New in v3.3
 
 | Area | Highlights |
@@ -80,7 +90,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 | **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
 | **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.3.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.5.0`.
 
 ---
 
@@ -323,7 +333,7 @@ Run the entire automated test suite with zero external test runner dependencies:
 npm test
 ```
 
-Latest verified suite run: **141 tests total — 141 passed, 0 failed, 0 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, process supervision, real throughput probing, node secret masking, and end-to-end HTTP integration tests.
+Latest verified suite run: **164 tests total — 164 passed, 0 failed, 0 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, SlipNet URI/DNS scanner/supervised runners with auto-restart backoff, auto-chain detour cycle guards, SHA-256 binary backup & rollback, GeoIP/GeoSite Loyalsoldier updater, sidecar binary path resolution, multi-source GitHub free feeds with scheduled auto-refresh/prune, 10,000-node bulk filtering, live OS NIC bandwidth monitoring, daily/monthly bandwidth quota rules & auto-disconnect, Windows global hotkeys validation, 1-click IPv6/DNS/WebRTC leak audit endpoint, ISO/IEC 18004 QR code Reed-Solomon & UTF-8 round-trip verification (Versions 1–20), Auto-Healing Watchdog, encrypted portable full-profile bundles, 24-hour stability comparison, traffic flow normalization/DNS enrichment/quick-rules, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, process supervision, real throughput probing, node secret masking, and end-to-end HTTP integration tests.
 
 ---
 

@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const platform = process.argv[2] || process.platform;
-const arch = process.argv[3] || 'x64';
+const rawArgs = process.argv.slice(2).filter((a) => a !== '--lite');
+const cliLite = process.argv.includes('--lite');
+const platform = rawArgs[0] || process.platform;
+const arch = rawArgs[1] || 'x64';
 const platformKey = `${platform}-${arch}`;
 const binDir = path.join(root, 'resources', 'bin', platformKey);
 const exeName = platform === 'win32' ? 'sing-box.exe' : 'sing-box';
@@ -80,7 +82,7 @@ function shouldIncludeInLightBundle(name) {
   return /^(sing-box(\.exe)?|wintun\.dll|libcronet(\.dll|\.so|\.dylib)?|geoip\.dat|geosite\.dat)$/i.test(name);
 }
 
-const lightBundle = process.env.SAYEBAN_LIGHT_BUNDLE === '1' || process.env.SAYEBAN_LIGHT_BUNDLE === 'true';
+const lightBundle = cliLite || process.env.SAYEBAN_LIGHT_BUNDLE === '1' || process.env.SAYEBAN_LIGHT_BUNDLE === 'true';
 
 for (const appDir of appPaths) {
   const resDir = path.join(appDir, 'resources');
@@ -106,6 +108,12 @@ for (const appDir of appPaths) {
         fs.rmSync(path.join(localesDir, file), { force: true });
         removedLocales += 1;
       }
+    }
+  }
+  if (lightBundle) {
+    const licFile = path.join(appDir, 'LICENSES.chromium.html');
+    if (fs.existsSync(licFile)) {
+      try { fs.rmSync(licFile, { force: true }); } catch {}
     }
   }
 

@@ -23,11 +23,27 @@
     return { c1: teal, c2: cyan };
   }
 
+  function clampHexDark(hex) {
+    const raw = String(hex || '').trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(raw)) return '#0f172a';
+    const r = parseInt(raw.slice(0, 2), 16);
+    const g = parseInt(raw.slice(2, 4), 16);
+    const b = parseInt(raw.slice(4, 6), 16);
+    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    if (lum <= 0.42) return `#${raw}`;
+    const factor = 0.42 / lum;
+    const toHex = (v) => Math.max(0, Math.min(255, Math.round(v * factor))).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
   function resolvePalette(paletteId, style) {
     if (style === 'classic') return { c1: '#000000', c2: '#000000' };
-    const p = PALETTES[paletteId] || PALETTES.theme;
-    if (!p.c1) return readThemeColors();
-    return { c1: p.c1, c2: p.c2 };
+    const p = PALETTES[paletteId] || PALETTES.mono;
+    if (!p.c1) {
+      const th = readThemeColors();
+      return { c1: clampHexDark(th.c1), c2: clampHexDark(th.c2) };
+    }
+    return { c1: clampHexDark(p.c1), c2: clampHexDark(p.c2) };
   }
 
   function isFinderZone(r, c, n) {
@@ -67,7 +83,7 @@
     const { c1, c2 } = resolvePalette(opts.palette || 'theme', style);
 
     const n = mat.length;
-    const quiet = 3;
+    const quiet = 4;
     const qrUnits = n + quiet * 2;
     const cardW = 360;
     const padX = 28;
@@ -251,9 +267,9 @@
 
     const state = {
       style: 'sayeban',
-      shape: 'rounded',
-      palette: 'theme',
-      showLogo: true,
+      shape: 'square',
+      palette: 'mono',
+      showLogo: false,
       showHeader: false,
     };
 
@@ -306,19 +322,19 @@
               <label class="field">
                 <span>${esc(lang === 'en' ? 'Module Shape' : 'فرم نقاط QR')}</span>
                 <select class="input" id="qrs-shape">
+                  <option value="square" selected>${esc(lang === 'en' ? 'Sharp Square (Best Scan)' : 'مربعی کلاسیک (بهترین اسکن)')}</option>
                   <option value="rounded">${esc(lang === 'en' ? 'Rounded Modern' : 'گرد مدرن')}</option>
                   <option value="dots">${esc(lang === 'en' ? 'Dots' : 'نقطه‌ای')}</option>
                   <option value="diamond">${esc(lang === 'en' ? 'Diamond' : 'الماسی')}</option>
-                  <option value="square">${esc(lang === 'en' ? 'Sharp Square' : 'مربعی کلاسیک')}</option>
                 </select>
               </label>
               <label class="field">
                 <span>${esc(lang === 'en' ? 'Color Gradient' : 'پالت رنگی')}</span>
                 <select class="input" id="qrs-palette">
-                  ${Object.entries(PALETTES).map(([k, v]) => `<option value="${k}">${esc(lang === 'en' ? v.labelEn : v.labelFa)}</option>`).join('')}
+                  ${Object.entries(PALETTES).map(([k, v]) => `<option value="${k}" ${k === state.palette ? 'selected' : ''}>${esc(lang === 'en' ? v.labelEn : v.labelFa)}</option>`).join('')}
                 </select>
               </label>
-              <label class="check-row"><input type="checkbox" id="qrs-logo" checked><span>${esc(lang === 'en' ? 'Show Sayeban Shield Logo' : 'نمایش لوگوی سایه‌بان در مرکز')}</span></label>
+              <label class="check-row"><input type="checkbox" id="qrs-logo"><span>${esc(lang === 'en' ? 'Show Sayeban Shield Logo (optional)' : 'نمایش لوگوی سایه‌بان در مرکز (اختیاری)')}</span></label>
               <label class="check-row"><input type="checkbox" id="qrs-header"><span>${esc(lang === 'en' ? 'Show Server Name & Protocol Badge' : 'نمایش نام سرور و نشان پروتکل')}</span></label>
               <textarea class="input ltr" rows="2" readonly style="font-size:11px;margin-top:4px">${esc(masked || node.sybLocked ? '••••••••••••••••' : displayLink)}</textarea>
             </div>

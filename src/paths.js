@@ -142,6 +142,35 @@ function gostBinaryPath() {
   return candidates[0];
 }
 
+function sidecarBinaryPath(baseName, extraResourcesDir = '') {
+  const clean = String(baseName || '').trim();
+  if (!clean) return '';
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const fileName = clean.toLowerCase().endsWith('.exe') ? clean : `${clean}${ext}`;
+  const rDir = extraResourcesDir || resourcesDir();
+  const pKey = platformKey();
+  const candidates = [
+    path.join(rDir, 'bin', pKey, fileName),
+    path.join(rDir, 'bin', `${process.platform}-${process.arch}`, fileName),
+    path.join(rDir, 'bin', fileName),
+    path.join(rDir, 'bin', pKey, clean, fileName),
+    path.join(rDir, 'cores', clean, fileName),
+  ];
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+    } catch {}
+  }
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const d of pathDirs) {
+    const p = path.join(d, fileName);
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+    } catch {}
+  }
+  return candidates[0];
+}
+
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -162,5 +191,6 @@ module.exports = {
   hysteriaBinaryPath,
   gostBinaryPath,
   torBinaryPath,
+  sidecarBinaryPath,
   ensureDir,
 };

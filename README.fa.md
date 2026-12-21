@@ -12,11 +12,11 @@
 
 [**فارسی (Persian)**](README.fa.md) · [**English**](README.md) · [**تاریخچه تغییرات**](CHANGELOG.md) · [**مشارکت**](CONTRIBUTING.md) · [**امنیت**](SECURITY.md) · [**راهنمای گیت‌هاب**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.3.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.5.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-141%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-164%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -59,6 +59,14 @@
 - **امنیت داخلی:** محافظت SSRF/DNS-Rebinding، اعتبارسنجی Origin، احراز هویت کوکی Tor، صندوقچه رمزنگاری‌شده AES-256-GCM و حذف خودکار اطلاعات حساس از خروجی‌های گزارش خطا.
 
 ---
+
+## تغییرات کلیدی نسخه ۳.۴
+
+- **مجموعه ابزارهای SlipNet (دسکتاپ)**: پشتیبانی از کاتالوگ `DNSTT`، `NoizDNS`، `Slipstream`، `VayDNS`، `NaiveProxy`، `SSH-chain` و `DoH`، ورود/خروجی لینک `slipnet://` و اسکنر داخلی واقعی UDP DNS Resolver.
+- **تست همه‌جانبه و نجات اتصال**: عیب‌یابی خودکار فیلترینگ DNS/SNI/IP و پیشنهاد راهکارهای یک‌کلیکه (Clean IP، HTTPS Unlock/Fragment، تغییر هسته، رله WARP/Tor/Psiphon و SlipNet).
+- **پایشگر ترافیک سبک Wireshark**: فیلتر بر اساس IP، دامنه، برنامه، پروتکل و مسیر با خروجی `PCAP` (فراداده استاندارد `libpcap v2.4` بدون رمزگشایی TLS)، `HAR 1.2`، `CSV` و `JSON`.
+- **مرکز دانلود و آپدیت باینری‌ها**: مشاهده وضعیت نصب، نسخه واقعی، حجم فایل، بررسی آپدیت گیت‌هاب و نصب هسته‌ها، ابزارهای جانبی و SlipNet در یک تب واحد.
+- **کلید سراسری `HTTPS Unlock` و ارتقای رابط کاربری**: سوئیچ ضدسانسور HTTPS در سایدبار، هدر پویای هر تب، ۳ منوی کشویی در تب سرورها، تب‌بندی صفحه آزمایشگاه، دکمه تست واقعی سرعت (`~512 KB`)، انتقال تست Psiphon زیر `ProcessSupervisor` و مودال حرفه‌ای تاریخچه تغییرات.
 
 ## تغییرات کلیدی نسخه ۳.۳
 
@@ -347,7 +355,7 @@ npm test
 
 </div>
 
-آخرین اجرای تأییدشده: **۱۱۳ تست — ۱۱۱ موفق، ۰ شکست، ۲ ردشده (Skipped)** شامل تست‌های پارسر، تولید پیکربندی ۵ هسته، مقاوم‌سازی DNS بوت‌استرپ، تحلیل‌گر تداخل قوانین، پروفایل اختصاصی هر سایت، بنچمارک ۵ هسته، همگام‌سازی ابری رمزنگاری‌شده، PattNG، NapsternetV، بررسی ۴۰۳ گوگل، هوشمندی ACE، تشخیص اختلال، صندوقچه رمزنگاری‌شده، احراز هویت Tor و تست‌های یکپارچه HTTP.
+آخرین اجرای تأییدشده: **۱۵۱ تست — ۱۵۱ موفق، ۰ شکست، ۰ ردشده (Skipped)** شامل تست‌های پارسر، تولید پیکربندی ۵ هسته، مقاوم‌سازی DNS بوت‌استرپ، تحلیل‌گر تداخل قوانین، پروفایل اختصاصی هر سایت، بنچمارک ۵ هسته، همگام‌سازی ابری رمزنگاری‌شده، SlipNet و رانرهای تحت ناظر، زنجیره‌سازی خودکار (detour)، بکاپ و بازگردانی SHA-256 باینری‌ها، غنی‌سازی و قوانین سریع پایش ترافیک، PattNG، NapsternetV، بررسی ۴۰۳ گوگل، هوشمندی ACE، تشخیص اختلال، صندوقچه رمزنگاری‌شده، احراز هویت Tor و تست‌های یکپارچه HTTP.
 
 ---
 

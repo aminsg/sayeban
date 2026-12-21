@@ -7,6 +7,7 @@ const { defaultMode, capabilities } = require('./platform');
 const { nodeKey } = require('./analyzer');
 const secure = require('./secure');
 const { redactSecrets } = require('./security/secret-vault');
+const { DEFAULT_FREE_FEED_SCHEDULE, DEFAULT_WATCHDOG, DEFAULT_DATA_QUOTA, DEFAULT_GLOBAL_HOTKEYS, recordHourlyPerf } = require('./v35-suite');
 
 const DEFAULT_TEST_URL = 'https://cp.cloudflare.com/generate_204';
 const DEFAULT_SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=';
@@ -37,6 +38,7 @@ function defaultState() {
     guestUsers: [],
     canaryTimeline: [],
     operatorSla: {},
+    hourlyPerf: {},
     settings: {
       mode: defaultMode(),
       coreType: 'sing-box',
@@ -58,6 +60,14 @@ function defaultState() {
       remoteDns: '1.1.1.1',
       bootstrapDns: '1.1.1.1',
       siteProfiles: [],
+      customFreeFeeds: [],
+      freeFeedSchedule: { ...DEFAULT_FREE_FEED_SCHEDULE },
+      watchdog: { ...DEFAULT_WATCHDOG },
+      dataQuota: { ...DEFAULT_DATA_QUOTA },
+      globalHotkeys: {
+        enabled: DEFAULT_GLOBAL_HOTKEYS.enabled,
+        shortcuts: { ...DEFAULT_GLOBAL_HOTKEYS.shortcuts },
+      },
       language: 'fa',
       ipv6: true,
       tunStack: 'mixed',
@@ -351,7 +361,8 @@ class Store {
     const out = JSON.parse(JSON.stringify(this.state));
     if (out.settings) out.settings.authPass = '';
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), 'utf8');
+    const isLarge = Array.isArray(out.nodes) && out.nodes.length > 500;
+    fs.writeFileSync(tmp, isLarge ? JSON.stringify(out) : JSON.stringify(out, null, 2), 'utf8');
     fs.renameSync(tmp, this.file);
   }
 
@@ -415,9 +426,51 @@ class Store {
     const set = new Set(ids);
     const before = this.state.nodes.length;
     this.state.nodes = this.state.nodes.filter((n) => !set.has(n.id));
-    for (const id of set) delete this.state.results[id];
+    for (const id of set) {
+      delete this.state.results[id];
+      if (this.state.hourlyPerf) delete this.state.hourlyPerf[id];
+    }
     if (set.has(this.state.selected)) this.state.selected = 'auto';
     return before - this.state.nodes.length;
+  }
+
+  removeNodesByFilter({ scope = '', subscriptionId = '', tag = '' } = {}) {
+    const nodes = this.state.nodes || [];
+    const results = this.state.results || {};
+    const toRemove = new Set();
+    if (scope === 'all') {
+      for (const n of nodes) toRemove.add(n.id);
+    } else if (scope === 'subscription' && subscriptionId) {
+      for (const n of nodes) {
+        if (n.subscriptionId === subscriptionId) toRemove.add(n.id);
+      }
+    } else if (scope === 'tag' && tag) {
+      const tLow = String(tag).toLowerCase();
+      for (const n of nodes) {
+        if (Array.isArray(n.tags) && n.tags.some((t) => String(t).toLowerCase() === tLow)) toRemove.add(n.id);
+      }
+    } else if (scope === 'dead') {
+      for (const n of nodes) {
+        if (n.pinned) continue;
+        const r = results[n.id];
+        if (!r) continue;
+        const failedTcp = r.tcp === null && r.tcpAt != null;
+        const failedReal = r.ok === false && r.checkedAt != null;
+        if (failedTcp || failedReal) toRemove.add(n.id);
+      }
+    } else if (scope === 'duplicates') {
+      const seen = new Set();
+      for (const n of nodes) {
+        const k = n.key || nodeKey(n);
+        if (seen.has(k)) {
+          if (!n.pinned) toRemove.add(n.id);
+        } else {
+          seen.add(k);
+        }
+      }
+    }
+    if (!toRemove.size) return 0;
+    return this.removeNodes(toRemove);
   }
 
   getResult(nodeId) {
@@ -429,8 +482,10 @@ class Store {
 
   addHistorySample(nodeId, sample) {
     const r = this.getResult(nodeId);
-    r.history.push({ t: Date.now(), ...sample });
+    const now = Date.now();
+    r.history.push({ t: now, ...sample });
     if (r.history.length > PERF_HISTORY_LIMIT) r.history = r.history.slice(-PERF_HISTORY_LIMIT);
+    recordHourlyPerf(this.state, nodeId, sample, now);
   }
 
   addEvent(type, message, extra = {}) {

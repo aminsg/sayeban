@@ -285,7 +285,7 @@ test('Sayeban 3.0 HTTP API: ACE, capabilities, strategies, reset, youtube preset
   try {
     const ver = await call('GET', '/api/version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.json.version, '3.3.0');
+    assert.equal(ver.json.version, '3.5.0');
 
     const caps = await call('GET', '/api/v3/capabilities');
     assert.equal(caps.status, 200);

@@ -27,28 +27,46 @@ const {
 
 const PUBLIC_FREE_FEEDS = [
   {
+    id: 'barry-far-all',
+    provider: 'barry-far',
+    nameFa: 'استخر کامل V2Ray (Barry-Far / V2ray-config)',
+    nameEn: 'Full V2Ray Pool (Barry-Far / V2ray-config)',
+    repoUrl: 'https://github.com/barry-far/V2ray-config',
+    url: 'https://raw.githubusercontent.com/barry-far/V2ray-config/main/All_Configs_Sub.txt',
+    mirrors: [
+      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-config@main/All_Configs_Sub.txt',
+      'https://fastly.jsdelivr.net/gh/barry-far/V2ray-config@main/All_Configs_Sub.txt',
+    ],
+  },
+  {
     id: 'barry-far-sub1',
+    provider: 'barry-far',
     nameFa: 'استخر عمومی V2Ray (Barry-Far Sub1)',
     nameEn: 'Public V2Ray Pool (Barry-Far Sub1)',
-    url: 'https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Sub1.txt',
+    repoUrl: 'https://github.com/barry-far/V2ray-config',
+    url: 'https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt',
     mirrors: [
-      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Sub1.txt',
-      'https://fastly.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Sub1.txt',
+      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-config@main/Sub1.txt',
+      'https://fastly.jsdelivr.net/gh/barry-far/V2ray-config@main/Sub1.txt',
     ],
   },
   {
     id: 'barry-far-splitted',
+    provider: 'barry-far',
     nameFa: 'سرورهای VLESS عمومی (Barry-Far)',
     nameEn: 'Public VLESS Pool (Barry-Far)',
-    url: 'https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/Splitted-By-Protocol/vless.txt',
+    repoUrl: 'https://github.com/barry-far/V2ray-config',
+    url: 'https://raw.githubusercontent.com/barry-far/V2ray-config/main/Splitted-By-Protocol/vless.txt',
     mirrors: [
-      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-Configs@main/Splitted-By-Protocol/vless.txt',
+      'https://cdn.jsdelivr.net/gh/barry-far/V2ray-config@main/Splitted-By-Protocol/vless.txt',
     ],
   },
   {
     id: 'ebrasha',
+    provider: 'ebrasha',
     nameFa: 'سرورهای رایگان تست‌شده (Ebrasha)',
     nameEn: 'Tested Free Nodes (Ebrasha)',
+    repoUrl: 'https://github.com/ebrasha/free-v2ray-public-list',
     url: 'https://raw.githubusercontent.com/ebrasha/free-v2ray-public-list/main/all_extracted_configs.txt',
     mirrors: [
       'https://cdn.jsdelivr.net/gh/ebrasha/free-v2ray-public-list@main/all_extracted_configs.txt',
@@ -56,8 +74,10 @@ const PUBLIC_FREE_FEEDS = [
   },
   {
     id: 'epodonios',
+    provider: 'epodonios',
     nameFa: 'استخر ضدسانسور عمومی (Epodonios)',
     nameEn: 'Anti-Censorship Pool (Epodonios)',
+    repoUrl: 'https://github.com/Epodonios/v2ray-configs',
     url: 'https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt',
     mirrors: [
       'https://cdn.jsdelivr.net/gh/Epodonios/v2ray-configs@main/All_Configs_Sub.txt',
@@ -65,8 +85,10 @@ const PUBLIC_FREE_FEEDS = [
   },
   {
     id: 'mahdibland',
+    provider: 'mahdibland',
     nameFa: 'تجمیع سرورهای آزاد (Mahdibland)',
     nameEn: 'Aggregated Free Pool (Mahdibland)',
+    repoUrl: 'https://github.com/mahdibland/V2RayAggregator',
     url: 'https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity',
     mirrors: [
       'https://cdn.jsdelivr.net/gh/mahdibland/V2RayAggregator@master/Eternity',
@@ -74,8 +96,10 @@ const PUBLIC_FREE_FEEDS = [
   },
   {
     id: 'yebekhe',
+    provider: 'yebekhe',
     nameFa: 'مخزن ضدسانسور عمومی (Yebekhe)',
     nameEn: 'Anti-Censorship Public Feed (Yebekhe)',
+    repoUrl: 'https://github.com/yebekhe/TVC',
     url: 'https://raw.githubusercontent.com/yebekhe/TVC/main/subscriptions/xray/normal/mix',
     mirrors: [
       'https://cdn.jsdelivr.net/gh/yebekhe/TVC@main/subscriptions/xray/normal/mix',
@@ -1151,11 +1175,13 @@ function probeHttp204ViaSocks5(socksPort, host = 'cp.cloudflare.com', port = 80,
   });
 }
 
-async function testSinglePsiphonCountry({ psiphonBin, dataDir, code, timeoutMs = 18000 }) {
+async function testSinglePsiphonCountry({ psiphonBin, dataDir, code, timeoutMs = 18000, supervisor = null }) {
   const socksPort = await findFreeLocalPort();
   const tmpDir = fs.mkdtempSync(path.join(dataDir || require('os').tmpdir(), `psi-test-${code || 'auto'}-`));
   const cfgPath = path.join(tmpDir, 'psiphon.config');
+  const supId = `psiphon-probe:${code || 'auto'}:${Date.now()}`;
   let child = null;
+  let supervised = false;
   try {
     fs.writeFileSync(cfgPath, JSON.stringify({
       ClientPlatform: 'Linux_Sayeban',
@@ -1171,6 +1197,10 @@ async function testSinglePsiphonCountry({ psiphonBin, dataDir, code, timeoutMs =
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (supervisor && typeof supervisor.attachExternal === 'function') {
+      supervisor.attachExternal(supId, child, { group: 'psiphon-probe', engineId: 'psiphon', binaryPath: psiphonBin });
+      supervised = true;
+    }
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -1183,7 +1213,9 @@ async function testSinglePsiphonCountry({ psiphonBin, dataDir, code, timeoutMs =
   } catch {
     return { ok: false, ms: null, realTunnel: true };
   } finally {
-    if (child && child.exitCode === null) {
+    if (supervised && supervisor) {
+      try { await supervisor.stop(supId, 1200); } catch {}
+    } else if (child && child.exitCode === null) {
       try { child.kill('SIGTERM'); } catch {}
     }
     setTimeout(() => {
@@ -1199,6 +1231,7 @@ async function recommendPsiphonCountries({
   psiphonBin = null,
   dataDir = null,
   codes = null,
+  supervisor = null,
 } = {}) {
   const allCandidates = PSIPHON_COUNTRIES.filter((c) => c.code);
   const selectedCodes = Array.isArray(codes) && codes.length
@@ -1215,6 +1248,7 @@ async function recommendPsiphonCountries({
         dataDir,
         code: c.code,
         timeoutMs: Math.max(8000, Math.min(25000, Number(timeoutMs) || 18000)),
+        supervisor,
       });
       results.push({
         code: c.code,

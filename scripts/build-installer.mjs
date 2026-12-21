@@ -18,17 +18,20 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const version = String(pkg.version || '2.0.0');
-const platform = process.argv[2] || process.platform;
-const arch = process.argv[3] || 'x64';
+const rawArgs = process.argv.slice(2).filter((a) => a !== '--lite');
+const cliLite = process.argv.includes('--lite');
+const platform = rawArgs[0] || process.platform;
+const arch = rawArgs[1] || 'x64';
 const platformKey = `${platform}-${arch}`;
 
 const distApp = path.join(root, 'dist', `Sayeban-${platformKey}`);
 const releaseRoot = path.join(root, 'release');
 const stageDir = path.join(releaseRoot, `Sayeban-v${version}-${platformKey}`);
 
-if (!fs.existsSync(distApp)) {
-  console.log(`Packaging Electron app first for ${platformKey}...`);
-  execFileSync(process.execPath, [path.join(root, 'scripts', 'package.mjs'), platform, arch], {
+if (!fs.existsSync(distApp) || cliLite) {
+  console.log(`Packaging Electron app first for ${platformKey}${cliLite ? ' (lite)' : ''}...`);
+  const pkgArgs = [path.join(root, 'scripts', 'package.mjs'), platform, arch, ...(cliLite ? ['--lite'] : [])];
+  execFileSync(process.execPath, pkgArgs, {
     cwd: root,
     stdio: 'inherit',
   });

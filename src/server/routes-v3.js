@@ -43,6 +43,36 @@ const {
   openSayebanPack,
 } = require('../v33-suite');
 const { analyzeConfigCompatibility, annotateNodeCoreMeta } = require('../intelligence/core-compatibility');
+const {
+  SLIPNET_PROTOCOLS,
+  scanDnsResolvers,
+  parseSlipnetUri,
+  exportSlipnetUri,
+  runComprehensiveRescueTest,
+  filterTrafficFlows,
+  enrichTrafficFlows,
+  exportFlowsAsCsv,
+  exportFlowsAsHar,
+  exportFlowsAsPcap,
+  applyHttpsUnlockSettings,
+} = require('../v34-suite');
+const { listBinariesStatus, runVerifiedBinaryInstall, installGeoDatabase, rollbackBinary } = require('../binary-hub');
+const { PUBLIC_FREE_FEEDS, harvestFreeConfigs } = require('../free-access');
+const { validateExternalUrl } = require('../security/url-validator');
+const {
+  DEFAULT_FREE_FEED_SCHEDULE,
+  DEFAULT_WATCHDOG,
+  DEFAULT_DATA_QUOTA,
+  getDataQuotaStatus,
+  updateDataQuotaCounters,
+  DEFAULT_GLOBAL_HOTKEYS,
+  normalizeGlobalHotkeys,
+  SystemNicMonitor,
+  buildHourlyComparison,
+  applyTopNKeepFilter,
+  exportFullProfileBundle,
+  importFullProfileBundle,
+} = require('../v35-suite');
 
 /**
  * Modular HTTP route handler for Sayeban 3.0 features & Settings Reset.
@@ -70,7 +100,13 @@ function createV3Router({
   restartIfRunning,
   publicState,
   pushNotification,
+  installers = {},
+  slipnetRunners = null,
+  nicMonitor = null,
+  runFreeFeedMaintenance = null,
+  runWatchdogCheck = null,
 }) {
+  const localNicMonitor = nicMonitor || new SystemNicMonitor();
   return async function handleV3(req, res, url, segments) {
     const method = req.method;
     const resource = segments[1];
@@ -635,6 +671,783 @@ function createV3Router({
         }
       } catch (err) {
         return httpError(res, 400, err.message);
+      }
+    }
+
+    // ---------- v3.4 Comprehensive Rescue Test ("تست همه جانبه") ----------
+    if (sub === 'rescue-test' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      const nodeId = String(body.nodeId || st.selected || '').trim();
+      const node = (st.nodes || []).find((n) => n.id === nodeId) || (st.nodes || [])[0];
+      if (!node) return httpError(res, 404, 'سروری برای تست همه‌جانبه انتخاب نشده است.');
+      const capsList = capabilities ? capabilities.listCapabilities() : [];
+      const installedCores = {};
+      capsList.forEach((c) => { installedCores[c.id] = Boolean(c.installed); });
+      const cleanPool = st.cleanIpPool && Array.isArray(st.cleanIpPool.cloudflare)
+        ? st.cleanIpPool.cloudflare.map((x) => (typeof x === 'string' ? x : x && x.ip)).filter(Boolean)
+        : [];
+      try {
+        const report = await runComprehensiveRescueTest(node, {
+          installedCores,
+          preferredCore: (st.settings && st.settings.coreType) || 'sing-box',
+          hasWarp: Boolean(st.settings && st.settings.warp && st.settings.warp.enabled && st.settings.warp.privateKey),
+          hasTor: Boolean(tor && tor.status === 'running'),
+          hasPsiphon: Boolean(sidecars && sidecars.statusInfo && sidecars.statusInfo().psiphon && sidecars.statusInfo().psiphon.status === 'running'),
+          cleanIpCandidates: Array.isArray(body.cleanIpCandidates) && body.cleanIpCandidates.length ? body.cleanIpCandidates : cleanPool,
+        });
+        if (blackBox) {
+          blackBox.record('rescue_test', {
+            severity: report.verdict === 'direct_ok' ? 'info' : 'warning',
+            summaryFa: `تست همه‌جانبه ${node.name}: ${report.verdict}`,
+          });
+        }
+        return sendJson(res, 200, report);
+      } catch (err) {
+        return httpError(res, 400, err.message);
+      }
+    }
+
+    // ---------- v3.4+ Auto-Chain Builder (Real detour outbound across sing-box/Xray/Mihomo) ----------
+    if (sub === 'auto-chain' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      const nodeId = String(body.nodeId || st.selected || '').trim();
+      const detour = String(body.detour ?? '').trim();
+      const node = (st.nodes || []).find((n) => n.id === nodeId);
+      if (!node) return httpError(res, 404, 'سرور مقصد برای زنجیره‌سازی پیدا نشد.');
+      const specialDetours = new Set(['warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp']);
+      if (detour && detour !== nodeId && !specialDetours.has(detour)) {
+        const relayNode = (st.nodes || []).find((n) => n.id === detour);
+        if (!relayNode) return httpError(res, 400, 'سرور یا رله واسط انتخاب‌شده معتبر نیست.');
+        if (relayNode.detourNodeId === nodeId) {
+          return httpError(res, 400, 'حلقه زنجیره‌سازی (A → B → A) مجاز نیست.');
+        }
+      }
+      if (detour === nodeId) {
+        return httpError(res, 400, 'یک سرور نمی‌تواند روی خودش زنجیره شود.');
+      }
+
+      let cycleCleared = false;
+      store.update((s) => {
+        const target = (s.nodes || []).find((n) => n.id === nodeId);
+        if (!target) return;
+        target.detourNodeId = detour;
+        if (detour === 'warp' || detour === 'warp2') {
+          if (s.settings && s.settings.warp && s.settings.warp.detourNodeId === nodeId) {
+            s.settings.warp.detourNodeId = '';
+            cycleCleared = true;
+          }
+          if (s.settings && s.settings.warp && s.settings.warp.privateKey) {
+            s.settings.warp.enabled = true;
+          }
+        }
+        if (body.select !== false) s.selected = nodeId;
+      });
+      store.save();
+      if (blackBox) {
+        blackBox.record('auto_chain_updated', {
+          severity: 'info',
+          summaryFa: detour ? `زنجیره‌سازی خودکار فعال شد: ${node.name} ← ${detour}` : `زنجیره‌سازی سرور ${node.name} برداشته شد.`,
+        });
+      }
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, {
+        ok: true,
+        nodeId,
+        detour,
+        cycleCleared,
+        chainPreview: detour ? `${node.name} → ${detour.toUpperCase()}` : `${node.name} (مستقیم)`,
+        supportedCores: ['sing-box', 'xray', 'mihomo'],
+        warning,
+        state: publicState(),
+      });
+    }
+
+    // ---------- v3.4 SlipNet Protocols, URI Import/Export & Built-in DNS Scanner ----------
+    if (sub === 'slipnet') {
+      if (sub2 === 'catalog' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, protocols: SLIPNET_PROTOCOLS });
+      }
+      if (sub2 === 'import' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const parsed = parseSlipnetUri(body.uri || body.content || '');
+          if (body.save) {
+            const added = store.addNodes([parsed.node], {});
+            if (added[0] && parsed.node.slipnet) added[0].slipnet = parsed.node.slipnet;
+            if (added[0] && parsed.node.slipnetProtocol) added[0].slipnetProtocol = parsed.node.slipnetProtocol;
+            store.save();
+            const warning = await restartIfRunning();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, added: added.length, node: added[0], warning, state: publicState() });
+          }
+          return sendJson(res, 200, parsed);
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 === 'export' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const node = body.nodeId ? store.findNode(body.nodeId) : body.node;
+        if (!node) return httpError(res, 404, 'سرور پیدا نشد.');
+        try {
+          const uri = exportSlipnetUri(node);
+          return sendJson(res, 200, { ok: true, uri });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 === 'dns-scan' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        try {
+          const resolvers = Array.isArray(body.resolvers) && body.resolvers.length
+            ? body.resolvers
+            : (typeof body.resolvers === 'string' && body.resolvers.trim()
+              ? body.resolvers.split(/[\s,;]+/).filter(Boolean)
+              : null);
+          const scan = await scanDnsResolvers({
+            resolvers,
+            domain: String(body.domain || 'cloudflare.com').trim(),
+            timeoutMs: Math.max(500, Math.min(5000, Number(body.timeoutMs) || 1800)),
+            port: Number(body.port) || 53,
+          });
+          return sendJson(res, 200, scan);
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 === 'runners' && !rest[2] && method === 'GET') {
+        if (!slipnetRunners) return sendJson(res, 200, { ok: true, runners: {} });
+        return sendJson(res, 200, { ok: true, runners: slipnetRunners.statusInfo() });
+      }
+      if (sub2 === 'runners' && rest[2] && rest[3] === 'start' && method === 'POST') {
+        if (!slipnetRunners) return httpError(res, 503, 'مدیر رانرهای SlipNet فعال نیست.');
+        const body = await readBody(req).catch(() => ({}));
+        const kind = String(rest[2]).trim().toLowerCase();
+        try {
+          const info = await slipnetRunners.start(kind, body);
+          let wiredNodeId = null;
+          if (body.autoWire !== false && info.socksPort) {
+            wiredNodeId = `slipnet-local-${kind}`;
+            store.update((s) => {
+              const existingIdx = (s.nodes || []).findIndex((n) => n && n.id === wiredNodeId);
+              const nodeObj = {
+                id: wiredNodeId,
+                name: `SlipNet ${info.label} (Local)`,
+                protocol: 'socks',
+                host: '127.0.0.1',
+                port: Number(info.socksPort),
+                raw: `socks://127.0.0.1:${Number(info.socksPort)}#${encodeURIComponent(`SlipNet ${info.label}`)}`,
+                outbound: { type: 'socks', server: '127.0.0.1', server_port: Number(info.socksPort) },
+                key: `socks:127.0.0.1:${Number(info.socksPort)}:slipnet-${kind}`,
+                subscriptionId: null,
+                favorite: false,
+                pinned: false,
+                tags: ['slipnet', 'local-runner', kind],
+                note: 'ساخته‌شده به‌صورت خودکار توسط رانر زنده SlipNet',
+                quarantine: false,
+                detourNodeId: '',
+                fragment: null,
+                mux: null,
+                spa: null,
+                createdAt: Date.now(),
+              };
+              if (existingIdx >= 0) s.nodes[existingIdx] = { ...s.nodes[existingIdx], ...nodeObj };
+              else s.nodes.unshift(nodeObj);
+              if (body.selectWired) s.selected = wiredNodeId;
+            });
+            broadcastState();
+          }
+          if (blackBox) blackBox.record('slipnet_runner_started', { severity: 'info', summaryFa: `رانر SlipNet ${kind} روی پورت ${info.socksPort} اجرا شد.` });
+          return sendJson(res, 200, { ok: true, runner: info, wiredNodeId, runners: slipnetRunners.statusInfo(), state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 === 'runners' && rest[2] && rest[3] === 'stop' && method === 'POST') {
+        if (!slipnetRunners) return httpError(res, 503, 'مدیر رانرهای SlipNet فعال نیست.');
+        const kind = String(rest[2]).trim().toLowerCase();
+        try {
+          const info = await slipnetRunners.stop(kind);
+          const wiredNodeId = `slipnet-local-${kind}`;
+          const hadWired = Boolean(store.findNode(wiredNodeId));
+          if (hadWired) {
+            store.removeNode(wiredNodeId);
+            store.save();
+            broadcastState();
+          }
+          return sendJson(res, 200, { ok: true, runner: info, removedWired: hadWired, runners: slipnetRunners.statusInfo(), state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+    }
+
+    // ---------- v3.4 Global HTTPS Anti-DPI Unlock Switch ----------
+    if (sub === 'https-unlock' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      let updated;
+      store.update((s) => {
+        updated = applyHttpsUnlockSettings(s.settings, {
+          enabled: body.enabled,
+          preset: body.preset || (s.settings.httpsUnlock && s.settings.httpsUnlock.preset) || 'balanced',
+        });
+      });
+      if (blackBox) {
+        blackBox.record('https_unlock_toggled', {
+          severity: 'info',
+          summaryFa: updated.enabled ? `بازکردن ترافیک HTTPS فعال شد (${updated.preset}).` : 'بازکردن ترافیک HTTPS غیرفعال شد.',
+        });
+      }
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, httpsUnlock: updated, warning, state: publicState() });
+    }
+
+    // ---------- v3.4 Traffic Flow Monitor & Wireshark-style Export ----------
+    if (sub === 'traffic') {
+      const getAllFlows = () => {
+        const active = engine && typeof engine.activeList === 'function' ? engine.activeList() : [];
+        const hist = engine && Array.isArray(engine.history) ? engine.history : [];
+        return [...active, ...hist];
+      };
+      const readFilters = (sp) => ({
+        ip: sp.get('ip') || '',
+        domain: sp.get('domain') || '',
+        app: sp.get('app') || '',
+        proto: sp.get('proto') || '',
+        route: sp.get('route') || '',
+        status: sp.get('status') || '',
+        q: sp.get('q') || '',
+      });
+      if (sub2 === 'flows' && method === 'GET') {
+        const limit = Math.max(10, Math.min(1000, Number(url.searchParams.get('limit')) || 250));
+        const all = getAllFlows();
+        const filtered = filterTrafficFlows(all, readFilters(url.searchParams));
+        const enriched = await enrichTrafficFlows(filtered.slice(0, limit), { maxLookups: 10 });
+        const apps = Array.from(new Set(all.map((f) => f && (f.app || f.process)).filter(Boolean))).sort();
+        return sendJson(res, 200, {
+          ok: true,
+          total: all.length,
+          matched: filtered.length,
+          apps,
+          items: enriched,
+        });
+      }
+      if (sub2 === 'quick-rule' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const targetType = body.targetType === 'app' ? 'app' : 'domain';
+        const action = ['proxy', 'direct', 'block'].includes(body.action) ? body.action : 'proxy';
+        const rawVal = String(body.value || '').trim();
+        if (!rawVal) return httpError(res, 400, 'دامنه یا نام برنامه وارد نشده است.');
+
+        let savedValue = rawVal;
+        store.update((s) => {
+          if (!s.settings) s.settings = {};
+          if (!s.rules) s.rules = {};
+          if (targetType === 'domain') {
+            const dom = normalizeDomain(rawVal);
+            if (!dom) throw new Error('دامنه معتبر نیست.');
+            savedValue = dom;
+            const profiles = Array.isArray(s.settings.siteProfiles) ? s.settings.siteProfiles : [];
+            const next = profiles.filter((p) => normalizeDomain(p && p.domain) !== dom);
+            next.unshift({ domain: dom, action, dns: '' });
+            s.settings.siteProfiles = next.slice(0, 200);
+          } else {
+            const proc = rawVal.slice(0, 120);
+            savedValue = proc;
+            const appRules = Array.isArray(s.rules.appRules) ? s.rules.appRules : [];
+            const next = appRules.filter((r) => String((r && (r.process || r.app)) || '').toLowerCase() !== proc.toLowerCase());
+            next.unshift({ process: proc, action });
+            s.rules.appRules = next.slice(0, 200);
+          }
+        });
+        store.save();
+        if (blackBox) {
+          blackBox.record('traffic_quick_rule', {
+            severity: 'info',
+            summaryFa: `قانون سریع ${targetType === 'app' ? 'برنامه' : 'دامنه'} «${savedValue}» ← ${action}`,
+          });
+        }
+        let killed = 0;
+        if ((action === 'block' || action === 'direct') && engine && typeof engine.closeConnectionsMatching === 'function') {
+          try {
+            const kr = await engine.closeConnectionsMatching(targetType === 'app' ? { app: savedValue } : { host: savedValue });
+            killed = kr.closed || 0;
+          } catch {}
+        }
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, targetType, value: savedValue, action, killed, warning });
+      }
+      if (sub2 === 'kill' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        if (!engine) return httpError(res, 503, 'موتور فعال نیست.');
+        try {
+          if (body.id && typeof engine.closeConnection === 'function') {
+            const out = await engine.closeConnection(body.id);
+            return sendJson(res, 200, { ok: true, ...out });
+          }
+          if ((body.host || body.app) && typeof engine.closeConnectionsMatching === 'function') {
+            const out = await engine.closeConnectionsMatching({ host: body.host, app: body.app });
+            return sendJson(res, 200, { ok: true, ...out });
+          }
+          return httpError(res, 400, 'شناسه اتصال یا نام دامنه/برنامه مشخص نشده است.');
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 === 'export' && method === 'GET') {
+        const format = String(url.searchParams.get('format') || 'json').toLowerCase();
+        const filtered = filterTrafficFlows(getAllFlows(), readFilters(url.searchParams));
+        const enriched = await enrichTrafficFlows(filtered.slice(0, 1000), { maxLookups: 20 });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        res.setHeader('Cache-Control', 'no-store');
+        if (format === 'pcap') {
+          const buf = exportFlowsAsPcap(enriched);
+          res.writeHead(200, {
+            'Content-Type': 'application/vnd.tcpdump.pcap',
+            'Content-Disposition': `attachment; filename="sayeban-flows-${stamp}.pcap"`,
+            'Content-Length': buf.length,
+          });
+          res.end(buf);
+          return true;
+        }
+        if (format === 'har') {
+          const text = exportFlowsAsHar(enriched);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="sayeban-flows-${stamp}.har"`,
+          });
+          res.end(text);
+          return true;
+        }
+        if (format === 'csv') {
+          const text = exportFlowsAsCsv(enriched);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="sayeban-flows-${stamp}.csv"`,
+          });
+          res.end(text);
+          return true;
+        }
+        const text = JSON.stringify({ exportedAt: new Date().toISOString(), count: enriched.length, flows: enriched }, null, 2);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="sayeban-flows-${stamp}.json"`,
+        });
+        res.end(text);
+        return true;
+      }
+      if (sub2 === 'clear' && method === 'POST') {
+        if (engine && typeof engine.clearHistory === 'function') engine.clearHistory();
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
+    // ---------- v3.4 Unified Binary Download & Update Hub ----------
+    if (sub === 'binaries') {
+      if (!sub2 && method === 'GET') {
+        const checkUpdates = url.searchParams.get('checkUpdates') === '1' || url.searchParams.get('checkUpdates') === 'true';
+        const report = await listBinariesStatus({ checkUpdates, resourcesDir: resourcesDir || '' });
+        return sendJson(res, 200, report);
+      }
+      if (sub2 && rest[2] === 'install' && method === 'POST') {
+        const binId = String(sub2).trim().toLowerCase();
+        const body = await readBody(req).catch(() => ({}));
+        const expectedSha256 = String(body.expectedSha256 || '').trim();
+        const proxyPort = engine && engine.status === 'running' ? engine.mixedPort : null;
+        try {
+          let installFn = null;
+          if (binId === 'sing-box' && installers.installEngine) installFn = () => installers.installEngine({ mode: 'pinned', proxyPort });
+          else if (binId === 'xray' && installers.installXray) installFn = () => installers.installXray({ proxyPort });
+          else if (binId === 'mihomo' && installers.installMihomo) installFn = () => installers.installMihomo({ proxyPort });
+          else if (binId === 'tor' && installers.installTor) installFn = () => installers.installTor({ proxyPort });
+          else if (['psiphon', 'dnstt', 'i2p', 'icmp', 'cloudflared', 'openvpn', 'hysteria', 'gost', 'slipstream', 'naive', 'amneziawg'].includes(binId) && installers.installSidecar) {
+            installFn = () => installers.installSidecar(binId, { proxyPort });
+          } else if (binId === 'geoip' || binId === 'geosite') {
+            installFn = () => installGeoDatabase(binId, { resourcesDir: resourcesDir || '', proxyPort });
+          }
+          if (installFn) {
+            const out = await runVerifiedBinaryInstall(binId, installFn, { resourcesDir: resourcesDir || '', expectedSha256 });
+            broadcastState();
+            return sendJson(res, 200, out);
+          }
+          return httpError(res, 404, `باینری '${binId}' برای نصب خودکار شناخته نشد.`);
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (sub2 && rest[2] === 'rollback' && method === 'POST') {
+        const binId = String(sub2).trim().toLowerCase();
+        try {
+          const out = rollbackBinary(binId, { resourcesDir: resourcesDir || '' });
+          broadcastState();
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+    }
+
+    // ---------- Multi-Source GitHub Free Config Feeds Manager ----------
+    if (sub === 'free-feeds') {
+      const getAllFeeds = () => {
+        const st = store.get();
+        const custom = Array.isArray(st.settings && st.settings.customFreeFeeds) ? st.settings.customFreeFeeds : [];
+        return [
+          ...PUBLIC_FREE_FEEDS.map((f) => ({ ...f, custom: false })),
+          ...custom.map((f) => ({ ...f, custom: true })),
+        ];
+      };
+      if (!sub2 && method === 'GET') {
+        const st = store.get();
+        const nodes = st.nodes || [];
+        const feeds = getAllFeeds().map((f) => {
+          const subId = f.provider === 'mahsang' ? 'mahsang-free' : `free-${f.provider || f.id}`;
+          const count = nodes.filter((n) => n && (n.subscriptionId === subId || (Array.isArray(n.tags) && n.tags.includes(f.id)))).length;
+          return { ...f, subscriptionId: subId, nodeCount: count };
+        });
+        return sendJson(res, 200, { ok: true, feeds });
+      }
+      if (sub2 === 'custom' && !rest[2] && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        let rawUrl = String(body.url || '').trim();
+        const name = String(body.name || '').trim().slice(0, 80);
+        if (!rawUrl) return httpError(res, 400, 'آدرس مخزن یا لینک خام اشتراک وارد نشده است.');
+        // Auto-convert GitHub blob URL to raw URL for user convenience
+        const ghBlob = rawUrl.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/i);
+        if (ghBlob) {
+          rawUrl = `https://raw.githubusercontent.com/${ghBlob[1]}/${ghBlob[2]}/${ghBlob[3]}/${ghBlob[4]}`;
+        }
+        const check = await validateExternalUrl(rawUrl, { skipDns: true });
+        if (!check.ok) return httpError(res, 400, check.error || 'آدرس منبع معتبر نیست.');
+        const id = `custom-${randomId(8)}`;
+        const entry = {
+          id,
+          provider: id,
+          nameFa: name || check.url.hostname,
+          nameEn: name || check.url.hostname,
+          url: rawUrl,
+          mirrors: [],
+          addedAt: Date.now(),
+        };
+        store.update((s) => {
+          const list = Array.isArray(s.settings.customFreeFeeds) ? [...s.settings.customFreeFeeds] : [];
+          list.push(entry);
+          s.settings.customFreeFeeds = list.slice(-50);
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true, feed: { ...entry, custom: true } });
+      }
+      if (sub2 === 'custom' && rest[2] && method === 'DELETE') {
+        const id = String(rest[2]).trim();
+        store.update((s) => {
+          const list = Array.isArray(s.settings.customFreeFeeds) ? s.settings.customFreeFeeds : [];
+          s.settings.customFreeFeeds = list.filter((f) => f && f.id !== id);
+        });
+        broadcastState();
+        return sendJson(res, 200, { ok: true });
+      }
+      if (sub2 === 'fetch' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const feedIds = Array.isArray(body.feedIds) ? body.feedIds.map(String) : [];
+        const all = getAllFeeds();
+        const selected = feedIds.length ? all.filter((f) => feedIds.includes(f.id)) : all.slice(0, 3);
+        if (!selected.length) return httpError(res, 400, 'هیچ منبع معتبری انتخاب نشده است.');
+        const limit = Math.max(1, Math.min(200, Number(body.limit) || 20));
+        const allowUnprobedFallback = body.allowUnprobedFallback !== false;
+        let totalAdded = 0;
+        const summary = [];
+        for (const f of selected) {
+          const subId = f.provider === 'mahsang' ? 'mahsang-free' : `free-${f.provider || f.id}`;
+          try {
+            const out = await harvestFreeConfigs(store, {
+              feeds: [f],
+              limit,
+              allowUnprobedFallback,
+              subscriptionId: subId,
+              tag: f.provider || f.id,
+            });
+            totalAdded += Number(out.added || 0);
+            store.update((s) => {
+              const cnt = (s.nodes || []).filter((n) => n.subscriptionId === subId).length;
+              if (cnt > 0 && !(s.subscriptions || []).some((subItem) => subItem.id === subId)) {
+                s.subscriptions.push({
+                  id: subId,
+                  name: f.provider === 'mahsang' ? 'MahsaNG رایگان' : (f.nameFa || f.provider || f.id),
+                  url: f.url,
+                  enabled: true,
+                  updatedAt: Date.now(),
+                  tags: ['free-feed', f.provider || f.id],
+                });
+              }
+            });
+            summary.push({ id: f.id, name: f.nameFa, ok: true, added: out.added || 0, fetched: out.fetched || 0 });
+          } catch (err) {
+            summary.push({ id: f.id, name: f.nameFa, ok: false, error: err.message });
+          }
+        }
+        store.save();
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, totalAdded, summary, warning, state: publicState() });
+      }
+      if (sub2 === 'remove-nodes' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const subId = String(body.subscriptionId || '').trim();
+        const tag = String(body.tag || '').trim();
+        if (!subId && !tag) return httpError(res, 400, 'شناسه منبع برای حذف مشخص نشده است.');
+        const removed = store.removeNodesByFilter({
+          scope: subId ? 'subscription' : 'tag',
+          subscriptionId: subId,
+          tag,
+        });
+        if (subId) {
+          store.update((s) => {
+            s.subscriptions = (s.subscriptions || []).filter((x) => x.id !== subId);
+          });
+        } else {
+          store.save();
+        }
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, removed, warning, state: publicState() });
+      }
+      if (sub2 === 'schedule' && !rest[2] && method === 'GET') {
+        const cur = { ...DEFAULT_FREE_FEED_SCHEDULE, ...((store.get().settings || {}).freeFeedSchedule || {}) };
+        return sendJson(res, 200, { ok: true, schedule: cur });
+      }
+      if (sub2 === 'schedule' && !rest[2] && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const cur = { ...DEFAULT_FREE_FEED_SCHEDULE, ...((store.get().settings || {}).freeFeedSchedule || {}) };
+        const next = {
+          ...cur,
+          enabled: body.enabled !== undefined ? Boolean(body.enabled) : cur.enabled,
+          intervalMin: body.intervalMin !== undefined ? Math.max(15, Math.min(10080, Number(body.intervalMin) || 360)) : cur.intervalMin,
+          feedIds: Array.isArray(body.feedIds) ? body.feedIds.map(String).slice(0, 20) : cur.feedIds,
+          limitPerFeed: body.limitPerFeed !== undefined ? Math.max(5, Math.min(200, Number(body.limitPerFeed) || 30)) : cur.limitPerFeed,
+          dedupe: body.dedupe !== undefined ? Boolean(body.dedupe) : cur.dedupe,
+          pruneDead: body.pruneDead !== undefined ? Boolean(body.pruneDead) : cur.pruneDead,
+          keepTopN: body.keepTopN !== undefined ? Math.max(0, Math.min(5000, Number(body.keepTopN) || 0)) : cur.keepTopN,
+        };
+        store.update((s) => { s.settings.freeFeedSchedule = next; });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, schedule: next });
+      }
+      if (sub2 === 'schedule' && rest[2] === 'run' && method === 'POST') {
+        if (typeof runFreeFeedMaintenance === 'function') {
+          const out = await runFreeFeedMaintenance(true);
+          return sendJson(res, 200, { ok: true, ...(out || {}), state: publicState() });
+        }
+        // Fallback inline maintenance if server didn't inject runner
+        const sched = { ...DEFAULT_FREE_FEED_SCHEDULE, ...((store.get().settings || {}).freeFeedSchedule || {}) };
+        const removedDup = sched.dedupe ? store.removeNodesByFilter({ scope: 'duplicates' }) : 0;
+        const removedDead = sched.pruneDead ? store.removeNodesByFilter({ scope: 'dead' }) : 0;
+        const removedTopN = sched.keepTopN > 0 ? applyTopNKeepFilter(store, sched.keepTopN) : 0;
+        const summary = { at: Date.now(), added: 0, removedDup, removedDead, removedTopN };
+        store.update((s) => { s.settings.freeFeedSchedule = { ...sched, lastRunAt: Date.now(), lastSummary: summary }; });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, summary, state: publicState() });
+      }
+    }
+
+    // Real OS Network Interface Card (NIC) live bandwidth monitor
+    if (resource === 'v3' && rest[0] === 'nic-stats' && method === 'GET') {
+      const adapter = url.searchParams.get('adapter') || 'auto';
+      try {
+        const snap = await localNicMonitor.sample(adapter);
+        let quotaStatus = getDataQuotaStatus(store.get());
+        if (snap.available && adapter === 'auto') {
+          const qRes = updateDataQuotaCounters(store.get(), { rxBytes: snap.rxBytes, txBytes: snap.txBytes });
+          quotaStatus = qRes.status;
+          if (qRes.shouldDisconnect && qRes.eventReason) {
+            if (typeof pushNotification === 'function') {
+              pushNotification({ kind: 'quota', title: 'هشدار سقف مصرف حجم', body: `${qRes.eventReason} — اتصال متوقف شد`, level: 'warn' });
+            }
+            if (engine && engine.status === 'running' && typeof engine.stop === 'function') {
+              engine.stop().catch(() => {});
+            }
+            store.addEvent('quota', `${qRes.eventReason} — قطع خودکار اتصال`, { ok: false });
+            store.save();
+            broadcastState();
+          } else if (qRes.shouldWarn && qRes.eventReason) {
+            if (typeof pushNotification === 'function') {
+              pushNotification({ kind: 'quota', title: 'هشدار سقف مصرف حجم', body: qRes.eventReason, level: 'warn' });
+            }
+            store.addEvent('quota', qRes.eventReason, { ok: false });
+            store.save();
+          }
+        }
+        return sendJson(res, 200, { ...snap, quota: quotaStatus });
+      } catch (err) {
+        return sendJson(res, 200, {
+          ok: true,
+          available: false,
+          source: 'unavailable',
+          adapter,
+          adapters: [],
+          rxBytes: 0,
+          txBytes: 0,
+          rxBps: 0,
+          txBps: 0,
+          error: err.message,
+          history: [],
+        });
+      }
+    }
+
+    // Auto-Healing Watchdog
+    if (resource === 'v3' && rest[0] === 'watchdog') {
+      const sub2 = rest[1] || '';
+      if (!sub2 && method === 'GET') {
+        const wd = { ...DEFAULT_WATCHDOG, ...((store.get().settings || {}).watchdog || {}) };
+        return sendJson(res, 200, { ok: true, watchdog: wd });
+      }
+      if (!sub2 && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const cur = { ...DEFAULT_WATCHDOG, ...((store.get().settings || {}).watchdog || {}) };
+        const next = {
+          ...cur,
+          enabled: body.enabled !== undefined ? Boolean(body.enabled) : cur.enabled,
+          intervalSec: body.intervalSec !== undefined ? Math.max(10, Math.min(600, Number(body.intervalSec) || 30)) : cur.intervalSec,
+          latencyThresholdMs: body.latencyThresholdMs !== undefined ? Math.max(250, Math.min(10000, Number(body.latencyThresholdMs) || 1800)) : cur.latencyThresholdMs,
+          failureThreshold: body.failureThreshold !== undefined ? Math.max(1, Math.min(10, Number(body.failureThreshold) || 2)) : cur.failureThreshold,
+          autoSwitch: body.autoSwitch !== undefined ? Boolean(body.autoSwitch) : cur.autoSwitch,
+        };
+        store.update((s) => { s.settings.watchdog = next; });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, watchdog: next });
+      }
+      if (sub2 === 'check' && method === 'POST') {
+        if (typeof runWatchdogCheck === 'function') {
+          const result = await runWatchdogCheck(true);
+          return sendJson(res, 200, { ok: true, result, watchdog: { ...DEFAULT_WATCHDOG, ...((store.get().settings || {}).watchdog || {}) } });
+        }
+        return sendJson(res, 200, { ok: true, result: { status: 'unavailable' }, watchdog: { ...DEFAULT_WATCHDOG, ...((store.get().settings || {}).watchdog || {}) } });
+      }
+    }
+
+    // Full Portable Encrypted Profile Bundle Export / Import
+    if (resource === 'v3' && rest[0] === 'profile-bundle') {
+      const sub2 = rest[1] || '';
+      if (sub2 === 'export' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const password = String(body.password || '');
+        const includeSecrets = Boolean(body.includeSecrets);
+        const bundle = exportFullProfileBundle(store.get(), password, { includeSecrets });
+        return sendJson(res, 200, { ok: true, bundle });
+      }
+      if (sub2 === 'import' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const password = String(body.password || '');
+        const merge = body.merge !== false;
+        const inspectOnly = Boolean(body.inspectOnly);
+        if (!body.bundle) return httpError(res, 400, 'فایل پروفایل ارسال نشده است.');
+        try {
+          const result = importFullProfileBundle(store, body.bundle, password, { merge, inspectOnly });
+          if (!inspectOnly) {
+            const warning = await restartIfRunning();
+            broadcastState();
+            return sendJson(res, 200, { ...result, warning, state: publicState() });
+          }
+          return sendJson(res, 200, result);
+        } catch (err) {
+          return httpError(res, 400, err.message || 'خطا در خواندن فایل پروفایل.');
+        }
+      }
+    }
+
+    // 24-Hour Node Speed & Stability History Comparison
+    if (resource === 'v3' && rest[0] === 'hourly-history' && method === 'GET') {
+      const rawIds = String(url.searchParams.get('nodeIds') || '').trim();
+      const nodeIds = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      const cmp = buildHourlyComparison(store.get(), nodeIds);
+      return sendJson(res, 200, cmp);
+    }
+
+    // Daily & Monthly Bandwidth Quota Rules
+    if (resource === 'v3' && rest[0] === 'data-quota') {
+      const sub2 = rest[1] || '';
+      if (!sub2 && method === 'GET') {
+        return sendJson(res, 200, { ok: true, quota: getDataQuotaStatus(store.get()) });
+      }
+      if (!sub2 && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const cur = { ...DEFAULT_DATA_QUOTA, ...((store.get().settings || {}).dataQuota || {}) };
+        const next = {
+          ...cur,
+          enabled: body.enabled !== undefined ? Boolean(body.enabled) : cur.enabled,
+          dailyLimitGb: body.dailyLimitGb !== undefined ? Math.max(0, Math.min(100000, Number(body.dailyLimitGb) || 0)) : cur.dailyLimitGb,
+          monthlyLimitGb: body.monthlyLimitGb !== undefined ? Math.max(0, Math.min(1000000, Number(body.monthlyLimitGb) || 0)) : cur.monthlyLimitGb,
+          warnPercent: body.warnPercent !== undefined ? Math.max(50, Math.min(99, Number(body.warnPercent) || 80)) : cur.warnPercent,
+          actionOnExceed: body.actionOnExceed === 'disconnect' ? 'disconnect' : (body.actionOnExceed === 'warn' ? 'warn' : cur.actionOnExceed),
+          warnedDay: false,
+          warnedMonth: false,
+          exceededDay: false,
+          exceededMonth: false,
+        };
+        store.update((s) => { s.settings.dataQuota = next; });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, quota: getDataQuotaStatus(store.get()) });
+      }
+      if (sub2 === 'reset' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const scope = ['day', 'month', 'both'].includes(body.scope) ? body.scope : 'both';
+        store.update((s) => {
+          const cur = { ...DEFAULT_DATA_QUOTA, ...((s.settings && s.settings.dataQuota) || {}) };
+          if (scope === 'day' || scope === 'both') {
+            cur.dailyBytes = 0;
+            cur.warnedDay = false;
+            cur.exceededDay = false;
+          }
+          if (scope === 'month' || scope === 'both') {
+            cur.monthlyBytes = 0;
+            cur.warnedMonth = false;
+            cur.exceededMonth = false;
+          }
+          s.settings.dataQuota = cur;
+        });
+        store.save();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, quota: getDataQuotaStatus(store.get()) });
+      }
+    }
+
+    // Global Hotkeys (Windows Electron globalShortcut + in-app fallback)
+    if (resource === 'v3' && rest[0] === 'hotkeys') {
+      if (method === 'GET') {
+        const cur = normalizeGlobalHotkeys((store.get().settings || {}).globalHotkeys || DEFAULT_GLOBAL_HOTKEYS, DEFAULT_GLOBAL_HOTKEYS);
+        return sendJson(res, 200, { ok: true, hotkeys: cur, defaults: DEFAULT_GLOBAL_HOTKEYS });
+      }
+      if (method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          if (body.reset) {
+            const resetCfg = {
+              enabled: DEFAULT_GLOBAL_HOTKEYS.enabled,
+              shortcuts: { ...DEFAULT_GLOBAL_HOTKEYS.shortcuts },
+            };
+            store.update((s) => { s.settings.globalHotkeys = resetCfg; });
+            store.save();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, hotkeys: resetCfg, defaults: DEFAULT_GLOBAL_HOTKEYS });
+          }
+          const cur = (store.get().settings || {}).globalHotkeys || DEFAULT_GLOBAL_HOTKEYS;
+          const next = normalizeGlobalHotkeys(body, cur);
+          store.update((s) => { s.settings.globalHotkeys = next; });
+          store.save();
+          broadcastState();
+          return sendJson(res, 200, { ok: true, hotkeys: next, defaults: DEFAULT_GLOBAL_HOTKEYS });
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
       }
     }
 

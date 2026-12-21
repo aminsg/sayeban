@@ -311,22 +311,33 @@ function buildJuicityConfigJson(node, { localPort = 10808 } = {}) {
 }
 
 function buildExtendedCoreDownloadSpec(coreId, platform = process.platform, arch = process.arch) {
-  const id = String(coreId || '').toLowerCase();
+  const raw = String(coreId || '').toLowerCase();
+  const id = raw === 'naive' ? 'naiveproxy' : raw;
   const ext = platform === 'win32' ? '.exe' : '';
+  const amzRepo = platform === 'win32' ? 'amnezia-vpn/amneziawg-windows-client' : 'amnezia-vpn/amneziawg-go';
   const specs = {
     amneziawg: {
       id: 'amneziawg',
-      repo: 'amnezia-vpn/amneziawg-go',
+      repo: amzRepo,
       binName: `amneziawg-go${ext}`,
-      releasesUrl: 'https://github.com/amnezia-vpn/amneziawg-go/releases/latest',
+      releasesUrl: `https://github.com/${amzRepo}/releases/latest`,
       assetHint: `${platform}-${arch}`,
-      isArchive: true,
+      isArchive: platform !== 'win32',
+      windowsInstallerOnly: platform === 'win32',
     },
     naiveproxy: {
       id: 'naiveproxy',
       repo: 'klzgrad/naiveproxy',
       binName: `naive${ext}`,
       releasesUrl: 'https://github.com/klzgrad/naiveproxy/releases/latest',
+      assetHint: `${platform}-${arch}`,
+      isArchive: true,
+    },
+    slipstream: {
+      id: 'slipstream',
+      repo: 'Mygod/slipstream-rust',
+      binName: `slipstream-client${ext}`,
+      releasesUrl: 'https://github.com/Mygod/slipstream-rust/releases/latest',
       assetHint: `${platform}-${arch}`,
       isArchive: true,
     },
@@ -356,12 +367,16 @@ function probeExtendedCoreInstalled(coreId, resourcesDirPath, platform = process
   const names = {
     amneziawg: `amneziawg-go${ext}`,
     naiveproxy: `naive${ext}`,
+    naive: `naive${ext}`,
+    slipstream: `slipstream-client${ext}`,
     wireproxy: `wireproxy${ext}`,
     juicity: `juicity-client${ext}`,
   };
   const fname = names[coreId];
   if (!fname) return { installed: false, binaryPath: '' };
+  const pKey = `${platform}-${process.arch}`;
   const candidates = [
+    path.join(resourcesDirPath, 'bin', pKey, fname),
     path.join(resourcesDirPath, 'bin', fname),
     path.join(resourcesDirPath, fname),
     path.join(resourcesDirPath, 'cores', coreId, fname),
@@ -794,6 +809,7 @@ module.exports = {
   buildNaiveProxyConfigJson,
   buildJuicityConfigJson,
   buildExtendedCoreDownloadSpec,
+  probeExtendedCoreInstalled,
   resolveExtendedCoreRelease,
   runExtendedCoresStatus,
   hashDeviceId,

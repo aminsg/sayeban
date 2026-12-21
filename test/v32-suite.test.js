@@ -212,7 +212,7 @@ test('Side-by-side 5-core benchmark reports honest install and protocol compatib
   assert.equal(xr.status, 'requires_install');
 });
 
-test('HTTP v3.2/v3.3 API endpoints: version 3.3.0, rules lint/fix, site-profiles CRUD, benchmark, and E2E sync', async () => {
+test('HTTP v3.2/v3.5 API endpoints: version 3.5.0, rules lint/fix, site-profiles CRUD, benchmark, and E2E sync', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-v32-api-'));
   const srv = createApp({ dataDir, resourcesDir, publicDir: path.resolve(__dirname, '..', 'public'), host: '127.0.0.1', port: 0 });
   const info = await srv.listen();
@@ -227,7 +227,7 @@ test('HTTP v3.2/v3.3 API endpoints: version 3.3.0, rules lint/fix, site-profiles
   try {
     const ver = await req('GET', '/api/version');
     assert.equal(ver.json.version, APP_VERSION);
-    assert.equal(ver.json.version, '3.3.0');
+    assert.equal(ver.json.version, '3.5.0');
 
     // Save bootstrapDns
     const sd = await req('POST', '/api/settings', { settings: { bootstrapDns: '8.8.8.8' } });

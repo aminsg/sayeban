@@ -44,6 +44,7 @@ const {
   SshLiveRunner,
   checkForAppUpdate,
 } = require('./pro-suite');
+const { SlipNetRunnerManager } = require('./slipnet-runners');
 const {
   detectNetworkContext,
   probeDpiProfile,
@@ -144,6 +145,12 @@ const {
   detectBinaryVersion,
 } = require('./intelligence/core-compatibility');
 const { createV3Router } = require('./server/routes-v3');
+const {
+  DEFAULT_FREE_FEED_SCHEDULE,
+  DEFAULT_WATCHDOG,
+  SystemNicMonitor,
+  applyTopNKeepFilter,
+} = require('./v35-suite');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -197,6 +204,7 @@ function createApp(options = {}) {
   const supervisor = new ProcessSupervisor();
   const tor = new TorManager({ dataDir, supervisor });
   const sidecars = new FreeSidecarManager({ dataDir, supervisor });
+  const slipnetRunners = new SlipNetRunnerManager({ supervisor, resourcesDir });
   const unblocker = new DpiUnblocker({ dataDir });
   const engine = new EngineManager({
     dataDir,
@@ -433,35 +441,173 @@ function createApp(options = {}) {
       return;
     }
 
-    if (!st.settings.autoFailover || st.selected === 'auto') { failoverFailures = 0; return; }
-    const intervalMs = Math.max(10, Number(st.settings.failoverIntervalSec) || 30) * 1000;
-    if (now - lastFailoverCheck < intervalMs) return;
-    lastFailoverCheck = now;
-    const node = st.nodes.find((n) => n.id === st.selected);
-    if (!node) return;
-    try {
-      const res = await engine.ping(st, node.id);
-      const d = res && res[node.id];
-      if (typeof d === 'number' && d > 0) { failoverFailures = 0; return; }
-      failoverFailures += 1;
-      if (failoverFailures >= (st.settings.failoverThreshold || 3)) {
-        failoverFailures = 0;
-        const switched = await triggerParallelRaceSwitch('failover');
-        if (!switched && ap.enabled && now - (ap.lastEscalatedAt || 0) >= 45000 && (ap.level || 0) < 4) {
-          const resAp = applyAutopilotLevel(store, (ap.level || 0) + 1, { tor, sidecars });
-          broadcastState();
-          emitNotify({
-            kind: 'autopilot',
-            title: 'نگهبان خودکار سانسور (Autopilot)',
-            body: `ارتقا به سطح ${resAp.level}: ${resAp.stage.nameFa}`,
-            level: 'warn',
-          });
-          if (resAp.needsRestart) restartIfRunning().catch(() => {});
+    if (st.settings.autoFailover && st.selected !== 'auto') {
+      const intervalMs = Math.max(10, Number(st.settings.failoverIntervalSec) || 30) * 1000;
+      if (now - lastFailoverCheck >= intervalMs) {
+        lastFailoverCheck = now;
+        const node = st.nodes.find((n) => n.id === st.selected);
+        if (node) {
+          try {
+            const res = await engine.ping(st, node.id);
+            const d = res && res[node.id];
+            if (typeof d === 'number' && d > 0) { failoverFailures = 0; }
+            else {
+              failoverFailures += 1;
+              if (failoverFailures >= (st.settings.failoverThreshold || 3)) {
+                failoverFailures = 0;
+                const switched = await triggerParallelRaceSwitch('failover');
+                if (!switched && ap.enabled && now - (ap.lastEscalatedAt || 0) >= 45000 && (ap.level || 0) < 4) {
+                  const resAp = applyAutopilotLevel(store, (ap.level || 0) + 1, { tor, sidecars });
+                  broadcastState();
+                  emitNotify({
+                    kind: 'autopilot',
+                    title: 'نگهبان خودکار سانسور (Autopilot)',
+                    body: `ارتقا به سطح ${resAp.level}: ${resAp.stage.nameFa}`,
+                    level: 'warn',
+                  });
+                  if (resAp.needsRestart) restartIfRunning().catch(() => {});
+                }
+              }
+            }
+          } catch { /* ignore */ }
         }
       }
-    } catch { /* ignore */ }
+    } else {
+      failoverFailures = 0;
+    }
+
+    // Auto-Healing Watchdog (handles both dead drops and sustained latency spikes)
+    await runWatchdogCheck(false).catch(() => {});
   }, 5000);
   if (failoverTimer.unref) failoverTimer.unref();
+
+  let watchdogFailures = 0;
+  let lastWatchdogCheck = 0;
+  const nicMonitor = new SystemNicMonitor();
+
+  async function runWatchdogCheck(force = false) {
+    if (closed) return { status: 'closed' };
+    const st = store.get();
+    const wd = { ...DEFAULT_WATCHDOG, ...((st.settings && st.settings.watchdog) || {}) };
+    if (!force && !wd.enabled) return { status: 'disabled' };
+    const now = Date.now();
+    const intervalMs = Math.max(10, Number(wd.intervalSec) || 30) * 1000;
+    if (!force && now - lastWatchdogCheck < intervalMs) return { status: 'skipped' };
+    lastWatchdogCheck = now;
+
+    if (engine.status !== 'running') {
+      return { status: 'engine_stopped' };
+    }
+    const targetId = st.selected && st.selected !== 'auto'
+      ? st.selected
+      : (engine.activeNodeId || (st.nodes[0] && st.nodes[0].id));
+    if (!targetId) return { status: 'no_node' };
+
+    let latency = null;
+    try {
+      const res = await engine.ping(st, targetId);
+      const d = res && res[targetId];
+      if (typeof d === 'number' && d > 0) latency = d;
+    } catch {}
+
+    const spike = latency !== null && latency > (Number(wd.latencyThresholdMs) || 1800);
+    const dead = latency === null;
+    let status = 'healthy';
+    let healed = false;
+    let reason = '';
+
+    if (dead || spike) {
+      watchdogFailures += 1;
+      status = dead ? 'down' : 'slow';
+      reason = dead ? 'بدون پاسخ' : `تاخیر بالا (${latency}ms)`;
+      if (wd.autoSwitch && watchdogFailures >= (Number(wd.failureThreshold) || 2)) {
+        watchdogFailures = 0;
+        const switched = await triggerParallelRaceSwitch('watchdog').catch(() => false);
+        healed = Boolean(switched);
+        status = healed ? 'healed' : status;
+        if (healed) {
+          emitNotify({
+            kind: 'watchdog',
+            title: 'پایشگر سلامت خودکار (Watchdog)',
+            body: `جابه‌جایی خودکار انجام شد (${reason})`,
+            level: 'info',
+          });
+        }
+      }
+    } else {
+      watchdogFailures = 0;
+      store.addHistorySample(targetId, { realDelay: latency, ok: true });
+    }
+
+    const hist = Array.isArray(wd.history) ? wd.history.slice(-19) : [];
+    hist.push({ at: now, status, latencyMs: latency, nodeId: targetId, reason });
+    store.update((s) => {
+      s.settings.watchdog = {
+        ...wd,
+        lastCheckAt: now,
+        lastStatus: status,
+        lastLatencyMs: latency,
+        lastHealAt: healed ? now : wd.lastHealAt,
+        lastHealReason: healed ? reason : wd.lastHealReason,
+        healCount: (Number(wd.healCount) || 0) + (healed ? 1 : 0),
+        history: hist,
+      };
+    });
+    broadcastState();
+    return { status, latencyMs: latency, healed, reason };
+  }
+
+  let freeMaintRunning = false;
+  async function runFreeFeedMaintenance(force = false) {
+    if (closed || freeMaintRunning) return { status: 'busy' };
+    const st = store.get();
+    const sched = { ...DEFAULT_FREE_FEED_SCHEDULE, ...((st.settings && st.settings.freeFeedSchedule) || {}) };
+    if (!force && !sched.enabled) return { status: 'disabled' };
+    const now = Date.now();
+    const intervalMs = Math.max(15, Number(sched.intervalMin) || 360) * 60 * 1000;
+    if (!force && sched.lastRunAt && now - sched.lastRunAt < intervalMs) return { status: 'not_due' };
+
+    freeMaintRunning = true;
+    try {
+      const customFeeds = Array.isArray(st.settings.customFreeFeeds) ? st.settings.customFreeFeeds : [];
+      const allFeeds = [...PUBLIC_FREE_FEEDS, ...customFeeds];
+      const chosen = Array.isArray(sched.feedIds) && sched.feedIds.length
+        ? allFeeds.filter((f) => sched.feedIds.includes(f.id))
+        : allFeeds.slice(0, 2);
+      let added = 0;
+      const errors = [];
+      for (const f of chosen) {
+        const subId = f.provider === 'mahsang' ? 'mahsang-free' : `free-${f.provider || f.id}`;
+        try {
+          const out = await harvestFreeConfigs(store, {
+            feeds: [f],
+            limit: Math.max(5, Math.min(200, Number(sched.limitPerFeed) || 30)),
+            allowUnprobedFallback: true,
+            subscriptionId: subId,
+            tag: f.provider || f.id,
+          });
+          added += Number(out.added || 0);
+        } catch (err) {
+          errors.push({ id: f.id, error: err.message });
+        }
+      }
+      const removedDup = sched.dedupe ? store.removeNodesByFilter({ scope: 'duplicates' }) : 0;
+      const removedDead = sched.pruneDead ? store.removeNodesByFilter({ scope: 'dead' }) : 0;
+      const freeSubIds = chosen.map((f) => (f.provider === 'mahsang' ? 'mahsang-free' : `free-${f.provider || f.id}`));
+      const removedTopN = Number(sched.keepTopN) > 0 ? applyTopNKeepFilter(store, sched.keepTopN, freeSubIds) : 0;
+      const summary = { at: Date.now(), feeds: chosen.length, added, removedDup, removedDead, removedTopN, errors };
+      store.update((s) => {
+        s.settings.freeFeedSchedule = { ...sched, lastRunAt: summary.at, lastSummary: summary };
+      });
+      store.addEvent('free-feed', `به‌روزرسانی زمان‌بندی‌شده: +${added} جدید / -${removedDup + removedDead + removedTopN} هرس‌شده`, { ok: true });
+      store.save();
+      await restartIfRunning().catch(() => {});
+      broadcastState();
+      return { status: 'done', summary };
+    } finally {
+      freeMaintRunning = false;
+    }
+  }
 
   const autoUpdateTimer = setInterval(async () => {
     if (closed) return;
@@ -485,6 +631,7 @@ function createApp(options = {}) {
         broadcastState();
       }
     }
+    await runFreeFeedMaintenance(false).catch(() => {});
   }, 60000);
   if (autoUpdateTimer.unref) autoUpdateTimer.unref();
 
@@ -1401,6 +1548,11 @@ function createApp(options = {}) {
     restartIfRunning,
     publicState,
     pushNotification: (...args) => { if (typeof pushNotification === 'function') pushNotification(...args); },
+    installers: { installEngine, installXray, installMihomo, installTor, installSidecar },
+    slipnetRunners,
+    nicMonitor,
+    runFreeFeedMaintenance,
+    runWatchdogCheck,
   });
 
   async function handleApi(req, res, url, segments) {
@@ -1704,6 +1856,27 @@ function createApp(options = {}) {
       broadcastState();
       sendJson(res, 200, { ok: true, state: publicState(), warning });
       return;
+    }
+
+    if (resource === 'nodes' && rest[0] === 'bulk-filter' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const scope = String(body.scope || '').trim();
+      if (!['all', 'dead', 'duplicates', 'subscription', 'tag'].includes(scope)) {
+        return httpError(res, 400, 'نوع حذف گروهی نامعتبر است.');
+      }
+      if (scope === 'all' && !body.confirmAll) {
+        return httpError(res, 400, 'برای حذف همه کانفیگ‌ها تأیید صریح لازم است.');
+      }
+      const removed = store.removeNodesByFilter({
+        scope,
+        subscriptionId: String(body.subscriptionId || '').trim(),
+        tag: String(body.tag || '').trim(),
+      });
+      store.save();
+      const warning = await restartIfRunning();
+      store.addEvent('config', `حذف گروهی (${scope}): ${removed} کانفیگ حذف شد`, { ok: true });
+      broadcastState();
+      return sendJson(res, 200, { ok: true, scope, removed, remaining: store.get().nodes.length, state: publicState(), warning });
     }
 
     if (resource === 'nodes' && rest[0] === 'bulk' && method === 'POST') {
@@ -4148,6 +4321,7 @@ function createApp(options = {}) {
             realTunnel: Boolean(body.realTunnel),
             psiphonBin: sidecars.psiphonBin(),
             dataDir,
+            supervisor,
             codes: Array.isArray(body.codes) ? body.codes.map((x) => String(x || '').toUpperCase().slice(0, 2)).filter(Boolean) : null,
           });
           return sendJson(res, 200, rec);
@@ -4897,7 +5071,7 @@ function createApp(options = {}) {
     }
 
     if (resource === 'app-update' && rest[0] === 'check' && method === 'GET') {
-      const repo = url.searchParams.get('repo') || process.env.SAYEBAN_UPDATE_REPO || '';
+      const repo = url.searchParams.get('repo') || process.env.SAYEBAN_UPDATE_REPO || 'aminsg/sayeban';
       const info = await checkForAppUpdate({ repo });
       return sendJson(res, 200, info);
     }
@@ -5513,6 +5687,11 @@ function createApp(options = {}) {
       // ignore
     }
     try {
+      await slipnetRunners.stopAll();
+    } catch {
+      // ignore
+    }
+    try {
       await supervisor.stopAll();
     } catch {
       // ignore
@@ -5520,7 +5699,7 @@ function createApp(options = {}) {
     await new Promise((resolve) => server.close(() => resolve()));
   }
 
-  return { server, engine, unblocker, tor, sidecars, store, chaff, p2p, ace, blackBox, secretVault, capabilityRegistry, strategyRegistry, supervisor, eventBus, listen, close, publicState, get port() { return port; } };
+  return { server, engine, unblocker, tor, sidecars, slipnetRunners, store, chaff, p2p, ace, blackBox, secretVault, capabilityRegistry, strategyRegistry, supervisor, eventBus, listen, close, publicState, get port() { return port; } };
 }
 
 module.exports = { createApp };

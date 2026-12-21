@@ -1198,6 +1198,41 @@ class EngineManager extends EventEmitter {
     }
   }
 
+  async closeConnection(id) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) throw new Error('شناسه اتصال نامعتبر است.');
+    if (!this.apiPort || !this.secret) {
+      this._onClashClosed(cleanId);
+      return { ok: false, offline: true, id: cleanId };
+    }
+    await this._api('DELETE', `/connections/${encodeURIComponent(cleanId)}`, null, 2500);
+    this._onClashClosed(cleanId);
+    this._scheduleConnectionsEmit();
+    return { ok: true, id: cleanId };
+  }
+
+  async closeConnectionsMatching({ host = '', app = '' } = {}) {
+    const h = String(host || '').trim().toLowerCase();
+    const a = String(app || '').trim().toLowerCase();
+    if (!h && !a) return { closed: 0 };
+    const matched = [];
+    for (const [id, item] of this.active.entries()) {
+      const ih = String(item.host || item.sniffHost || '').toLowerCase();
+      const ia = String(item.process || '').toLowerCase();
+      if ((h && (ih === h || ih.endsWith(`.${h}`))) || (a && ia === a)) {
+        matched.push(item.clashId || id);
+      }
+    }
+    let closed = 0;
+    for (const cid of matched.slice(0, 50)) {
+      try {
+        const res = await this.closeConnection(cid);
+        if (res && res.ok) closed += 1;
+      } catch {}
+    }
+    return { closed, matched: matched.length };
+  }
+
   async _connectEvents() {
     this._closeWs();
     await this._api('GET', '/connections', null, 2000).then((data) => this._handleSnapshot(data || {})).catch(() => {});

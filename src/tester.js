@@ -64,6 +64,7 @@ class Tester extends EventEmitter {
     return {
       id: j.id, type: j.type, total: j.total, done: j.done, running: j.running,
       canceled: j.canceled, startedAt: j.startedAt, finishedAt: j.finishedAt || null,
+      ids: Array.isArray(j.ids) ? j.ids : Object.keys(j.results || {}),
       results: j.results,
     };
   }
@@ -91,6 +92,7 @@ class Tester extends EventEmitter {
       canceled: false,
       startedAt: Date.now(),
       finishedAt: null,
+      ids: unique,
       results: {},
       errors: [],
     };
@@ -126,12 +128,13 @@ class Tester extends EventEmitter {
         const now = Date.now();
         if (result.tcp !== undefined) { r.tcp = result.tcp; r.tcpAt = now; }
         if (result.realDelay !== undefined) { r.realDelay = result.realDelay; r.ok = result.ok; r.status = result.status || null; r.error = result.error || null; r.checkedAt = now; }
-        if (result.download !== undefined) {
-          r.download = result.download;
-          r.upload = result.upload;
+        if (result.download !== undefined || result.speedError !== undefined) {
+          if (result.download !== undefined) r.download = result.download;
+          if (result.upload !== undefined) r.upload = result.upload;
           if (result.decayRatio !== undefined) r.decayRatio = result.decayRatio;
           if (result.throttled !== undefined) r.throttled = Boolean(result.throttled);
           if (Array.isArray(result.speedCurve)) r.speedCurve = result.speedCurve;
+          r.speedError = result.download != null && result.download > 0 ? null : (result.speedError || null);
           r.checkedAt = now;
         }
         if (result.jitter !== undefined) r.jitter = result.jitter;

@@ -164,7 +164,7 @@ test('Usage ledger, stability stats, and automation rule evaluator', () => {
   assert.equal(matched.length, 2);
 });
 
-test('Server v2.2/v3.3 HTTP API: version 3.3.0, 5 cores, 20 themes, tooltipMode, npv, usage, notifications, automation', async () => {
+test('Server v2.2/v3.5 HTTP API: version 3.5.0, 5 cores, 20 themes, tooltipMode, npv, usage, notifications, automation', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-v22-srv-'));
   const app = createApp({
     dataDir,
@@ -185,7 +185,7 @@ test('Server v2.2/v3.3 HTTP API: version 3.3.0, 5 cores, 20 themes, tooltipMode,
 
   try {
     const ver = await reqJson('GET', '/api/version');
-    assert.equal(ver.json.version, '3.3.0');
+    assert.equal(ver.json.version, '3.5.0');
 
     const cl = await reqJson('GET', '/api/changelog');
     assert.equal(cl.status, 200);
