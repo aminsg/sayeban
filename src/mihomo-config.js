@@ -59,13 +59,22 @@ function toYaml(value, indent = 0) {
 function convertNodeToMihomoProxy(node, name, detourName = '') {
   const ob = node.outbound || {};
   const type = String(ob.type || node.protocol || '').toLowerCase();
+  const server = String(ob.server || '').trim();
+  const port = Number(ob.server_port);
+  if (!server || /\s/.test(server) || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (ob.tls && ob.tls.reality && ob.tls.reality.enabled && !String(ob.tls.reality.public_key || '').trim()) return null;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if ((type === 'vless' || type === 'vmess' || type === 'tuic') && !uuidRe.test(String(ob.uuid || '').trim())) return null;
+  if ((type === 'trojan' || type === 'hysteria2') && !String(ob.password || '').trim()) return null;
+  if (type === 'shadowsocks' && (!String(ob.password || '').trim() || !String(ob.method || '').trim())) return null;
+  if (type === 'wireguard' && (String(ob.private_key || '').trim().length < 32 || String(ob.peer_public_key || '').trim().length < 32)) return null;
   const tls = ob.tls && ob.tls.enabled ? ob.tls : null;
   const tr = ob.transport || {};
   const pattng = node.pattng && typeof node.pattng === 'object' ? node.pattng : null;
   const base = {
     name,
-    server: ob.server,
-    port: Number(ob.server_port) || 443,
+    server,
+    port,
     udp: true,
   };
   if (detourName) base['dialer-proxy'] = detourName;

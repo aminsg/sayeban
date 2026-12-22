@@ -12,11 +12,11 @@
 
 [**فارسی (Persian)**](README.fa.md) · [**English**](README.md) · [**تاریخچه تغییرات**](CHANGELOG.md) · [**مشارکت**](CONTRIBUTING.md) · [**امنیت**](SECURITY.md) · [**راهنمای گیت‌هاب**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.5.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.7.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-164%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-173%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -59,6 +59,22 @@
 - **امنیت داخلی:** محافظت SSRF/DNS-Rebinding، اعتبارسنجی Origin، احراز هویت کوکی Tor، صندوقچه رمزنگاری‌شده AES-256-GCM و حذف خودکار اطلاعات حساس از خروجی‌های گزارش خطا.
 
 ---
+
+## تغییرات کلیدی نسخه ۳.۷
+
+- **مودال داخلی Firefox VPN (Mozilla IP Protection)**: افزودن و مدیریت اکانت فایرفاکس (ایمیل و رمز عبور، پشتیبانی 2FA یا توکن نشست)، نصب/اجرای هسته و انتخاب کشور از لیست پرچم‌دار مستقیماً داخل سایه‌بان.
+- **میانبرهای برجسته داشبورد**: دسترسی تک‌کلیکی به Firefox VPN، Aether (WARP/MASQUE) و دریافت زنده RiseupVPN مستقیماً داخل کارت اتصال رایگان داشبورد.
+- **دریافت زنده RiseupVPN و میانبر ProtonVPN**: دریافت مستقیم سرورها و گواهی ناشناس OpenVPN از API رسمی RiseupVPN و باز کردن مستقیم ایمپورت WireGuard (.conf) برای ProtonVPN؛ همراه با توضیح شفاف درباره محدودیت Opera Proxy و Lantern.
+- **رفع خطای HTTP 403 و اصلاحات ظاهری**: پشتیبانی ایمن از درخواست‌های هم‌مبدأ پشت پراکسی، رفع بیرون‌زدگی دکمه انتخاب کشور سایفون و اصلاح عرض کمبوباکس «همه کارت‌ها» در کارت شبکه.
+- **رابط کاربری کاملاً ریسپانسیو موبایل**: بهینه‌سازی کامل نمایشگرهای باریک و موبایل (تب‌های افقی قابل‌اسکرول، جدول‌های بدون سرریز صفحه، مودال‌های سازگار با موبایل، دکمه‌های لمسی استاندارد و مخفی‌سازی تولتیپ‌های چسبان روی صفحات لمسی).
+
+## تغییرات کلیدی نسخه ۳.۶
+
+- **منوی تخت و دسته‌بندی‌شده اتصال رایگان**: افزودن گروه مستقل «اتصال رایگان» در سطح اول سایدبار شامل «کانفیگ رایگان» و «VPN بدون کانفیگ»، کارت‌های پرش سریع و تبدیل جدول مقایسه‌ای به فهرست قابل‌اجرا با دکمه‌های مستقیم.
+- **رفع مشکل Arman VPN (Firefox VPN) و انتخاب کشور**: هم‌سوسازی تشخیص باینری در `resources/cores/arman-vpn/` و `resources/bin/` با پشتیبانی از نام‌های جایگزین، گردش‌کار ۴ مرحله‌ای اکانت فایرفاکس، بارگذاری لیست کشورها، گزینه «بهترین کشور (خودکار)» و اتصال مستقیم.
+- **مبهم‌سازی کامل Cloudflare Worker**: حذف کلیدواژه‌های حساس با رمزگشایی زمان اجرا، افزودن پشتیبانی `0-RTT (?ed=2048)`، `IPv6`، فیلد رله کمکی (`ProxyIP`) و صفحه فرود خنثی برای جلوگیری از خطای Abuse و بهبود اتصال.
+- **رفع باگ کانفیگ‌های معیوب و اتصال سریع‌تر**: اعتبارسنجی/پاک‌سازی outboundها در `sing-box`، `Xray` و `Mihomo`، تلاش مجدد خودکار تک‌نود، کاهش زمان آماده‌باش هسته و پرش از rule-setهای کش‌نشده در لحظه شروع.
+- **خاموش بودن پیش‌فرض پایشگر ترافیک**: برای مصرف کم منابع (CPU/RAM) پایشگر ترافیک به‌صورت پیش‌فرض خاموش است و با دکمه اختصاصی قابل روشن/خاموش کردن است.
 
 ## تغییرات کلیدی نسخه ۳.۴
 

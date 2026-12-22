@@ -84,6 +84,7 @@
       core: isEn ? 'Core Engines (5)' : 'هسته‌های اصلی (۵)',
       sidecar: isEn ? 'Sidecars & Anti-DPI' : 'ابزارهای جانبی و ضدسانسور',
       slipnet: isEn ? 'SlipNet Companions' : 'ابزارهای SlipNet',
+      configless: isEn ? 'Config-Free VPNs' : 'VPN بدون کانفیگ',
       geo: isEn ? 'Geo Databases' : 'دیتابیس‌های Geo',
     };
     const items = (d && d.items ? d.items : []).filter((it) => binState.filter === 'all' || it.category === binState.filter);
@@ -257,7 +258,8 @@
     proto: '',
     route: '',
     status: '',
-    paused: false,
+    enabled: false,
+    paused: true,
     items: [],
     apps: [],
     total: 0,
@@ -277,17 +279,24 @@
 
   async function mountMonitor(root, { toast } = {}) {
     if (!root) return;
-    if (!monState.paused) {
-      try {
-        const qs = buildMonitorQuery();
-        const res = await apiCall('GET', `/api/v3/traffic/flows${qs ? `?${qs}` : ''}`);
+    try {
+      const qs = buildMonitorQuery();
+      const res = await apiCall('GET', `/api/v3/traffic/flows${qs ? `?${qs}` : ''}`);
+      monState.enabled = Boolean(res.enabled);
+      if (monState.enabled && !monState.paused) {
         monState.items = res.items || [];
         monState.apps = res.apps || [];
         monState.total = res.total || 0;
         monState.matched = res.matched || 0;
-      } catch (err) {
-        if (toast) toast(err.message, 'err');
+      } else if (!monState.enabled) {
+        monState.items = [];
+        monState.apps = [];
+        monState.total = 0;
+        monState.matched = 0;
+        monState.paused = true;
       }
+    } catch (err) {
+      if (toast) toast(err.message, 'err');
     }
     renderMonitor(root, { toast });
   }
@@ -307,17 +316,19 @@
     const isEn = lang() === 'en';
     root.innerHTML = `
       <section class="card" style="margin-bottom:14px">
-        <div class="card-head-row">
+        <div class="card-head-row" style="flex-wrap:wrap;gap:10px">
           <div>
             <h3 class="card-title">${esc(isEn ? 'Traffic Monitor & Packet-Style Flow Export' : 'مانیتور ترافیک (فیلتر IP / دامنه / برنامه و خروجی Wireshark)')}</h3>
-            <p class="caption" style="margin:4px 0 0">${esc(isEn ? 'Exports L4/L7 proxy flow metadata in PCAP (Wireshark-readable), HAR, CSV, or JSON. Encrypted TLS payloads are not decrypted.' : 'پایش زنده درخواست‌ها با فیلتر دقیق و خروجی استاندارد PCAP (قابل باز شدن در Wireshark)، HAR، CSV و JSON.')}</p>
+            <p class="caption" style="margin:4px 0 0">${esc(isEn ? 'Disabled by default to save CPU & RAM. Enable when inspecting live flows or exporting PCAP/HAR/CSV/JSON.' : 'برای کاهش مصرف CPU و حافظه به‌صورت پیش‌فرض خاموش است. فقط زمان بررسی زنده درخواست‌ها یا خروجی PCAP/HAR آن را روشن کنید.')}</p>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn ghost small" id="mon-refresh">${esc(isEn ? 'Refresh' : 'تازه‌سازی')}</button>
-            <button type="button" class="btn ghost small" id="mon-pause">${esc(monState.paused ? (isEn ? 'Resume' : 'ادامه پایش') : (isEn ? 'Pause' : 'توقف موقت'))}</button>
-            <button type="button" class="btn danger-ghost small" id="mon-clear">${esc(isEn ? 'Clear' : 'پاک کردن')}</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn ${monState.enabled ? 'danger-ghost' : 'primary'} small" id="mon-toggle-power">${esc(monState.enabled ? (isEn ? 'Disable Monitor' : 'خاموش کردن پایشگر') : (isEn ? 'Enable Monitor' : 'روشن کردن پایشگر'))}</button>
+            <button type="button" class="btn ghost small" id="mon-refresh" ${monState.enabled ? '' : 'disabled'}>${esc(isEn ? 'Refresh' : 'تازه‌سازی')}</button>
+            <button type="button" class="btn ghost small" id="mon-pause" ${monState.enabled ? '' : 'disabled'}>${esc(monState.paused ? (isEn ? 'Resume' : 'ادامه پایش') : (isEn ? 'Pause' : 'توقف موقت'))}</button>
+            <button type="button" class="btn danger-ghost small" id="mon-clear" ${monState.enabled ? '' : 'disabled'}>${esc(isEn ? 'Clear' : 'پاک کردن')}</button>
           </div>
         </div>
+        ${!monState.enabled ? `<div class="caption" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.28)">${esc(isEn ? 'Traffic Monitor is OFF to keep Sayeban fast and lightweight. Click "Enable Monitor" above when needed.' : 'پایشگر ترافیک خاموش است تا سرعت برنامه بالا و مصرف منابع کم بماند. هر زمان نیاز داشتید دکمه «روشن کردن پایشگر» را بزنید.')}</div>` : ''}
 
         <div class="v34-filter-grid" style="margin-top:12px">
           <input class="input ltr" id="mon-ip" value="${esc(monState.ip)}" placeholder="${esc(isEn ? 'Filter IP (e.g. 1.1.1.1)' : 'فیلتر IP (مثلاً 1.1.1.1)')}">
@@ -416,6 +427,31 @@
       mountMonitor(root, { toast });
     };
     root.querySelector('#mon-apply')?.addEventListener('click', applyFilter);
+    root.querySelector('#mon-toggle-power')?.addEventListener('click', async () => {
+      const next = !monState.enabled;
+      try {
+        const res = await apiCall('POST', '/api/v3/traffic/toggle', { enabled: next });
+        monState.enabled = Boolean(res.enabled);
+        monState.paused = !monState.enabled;
+        if (!monState.enabled) {
+          monState.items = [];
+          monState.apps = [];
+          monState.total = 0;
+          monState.matched = 0;
+        }
+        if (toast) {
+          toast(
+            monState.enabled
+              ? (isEn ? 'Traffic Monitor enabled' : 'پایشگر ترافیک روشن شد')
+              : (isEn ? 'Traffic Monitor disabled (low resource usage)' : 'پایشگر ترافیک خاموش شد (مصرف منابع کم)'),
+            monState.enabled ? 'ok' : 'info'
+          );
+        }
+        mountMonitor(root, { toast });
+      } catch (err) {
+        if (toast) toast(err.message, 'err');
+      }
+    });
     root.querySelector('#mon-refresh')?.addEventListener('click', () => mountMonitor(root, { toast }));
     root.querySelector('#mon-pause')?.addEventListener('click', () => { monState.paused = !monState.paused; renderMonitor(root, { toast }); });
     root.querySelector('#mon-clear')?.addEventListener('click', async () => {

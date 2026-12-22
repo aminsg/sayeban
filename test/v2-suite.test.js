@@ -28,7 +28,7 @@ const { createApp } = require('../src/server');
 
 test('version single source of truth, compareSemver, and changelog entries', () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(APP_VERSION, '3.5.0');
+  assert.equal(APP_VERSION, '3.7.0');
   assert.equal(pkg.version, APP_VERSION);
   assert.ok(Array.isArray(CHANGELOG) && CHANGELOG.length >= 4);
   assert.equal(CHANGELOG[0].version, APP_VERSION);
@@ -183,15 +183,15 @@ test('v2.0 HTTP API endpoints work end-to-end including Mihomo, Rules Presets, S
   try {
     let r = await call('GET', '/api/version');
     assert.equal(r.status, 200);
-    assert.equal(r.json.version, '3.5.0');
+    assert.equal(r.json.version, '3.7.0');
 
     r = await call('GET', '/api/changelog');
     assert.equal(r.status, 200);
-    assert.equal(r.json.entries[0].version, '3.5.0');
+    assert.equal(r.json.entries[0].version, '3.7.0');
 
     r = await call('GET', '/api/app-update/check');
     assert.equal(r.status, 200);
-    assert.equal(r.json.currentVersion, '3.5.0');
+    assert.equal(r.json.currentVersion, '3.7.0');
 
     // Mihomo setting persists
     r = await call('POST', '/api/settings', { settings: { coreType: 'mihomo' } });
@@ -209,7 +209,7 @@ test('v2.0 HTTP API endpoints work end-to-end including Mihomo, Rules Presets, S
 
     const exported = await call('GET', '/api/rules/export');
     assert.equal(exported.status, 200);
-    assert.equal(exported.json.data.version, '3.5.0');
+    assert.equal(exported.json.data.version, '3.7.0');
 
     r = await call('POST', '/api/rules/import', { data: exported.json.data });
     assert.equal(r.status, 200);

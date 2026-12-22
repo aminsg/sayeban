@@ -297,6 +297,99 @@ test('HTTP v3.5 APIs: nic-stats, free-feeds/schedule, watchdog, profile-bundle, 
     data = await r.res.json();
     assert.equal(data.ok, true);
     assert.ok('dns' in data && 'tunnelIp' in data && 'ipv6' in data);
+
+    // 9) Subscription share endpoint (unredacted URL, deep links, Base64 bundle, locked-node exclusion, 404)
+    const link1 = 'vless://11111111-2222-3333-4444-555555555555@eu.example.com:443?encryption=none#EU-1';
+    const link2 = 'trojan://secretpass@de.example.com:443#DE-1';
+    const addSub = await req('POST', '/api/subscriptions', {
+      url: 'https://sub.example.com/feed?token=demo-token-123',
+      name: 'My Share Sub',
+      content: `${link1}\n${link2}`,
+    });
+    assert.equal(addSub.status, 200);
+    const subData = await addSub.res.json();
+    const subId = subData.subscription.id;
+    // Mark one node as locked .syb to verify it is excluded from share export
+    srv.store.update((st) => {
+      const target = st.nodes.find((n) => n.subscriptionId === subId && n.host === 'de.example.com');
+      if (target) target.sybLocked = true;
+    });
+    r = await req('GET', `/api/subscriptions/${subId}/share`);
+    assert.equal(r.status, 200);
+    const sh = await r.res.json();
+    assert.equal(sh.ok, true);
+    assert.equal(sh.subscription.url, 'https://sub.example.com/feed?token=demo-token-123');
+    assert.equal(sh.subscription.shareableNodesCount, 1);
+    assert.equal(sh.subscription.lockedNodesCount, 1);
+    assert.equal(Buffer.from(sh.subscription.base64Bundle, 'base64').toString('utf8'), link1);
+    assert.ok(sh.subscription.deepLinks.v2rayng.startsWith('v2rayng://install-sub?url='));
+    assert.ok(sh.subscription.deepLinks.hiddify.startsWith('hiddify://import/'));
+    assert.ok(sh.subscription.deepLinks.clash.startsWith('clash://install-config?url='));
+
+    r = await req('GET', '/api/subscriptions/nonexistent-sub-id/share');
+    assert.equal(r.status, 404);
+
+    // 10) Config-Free VPNs (Aether & Firefox VPN / Arman)
+    r = await req('GET', '/api/v3/configless/status');
+    assert.equal(r.status, 200);
+    const cls = await r.res.json();
+    assert.equal(cls.ok, true);
+    assert.equal(cls.aether.repo, 'CluvexStudio/Aether');
+    assert.equal(cls.firefoxVpn.repo, 'armanlife/arman-vpn-client');
+    assert.ok(Array.isArray(cls.alternatives) && cls.alternatives.length >= 6);
+
+    r = await req('POST', '/api/v3/configless/aether/config', {
+      transport: 'gool',
+      scanMode: 'ironclad',
+      port: 1825,
+      noize: true,
+      torInside: false,
+      team: 'my-team',
+    });
+    assert.equal(r.status, 200);
+    const aCfg = await r.res.json();
+    assert.equal(aCfg.aether.transport, 'gool');
+    assert.equal(aCfg.aether.scanMode, 'ironclad');
+    assert.equal(aCfg.aether.port, 1825);
+    assert.equal(aCfg.aether.noize, true);
+
+    r = await req('POST', '/api/v3/configless/aether/config', { team: 'bad;rm -rf /' });
+    assert.equal(r.status, 400);
+
+    r = await req('POST', '/api/v3/configless/aether/add-node', { port: 1825 });
+    assert.equal(r.status, 200);
+    const aNode = await r.res.json();
+    assert.equal(aNode.node.protocol, 'socks');
+    assert.equal(aNode.node.port, 1825);
+
+    r = await req('POST', '/api/v3/configless/firefox/config', {
+      proxyPort: 10812,
+      dashboardPort: 10822,
+      rotateQuotaPercent: 90,
+      preferredLocation: 'de',
+    });
+    assert.equal(r.status, 200);
+    const ffCfg = await r.res.json();
+    assert.equal(ffCfg.firefoxVpn.proxyPort, 10812);
+    assert.equal(ffCfg.firefoxVpn.rotateQuotaPercent, 90);
+
+    r = await req('POST', '/api/v3/configless/firefox/config', { proxyPort: 10822, dashboardPort: 10822 });
+    assert.equal(r.status, 400);
+
+    r = await req('POST', '/api/v3/configless/firefox/add-node', { port: 10812 });
+    assert.equal(r.status, 200);
+    const ffNode = await r.res.json();
+    assert.equal(ffNode.node.protocol, 'socks');
+    assert.equal(ffNode.node.port, 10812);
+
+    // When binary isn't installed expect 400; if installed locally verify start+stop cleanly
+    const stCheck = await (await req('GET', '/api/v3/configless/status')).res.json();
+    r = await req('POST', '/api/v3/configless/aether/start', {});
+    assert.equal(r.status, stCheck.aether && stCheck.aether.binary && stCheck.aether.binary.installed ? 200 : 400);
+    if (r.status === 200) await req('POST', '/api/v3/configless/aether/stop', {});
+    r = await req('POST', '/api/v3/configless/firefox/start', {});
+    assert.equal(r.status, stCheck.firefoxVpn && stCheck.firefoxVpn.binary && stCheck.firefoxVpn.binary.installed ? 200 : 400);
+    if (r.status === 200) await req('POST', '/api/v3/configless/firefox/stop', {});
   } finally {
     await srv.close().catch(() => {});
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -507,5 +600,36 @@ test('QR encoder produces valid ISO/IEC 18004 matrices with zero RS syndrome err
   const svg = renderSvg(samples[1], 240);
   assert.ok(svg.includes('xmlns="http://www.w3.org/2000/svg"') && svg.includes('fill="#000000"'));
 });
+
+test('Aether & Firefox VPN configless helpers validate args, ports, sidecar specs, and Binary Hub catalog', async () => {
+  const {
+    buildAetherArgs,
+    normalizeAetherSettings,
+    normalizeFirefoxVpnSettings,
+  } = require('../src/configless-vpns');
+  const { buildSidecarDownloadSpec } = require('../src/tools');
+
+  const args = buildAetherArgs({ transport: 'masque', scanMode: 'ironclad', port: 1819, noize: true, torInside: true, team: 'corp-1' });
+  assert.deepEqual(args, ['--masque', '--scan', 'ironclad', '--bind', '127.0.0.1:1819', '--noize', '--tor', '--team', 'corp-1']);
+  assert.throws(() => normalizeAetherSettings({ transport: 'evil' }));
+  assert.throws(() => normalizeAetherSettings({ scanMode: 'unknown' }));
+  assert.throws(() => normalizeAetherSettings({ team: 'bad team;id' }));
+  assert.throws(() => normalizeAetherSettings({ port: 80 }));
+  assert.throws(() => normalizeFirefoxVpnSettings({ rotateQuotaPercent: 10 }));
+  assert.throws(() => normalizeFirefoxVpnSettings({ proxyPort: 10810, dashboardPort: 10810 }));
+
+  const aeWin = buildSidecarDownloadSpec('aether', 'win32', 'x64');
+  assert.ok(aeWin.releaseApi.includes('CluvexStudio/Aether'));
+  assert.ok(aeWin.assetPatterns.some((re) => re.test('aether-windows-x86_64.zip')));
+
+  const ffLin = buildSidecarDownloadSpec('arman-vpn', 'linux', 'x64');
+  assert.ok(ffLin.releaseApi.includes('armanlife/arman-vpn-client'));
+  assert.ok(ffLin.assetPatterns.some((re) => re.test('arman-vpn-core-linux-amd64.tar.gz')));
+
+  const binStatus = await listBinariesStatus({ checkUpdates: false });
+  assert.ok(binStatus.items.some((i) => i.id === 'aether' && i.category === 'configless'));
+  assert.ok(binStatus.items.some((i) => i.id === 'arman-vpn' && i.category === 'configless'));
+});
+
 
 

@@ -113,23 +113,33 @@ function buildXrayStreamSettings(ob, pattng, settings, detourTag) {
 function convertNodeToXrayOutbound(node, tag, settings, detourTag) {
   const ob = node.outbound || {};
   const type = String(ob.type || node.protocol || '').toLowerCase();
+  const server = String(ob.server || '').trim();
+  const port = Number(ob.server_port);
+  if (!server || /\s/.test(server) || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (ob.tls && ob.tls.reality && ob.tls.reality.enabled && !String(ob.tls.reality.public_key || '').trim()) return null;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if ((type === 'vless' || type === 'vmess') && !uuidRe.test(String(ob.uuid || '').trim())) return null;
+  if (type === 'trojan' && !String(ob.password || '').trim()) return null;
+  if (type === 'shadowsocks' && (!String(ob.password || '').trim() || !String(ob.method || '').trim())) return null;
+  if (type === 'wireguard' && (String(ob.private_key || '').trim().length < 32 || String(ob.peer_public_key || '').trim().length < 32)) return null;
   const pattng = node.pattng && typeof node.pattng === 'object' ? node.pattng : null;
   const nodeUseFrag = Boolean((node.fragment && node.fragment.enabled) || (settings && settings.fragmentEnabled) || (pattng && pattng.finalMask));
   const mergedSettings = { ...(settings || {}), fragmentEnabled: nodeUseFrag };
 
   if (type === 'vless') {
     const streamSettings = buildXrayStreamSettings(ob, pattng, mergedSettings, detourTag);
+    const isPlainTcp = (streamSettings.network === 'tcp' || !streamSettings.network);
     return {
       tag,
       protocol: 'vless',
       settings: {
         vnext: [{
-          address: ob.server,
-          port: Number(ob.server_port) || 443,
+          address: server,
+          port,
           users: [{
-            id: ob.uuid || '',
+            id: String(ob.uuid).trim(),
             encryption: 'none',
-            ...(ob.flow ? { flow: ob.flow } : {}),
+            ...(ob.flow && isPlainTcp ? { flow: ob.flow } : {}),
           }],
         }],
       },

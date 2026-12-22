@@ -27,6 +27,20 @@ function isOriginAllowed(req) {
     if (allowlist.length && (allowlist.includes(originFull) || allowlist.includes(originHostPort))) {
       return true;
     }
+    // Reverse proxies (e.g. Cloud Run / preview iframes) may rewrite Host to localhost
+    // without forwarding x-forwarded-host. Browsers forbid cross-site JS from spoofing
+    // Sec-Fetch-Site: same-origin, so accept same-origin fetches whose Referer agrees.
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite === 'same-origin' && (o.protocol === 'https:' || o.protocol === 'http:')) {
+      const referer = String(req.headers.referer || '').trim();
+      if (!referer) return true;
+      try {
+        const refOrigin = new URL(referer).origin.toLowerCase();
+        if (refOrigin === originFull) return true;
+      } catch {
+        return false;
+      }
+    }
   } catch {
     return false;
   }

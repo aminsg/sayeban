@@ -189,7 +189,7 @@ test('import, subscriptions and rules API validation', async () => {
 
     r = await call('GET', '/api/state');
     assert.equal(r.status, 200);
-    assert.equal(r.json.state.app.version, '3.5.0');
+    assert.equal(r.json.state.app.version, '3.7.0');
     assert.ok(r.json.state.app.capabilities);
   } finally {
     await app.close().catch(() => {});

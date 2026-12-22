@@ -368,6 +368,18 @@ const SIDECAR_INSTALLERS = {
     binBase: 'amneziawg-go',
     repo: 'amnezia-vpn/amneziawg-windows-client',
   },
+  aether: {
+    id: 'aether',
+    label: 'Aether (MASQUE/WARP)',
+    binBase: 'aether',
+    repo: 'CluvexStudio/Aether',
+  },
+  'arman-vpn': {
+    id: 'arman-vpn',
+    label: 'Arman VPN Core (Firefox VPN)',
+    binBase: 'arman-vpn-core',
+    repo: 'armanlife/arman-vpn-client',
+  },
 };
 
 function selectReleaseAsset(assets = [], patterns = []) {
@@ -514,6 +526,36 @@ function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.
     };
   }
 
+  if (kind === 'aether') {
+    const patterns = isWin
+      ? [isArm64 ? /aether.*win(dows)?.*(arm64|aarch64).*\.zip$/i : /aether.*win(dows)?.*(x86_64|amd64|x64).*\.zip$/i, /aether.*win.*\.zip$/i]
+      : isMac
+        ? [isArm64 ? /aether.*(darwin|macos).*(arm64|aarch64).*\.(tar\.gz|zip)$/i : /aether.*(darwin|macos).*(x86_64|amd64|x64).*\.(tar\.gz|zip)$/i]
+        : [isArm64 ? /aether.*linux.*(arm64|aarch64)\.tar\.gz$/i : /aether.*linux.*x86_64\.tar\.gz$/i, /aether.*linux.*musl\.tar\.gz$/i];
+    return {
+      binName: `aether${ext}`,
+      releaseApi: 'https://api.github.com/repos/CluvexStudio/Aether/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+      installHint: 'https://github.com/CluvexStudio/Aether/releases/latest',
+    };
+  }
+
+  if (kind === 'arman-vpn') {
+    const patterns = isWin
+      ? [/arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.(zip|exe)$/i, /arman-vpn.*portable.*(x64|amd64|win).*\.zip$/i]
+      : isMac
+        ? [isArm64 ? /arman-vpn-core.*(darwin|macos).*arm64.*\.(tar\.gz|zip)$/i : /arman-vpn-core.*(darwin|macos).*(amd64|x86_64|x64).*\.(tar\.gz|zip)$/i]
+        : [isArm64 ? /arman-vpn-core.*linux.*(arm64|aarch64)\.tar\.gz$/i : /arman-vpn-core.*linux.*(amd64|x86_64)\.tar\.gz$/i];
+    return {
+      binName: `arman-vpn-core${ext}`,
+      releaseApi: 'https://api.github.com/repos/armanlife/arman-vpn-client/releases/latest',
+      assetPatterns: patterns,
+      isArchive: true,
+      installHint: 'https://github.com/armanlife/arman-vpn-client/releases/latest',
+    };
+  }
+
   if (kind === 'hysteria' || kind === 'gost') {
     const { buildExtraCoreDownloadSpec } = require('./v22-suite');
     return buildExtraCoreDownloadSpec(kind, plat, arch);
@@ -589,7 +631,37 @@ async function installSidecar(kind, {
     onStatus(`در حال استخراج ${meta.label}...`);
     extractArchive(archivePath, extractDir);
 
-    const bin = findFile(extractDir, spec.binName) || findFile(extractDir, meta.binBase);
+    let bin = findFile(extractDir, spec.binName) || findFile(extractDir, meta.binBase);
+    if (!bin && kind === 'arman-vpn') {
+      const altNames = ['arman-vpn-core.exe', 'arman-vpn-core', 'arman-vpn.exe', 'arman-vpn', 'arman_vpn_core.exe', 'arman_vpn_core', 'arman-vpn-client.exe', 'arman-vpn-client'];
+      for (const alt of altNames) {
+        bin = findFile(extractDir, alt);
+        if (bin) break;
+      }
+      if (!bin) {
+        const walkMatch = (d) => {
+          let entries = [];
+          try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return null; }
+          for (const e of entries) {
+            const full = path.join(d, e.name);
+            if (e.isDirectory()) {
+              const inner = walkMatch(full);
+              if (inner) return inner;
+            } else if (/arman.*vpn/i.test(e.name) && !/\.(sh|txt|md|json|yaml|yml|dll|so|dylib|png|svg|ico|pdb)$/i.test(e.name)) {
+              return full;
+            }
+          }
+          return null;
+        };
+        bin = walkMatch(extractDir);
+      }
+    }
+    if (!bin && kind === 'aether') {
+      for (const alt of ['aether.exe', 'aether', 'aether-core.exe', 'aether-core', 'aether-cli.exe', 'aether-cli']) {
+        bin = findFile(extractDir, alt);
+        if (bin) break;
+      }
+    }
     if (!bin) throw new Error(`فایل اجرایی ${spec.binName} داخل آرشیو دانلودشده پیدا نشد`);
     try { if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe); } catch {}
     fs.copyFileSync(bin, targetExe);

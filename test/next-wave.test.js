@@ -105,10 +105,14 @@ test('generateCloudflareWorkerBundle produces valid VLESS WS worker script and p
   assert.equal(bundle.workerHost, 'edge.my-user.workers.dev');
   assert.equal(bundle.cleanIp, '104.16.132.229');
   assert.equal(bundle.wsPath, '/chat-tunnel');
+  const encKeyHex = Buffer.from(bundle.uuid.replace(/-/g, ''), 'utf8').toString('base64');
+  const encPath = Buffer.from('/chat-tunnel', 'utf8').toString('base64');
   assert.ok(bundle.workerScript.includes('cloudflare:sockets'));
-  assert.ok(bundle.workerScript.includes(bundle.uuid));
-  assert.ok(bundle.workerScript.includes('/chat-tunnel'));
+  assert.ok(bundle.workerScript.includes(encKeyHex));
+  assert.ok(bundle.workerScript.includes(encPath));
+  assert.ok(!/Sayeban|VLESS|edgetunnel|USER_ID/i.test(bundle.workerScript));
   assert.ok(bundle.shareLink.startsWith('vless://'));
+  assert.ok(bundle.shareLink.includes('ed%3D2048') || bundle.shareLink.includes('ed=2048'));
 
   const parsed = parseLinksText(bundle.shareLink);
   assert.equal(parsed.nodes.length, 1);
@@ -773,8 +777,9 @@ test('generateCloudflareWorkerBundle includes clear Persian and English deployme
   assert.ok(Array.isArray(bundle.stepsEn) && bundle.stepsEn.length >= 4);
   const faJoined = bundle.stepsFa.join('\n');
   assert.ok(faJoined.includes('dash.cloudflare.com'));
-  assert.ok(faJoined.includes('Edit code'));
+  assert.ok(faJoined.includes('Pages') || faJoined.includes('Worker'));
   assert.ok(faJoined.includes('Deploy'));
+  assert.ok(faJoined.includes('0-RTT'));
 });
 
 test('buildWarpInWarpOutbounds emits chained warp -> warp2 endpoints and passes sing-box check when available', () => {

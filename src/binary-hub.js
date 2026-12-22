@@ -37,6 +37,10 @@ const BINARY_CATALOG = [
   { id: 'naive', category: 'slipnet', label: 'NaiveProxy', labelFa: 'کلاینت NaiveProxy', repo: 'klzgrad/naiveproxy', binPathFn: () => sidecarBinaryPath('naive'), installer: 'extended:naive', descFa: 'استتار کامل HTTPS مشابه مرورگر Chrome' },
   { id: 'amneziawg', category: 'slipnet', label: 'AmneziaWG', labelFa: 'کلاینت AmneziaWG', repo: process.platform === 'win32' ? 'amnezia-vpn/amneziawg-windows-client' : 'amnezia-vpn/amneziawg-go', binPathFn: () => sidecarBinaryPath('amneziawg-go'), installer: 'sidecar:amneziawg', descFa: 'WireGuard مقاوم در برابر DPI با هدرهای مبهم‌سازی‌شده' },
 
+  // Config-free VPN cores (Aether MASQUE/WARP & Arman Firefox VPN)
+  { id: 'aether', category: 'configless', label: 'Aether (MASQUE/WARP)', labelFa: 'هسته Aether (MASQUE/Gool)', repo: 'CluvexStudio/Aether', binPathFn: () => require('./configless-vpns').probeBinary('aether', 'aether').binaryPath || sidecarBinaryPath('aether'), installer: 'sidecar:aether', descFa: 'تونل Cloudflare WARP روی MASQUE (H3/H2)، WireGuard و Gool با اسکن Ironclad' },
+  { id: 'arman-vpn', category: 'configless', label: 'Arman VPN (Firefox VPN)', labelFa: 'هسته Arman VPN (Firefox VPN)', repo: 'armanlife/arman-vpn-client', binPathFn: () => require('./configless-vpns').probeBinary('arman-vpn', 'arman-vpn-core').binaryPath || sidecarBinaryPath('arman-vpn-core'), installer: 'sidecar:arman-vpn', descFa: 'کلاینت غیررسمی Mozilla IP Protection روی شبکه Fastly با انتخاب کشور و چرخش خودکار اکانت' },
+
   // Geo databases (Loyalsoldier .dat format compatible with Xray-core & Binary Hub)
   { id: 'geoip', category: 'geo', label: 'geoip.dat', labelFa: 'پایگاه داده GeoIP', repo: 'Loyalsoldier/v2ray-rules-dat', binPathFn: () => path.join(path.dirname(engineBinaryPath()), 'geoip.dat'), installer: 'geo', descFa: 'تشخیص کشور IPها برای بایپس خودکار ایران' },
   { id: 'geosite', category: 'geo', label: 'geosite.dat', labelFa: 'پایگاه داده GeoSite', repo: 'Loyalsoldier/v2ray-rules-dat', binPathFn: () => path.join(path.dirname(engineBinaryPath()), 'geosite.dat'), installer: 'geo', descFa: 'دسته‌بندی دامنه‌های ایران، تبلیغات و سرویس‌های جهانی' },

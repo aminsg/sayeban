@@ -230,6 +230,109 @@ function normalizeStateForConfig(state) {
   };
 }
 
+const SINGBOX_SUPPORTED_TYPES = new Set([
+  'vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http',
+  'hysteria', 'hysteria2', 'tuic', 'wireguard', 'ssh', 'shadowtls', 'anytls',
+]);
+
+const SINGBOX_SUPPORTED_TRANSPORTS = new Set(['tcp', 'ws', 'grpc', 'http', 'httpupgrade', 'quic']);
+
+const SINGBOX_SS_METHODS = new Set([
+  '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
+  'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm',
+  'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
+  'aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr',
+  'aes-128-cfb', 'aes-192-cfb', 'aes-256-cfb',
+  'rc4-md5', 'chacha20-ietf', 'xchacha20', 'none',
+]);
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateOutboundForSingBox(node) {
+  if (!node || !node.outbound || typeof node.outbound !== 'object') {
+    return { ok: false, reason: 'missing outbound definition' };
+  }
+  const ob = node.outbound;
+  const type = String(ob.type || node.protocol || '').trim().toLowerCase();
+  if (!SINGBOX_SUPPORTED_TYPES.has(type)) {
+    return { ok: false, reason: `unsupported protocol: ${type || 'unknown'}` };
+  }
+  const server = String(ob.server || '').trim();
+  const port = Number(ob.server_port);
+  if (!server || /\s/.test(server) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, reason: 'invalid server or port' };
+  }
+  if ((type === 'vless' || type === 'vmess' || type === 'tuic') && !UUID_RE.test(String(ob.uuid || '').trim())) {
+    return { ok: false, reason: 'invalid or missing UUID' };
+  }
+  if (type === 'trojan' && !String(ob.password || '').trim()) {
+    return { ok: false, reason: 'missing password' };
+  }
+  if (type === 'shadowsocks') {
+    const method = String(ob.method || '').trim().toLowerCase();
+    if (!method || !SINGBOX_SS_METHODS.has(method)) {
+      return { ok: false, reason: `unsupported shadowsocks cipher: ${method || 'empty'}` };
+    }
+    if (!String(ob.password || '').trim()) {
+      return { ok: false, reason: 'missing shadowsocks password' };
+    }
+  }
+  if (type === 'wireguard') {
+    const priv = String(ob.private_key || '').trim();
+    const pub = String(ob.peer_public_key || '').trim();
+    if (priv.length < 32 || pub.length < 32) {
+      return { ok: false, reason: 'invalid wireguard keys' };
+    }
+  }
+  if (ob.transport && typeof ob.transport === 'object' && ob.transport.type) {
+    const trType = String(ob.transport.type).trim().toLowerCase();
+    if (!SINGBOX_SUPPORTED_TRANSPORTS.has(trType)) {
+      return { ok: false, reason: `unsupported sing-box transport: ${trType}` };
+    }
+  }
+  if (ob.tls && ob.tls.reality && ob.tls.reality.enabled && !String(ob.tls.reality.public_key || '').trim()) {
+    return { ok: false, reason: 'reality missing public_key' };
+  }
+  return { ok: true, reason: '' };
+}
+
+function sanitizeSingBoxOutbound(ob) {
+  const type = String(ob.type || '').trim().toLowerCase();
+  if (type === 'vless') {
+    // sing-box rejects unknown `encryption` field on VLESS outbound
+    if ('encryption' in ob) delete ob.encryption;
+  }
+  if (ob.transport && typeof ob.transport === 'object') {
+    const trType = String(ob.transport.type || '').trim().toLowerCase();
+    if (trType === 'tcp' || !trType) {
+      delete ob.transport;
+    } else if (ob.flow) {
+      // xtls-rprx-vision only works over plain TCP; keeping it on ws/grpc/http crashes sing-box
+      delete ob.flow;
+    }
+  }
+  if (ob.tls && Array.isArray(ob.tls.alpn)) {
+    ob.tls.alpn = ob.tls.alpn.map((a) => String(a || '').trim()).filter(Boolean);
+    if (!ob.tls.alpn.length) delete ob.tls.alpn;
+  }
+  if (ob.tls && ob.tls.reality && ob.tls.reality.enabled && !ob.tls.utls) {
+    ob.tls.utls = { enabled: true, fingerprint: 'chrome' };
+  }
+  if (ob.server_port !== undefined) ob.server_port = Number(ob.server_port);
+  return ob;
+}
+
+function filterValidSingBoxNodes(nodes = []) {
+  const valid = [];
+  const skipped = [];
+  for (const node of nodes) {
+    const check = validateOutboundForSingBox(node);
+    if (check.ok) valid.push(node);
+    else skipped.push({ id: node && node.id, name: (node && node.name) || 'unknown', reason: check.reason });
+  }
+  return { valid, skipped };
+}
+
 function buildConfig(state, opts) {
   const {
     runtimeDir,
@@ -270,9 +373,16 @@ function buildConfig(state, opts) {
   const hasDnstt = Number.isInteger(Number(dnsttPort)) && Number(dnsttPort) > 0;
   const hasI2p = Number.isInteger(Number(i2pPort)) && Number(i2pPort) > 0;
   const hasIcmp = Number.isInteger(Number(icmpPort)) && Number(icmpPort) > 0;
-  const validNodeIds = new Set((state.nodes || []).filter((n) => n && n.outbound).map((n) => n.id));
 
-  const selectorOutbounds = nodeTags.length ? ['auto', ...nodeTags] : [];
+  // Validate nodes strictly so a single malformed or unsupported config never crashes the whole core
+  const { valid: validNodes } = filterValidSingBoxNodes(state.nodes || []);
+  const validNodeIds = new Set(validNodes.map((n) => n.id));
+  const safeNodeTags = nodeTags.filter((t) => {
+    if (!String(t).startsWith('node-')) return false;
+    return validNodeIds.has(String(t).slice(5));
+  });
+
+  const selectorOutbounds = safeNodeTags.length ? ['auto', ...safeNodeTags] : [];
   if (hasWarp) selectorOutbounds.push('warp');
   if (hasWarp2) selectorOutbounds.push('warp2');
   if (hasTor) selectorOutbounds.push('tor');
@@ -280,6 +390,9 @@ function buildConfig(state, opts) {
   if (hasDnstt) selectorOutbounds.push('dnstt');
   if (hasI2p) selectorOutbounds.push('i2p');
   if (hasIcmp) selectorOutbounds.push('icmp');
+  const effectiveSelectedTag = selectorOutbounds.includes(selectedTag)
+    ? selectedTag
+    : (selectorOutbounds[0] || 'direct');
 
   const now = Date.now();
   const activeGuests = (state.guestUsers || [])
@@ -326,14 +439,14 @@ function buildConfig(state, opts) {
       type: 'selector',
       tag: 'proxy',
       outbounds: selectorOutbounds,
-      default: selectedTag,
+      default: effectiveSelectedTag,
     },
   ];
-  if (nodeTags.length) {
+  if (safeNodeTags.length) {
     outbounds.push({
       type: 'urltest',
       tag: 'auto',
-      outbounds: nodeTags,
+      outbounds: safeNodeTags,
       url: settings.testUrl || 'https://cp.cloudflare.com/generate_204',
       interval: settings.gamingMode ? '2m' : '10m',
       tolerance: settings.gamingMode ? 20 : 50,
@@ -341,7 +454,7 @@ function buildConfig(state, opts) {
   }
   const lb = settings.loadBalance && typeof settings.loadBalance === 'object' ? settings.loadBalance : null;
   const lbTags = lb && lb.enabled && Array.isArray(lb.nodeIds)
-    ? lb.nodeIds.map((id) => `node-${id}`).filter((t) => nodeTags.includes(t))
+    ? lb.nodeIds.map((id) => `node-${id}`).filter((t) => safeNodeTags.includes(t))
     : [];
   if (lb && lb.enabled && lbTags.length >= 2) {
     outbounds.push({
@@ -361,9 +474,9 @@ function buildConfig(state, opts) {
     : '';
   const reverseWarpTargetId = rawWarpDetour && validNodeIds.has(rawWarpDetour) ? rawWarpDetour : '';
 
-  for (const node of (state.nodes || [])) {
+  for (const node of validNodes) {
     if (!node.outbound) continue;
-    const ob = JSON.parse(JSON.stringify(node.outbound));
+    const ob = sanitizeSingBoxOutbound(JSON.parse(JSON.stringify(node.outbound)));
     ob.tag = `node-${node.id}`;
 
     // Proxy chaining / detour (supports WARP, Tor, Psiphon, DNSTT, I2P, ICMP, or another node)
@@ -567,7 +680,7 @@ function buildConfig(state, opts) {
       const resolveFlowTag = (rawTag) => {
         const t = String(rawTag || '').trim();
         if (!t || t === 'proxy') return 'proxy';
-        if (t === 'auto' && nodeTags.length) return 'auto';
+        if (t === 'auto' && safeNodeTags.length) return 'auto';
         if (t === 'warp' && hasWarp) return 'warp';
         if (t === 'warp2' && hasWarp2) return 'warp2';
         if (t === 'tor' && hasTor) return 'tor';
@@ -715,6 +828,8 @@ function buildConfig(state, opts) {
 
 module.exports = {
   buildConfig,
+  validateOutboundForSingBox,
+  filterValidSingBoxNodes,
   wireguardToEndpoint,
   writeRuleSets,
   normalizeDomain,

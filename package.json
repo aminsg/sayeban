@@ -1,8 +1,8 @@
 {
   "name": "sayeban",
   "productName": "Sayeban",
-  "version": "3.5.0",
-  "description": "Sayeban 3.5 Adaptive Connectivity & Network Intelligence Platform (ACE) with 6 AIMP-style layout skins, live OS NIC traffic & daily/monthly bandwidth quota rules, Windows global hotkeys, 1-click IPv6/DNS/WebRTC leak audit, GeoIP/GeoSite updater, SlipNet toolkit, Rescue Test, PCAP Traffic Monitor, Binary Hub, and 5 supervised engines.",
+  "version": "3.7.0",
+  "description": "Sayeban 3.7 Adaptive Connectivity & Network Intelligence Platform (ACE) with built-in Firefox VPN modal & Dashboard shortcuts, native live RiseupVPN OpenVPN fetcher, ProtonVPN WireGuard .conf shortcut, reverse-proxy same-origin 403 fix, fully responsive mobile web UI, and 5 supervised engines.",
   "main": "electron/main.cjs",
   "license": "GPL-3.0-or-later",
   "private": true,

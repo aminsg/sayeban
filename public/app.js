@@ -35,6 +35,7 @@
     lan: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>',
     activity: '<svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>',
     download: '<svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.3 10.7 7.4-4.4M8.3 13.3l7.4 4.4"/></svg>',
   };
 
   const COUNTRY_ALIASES = {
@@ -529,7 +530,7 @@
 
     if ($('#brand-name')) $('#brand-name').textContent = t('brandName');
     if ($('#brand-sub')) $('#brand-sub').textContent = t('brandSub');
-    if ($('#brand-ver')) $('#brand-ver').textContent = `v${(S && S.app && S.app.version) || '3.5.0'}`;
+    if ($('#brand-ver')) $('#brand-ver').textContent = `v${(S && S.app && S.app.version) || '3.6.0'}`;
     if ($('#top-search-label')) $('#top-search-label').textContent = lang === 'en' ? 'Search tools…' : 'جست‌وجوی ابزارها';
     if ($('#features-head')) $('#features-head').textContent = t('addedFeatures');
     if ($('#lbl-killswitch')) $('#lbl-killswitch').textContent = t('killSwitch');
@@ -776,28 +777,58 @@
       const pct = Math.max(0, Math.min(100, Math.round((used / u.total) * 100)));
       subBadge = `${pct}%`;
     }
-    const items = [
-      { id: 'dashboard', icon: 'dashboard', label: t('nav.dashboard') },
-      { id: 'configs', icon: 'server', label: t('nav.configs'), badge: nodeCount ? fmtNum(nodeCount) : '' },
-      { id: 'subscriptions', icon: 'rss', label: t('nav.subscriptions'), badge: subBadge },
-      { id: 'rules', icon: 'route', label: t('nav.rules') },
-      { id: 'diagnostics', icon: 'zap', label: t('nav.diagnostics') },
-      { id: 'logs', icon: 'connections', label: t('nav.logs'), badge: state.logs.active.length ? fmtNum(state.logs.active.length) : '' },
-      { id: 'monitor', icon: 'activity', label: t('nav.monitor') },
-      { id: 'binaries', icon: 'download', label: t('nav.binaries') },
-      { id: 'ace', icon: 'shield', label: I18N.getLang() === 'en' ? 'AutoPilot ACE' : 'هوشمند ACE' },
-      { id: 'extensions', icon: 'extensions', label: t('nav.extensions') },
-      { id: 'settings', icon: 'sliders', label: t('nav.settings') },
+    const isEn = I18N.getLang() === 'en';
+    const isFreeTab = state.view === 'extensions' && ['free', 'configless', 'warp_tor', 'sidecars'].includes(state.extTab || 'free');
+    const isToolsTab = state.view === 'extensions' && ['security', 'share', 'all'].includes(state.extTab);
+    const groups = [
+      {
+        label: isEn ? 'Core' : 'اصلی',
+        items: [
+          { id: 'dashboard', icon: 'dashboard', label: t('nav.dashboard') },
+          { id: 'configs', icon: 'server', label: t('nav.configs'), badge: nodeCount ? fmtNum(nodeCount) : '' },
+          { id: 'subscriptions', icon: 'rss', label: t('nav.subscriptions'), badge: subBadge },
+        ],
+      },
+      {
+        label: isEn ? 'Free Access' : 'اتصال رایگان',
+        items: [
+          { id: 'free-hub', navView: 'extensions', extTab: 'free', active: state.view === 'extensions' && (state.extTab || 'free') === 'free', icon: 'zap', label: isEn ? 'Free Configs' : 'کانفیگ رایگان' },
+          { id: 'configless-hub', navView: 'extensions', extTab: 'configless', active: state.view === 'extensions' && state.extTab === 'configless', icon: 'globe', label: isEn ? 'No-Config VPN' : 'VPN بدون کانفیگ' },
+          { id: 'ace', icon: 'shield', label: isEn ? 'AutoPilot ACE' : 'هوشمند ACE' },
+        ],
+      },
+      {
+        label: isEn ? 'Network & Tools' : 'شبکه و ابزارها',
+        items: [
+          { id: 'rules', icon: 'route', label: t('nav.rules') },
+          { id: 'diagnostics', icon: 'zap', label: t('nav.diagnostics') },
+          { id: 'logs', icon: 'connections', label: t('nav.logs'), badge: state.logs.active.length ? fmtNum(state.logs.active.length) : '' },
+          { id: 'monitor', icon: 'activity', label: t('nav.monitor') },
+          { id: 'binaries', icon: 'download', label: t('nav.binaries') },
+          { id: 'extensions', navView: 'extensions', extTab: 'warp_tor', active: isToolsTab || (isFreeTab && ['warp_tor', 'sidecars'].includes(state.extTab)), icon: 'extensions', label: isEn ? 'WARP, Tor & Extras' : 'وارپ، تور و ابزارها' },
+          { id: 'settings', icon: 'sliders', label: t('nav.settings') },
+        ],
+      },
     ];
-    nav.innerHTML = items.map((it) => `
-      <button type="button" class="nav-item ${state.view === it.id ? 'is-active' : ''}" data-nav="${it.id}">
+    nav.innerHTML = groups.map((g) => `
+      <div class="nav-group-label">${esc(g.label)}</div>
+      ${g.items.map((it) => {
+        const active = it.active !== undefined ? it.active : state.view === it.id;
+        return `
+      <button type="button" class="nav-item ${active ? 'is-active' : ''}" data-nav="${it.navView || it.id}" ${it.extTab ? `data-nav-ext="${it.extTab}"` : ''}>
         ${ICONS[it.icon] || ''}
         <span class="nav-label">${esc(it.label)}</span>
         ${it.badge ? `<span class="nav-badge">${esc(it.badge)}</span>` : ''}
-      </button>
+      </button>`;
+      }).join('')}
     `).join('');
     $$('[data-nav]', nav).forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.dataset.nav));
+      btn.addEventListener('click', () => {
+        if (btn.dataset.navExt) {
+          state.extTab = btn.dataset.navExt;
+        }
+        switchView(btn.dataset.nav);
+      });
     });
 
     const mobNav = $('#mobile-bottom-nav');
@@ -805,18 +836,21 @@
       const mobItems = [
         { id: 'dashboard', icon: 'dashboard', label: t('mob.navDash') },
         { id: 'configs', icon: 'server', label: t('mob.navConfigs') },
-        { id: 'extensions', icon: 'extensions', label: t('mob.navFree') },
+        { id: 'extensions', extTab: 'configless', icon: 'globe', label: t('mob.navFree') },
         { id: 'logs', icon: 'connections', label: t('mob.navLogs') },
         { id: 'settings', icon: 'sliders', label: t('mob.navMore') },
       ];
       mobNav.innerHTML = mobItems.map((it) => `
-        <button type="button" class="mob-nav-btn ${state.view === it.id ? 'is-active' : ''}" data-mob-nav="${it.id}">
+        <button type="button" class="mob-nav-btn ${state.view === it.id ? 'is-active' : ''}" data-mob-nav="${it.id}" ${it.extTab ? `data-mob-ext="${it.extTab}"` : ''}>
           ${ICONS[it.icon] || ''}
           <span>${esc(it.label)}</span>
         </button>
       `).join('');
       $$('[data-mob-nav]', mobNav).forEach((btn) => {
-        btn.addEventListener('click', () => switchView(btn.dataset.mobNav));
+        btn.addEventListener('click', () => {
+          if (btn.dataset.mobExt) state.extTab = btn.dataset.mobExt;
+          switchView(btn.dataset.mobNav);
+        });
       });
     }
   }
@@ -1126,6 +1160,29 @@
               </button>
               <span class="caption">${fmtNum(S.freeFeedsCount || 3)} ${esc(I18N.getLang() === 'en' ? 'curated free feeds + WARP + Fragment' : 'منبع رایگان معتبر + WARP + ضدسانسور خودکار')}</span>
             </div>
+            <div class="dash-cfgless-grid">
+              <button type="button" class="dash-cfgless-item is-firefox" id="dash-firefox-vpn-btn">
+                <span class="dash-cfgless-icon" aria-hidden="true">🦊</span>
+                <span class="dash-cfgless-copy">
+                  <strong>${esc(t('dash.ffVpnCardTitle'))}</strong>
+                  <small>${esc(t('dash.ffVpnCardSub'))}</small>
+                </span>
+              </button>
+              <button type="button" class="dash-cfgless-item" id="dash-aether-btn">
+                <span class="dash-cfgless-icon" aria-hidden="true">🛡️</span>
+                <span class="dash-cfgless-copy">
+                  <strong>${esc(t('dash.aetherCardTitle'))}</strong>
+                  <small>${esc(t('dash.aetherCardSub'))}</small>
+                </span>
+              </button>
+              <button type="button" class="dash-cfgless-item" id="dash-riseup-btn">
+                <span class="dash-cfgless-icon" aria-hidden="true">🕊️</span>
+                <span class="dash-cfgless-copy">
+                  <strong>${esc(t('dash.riseupCardTitle'))}</strong>
+                  <small>${esc(t('dash.riseupCardSub'))}</small>
+                </span>
+              </button>
+            </div>
           </section>
 
           ${renderUnblockerCardHtml('dash')}
@@ -1432,7 +1489,47 @@
       } catch (err) { toast(err.message, 'err'); }
     });
     $('#hero-ping-one', root)?.addEventListener('click', () => runAdvancedPing());
-    $('#dash-open-freehub', root)?.addEventListener('click', () => switchView('extensions'));
+    $('#dash-open-freehub', root)?.addEventListener('click', () => { state.extTab = 'configless'; switchView('extensions'); });
+    $('#dash-firefox-vpn-btn', root)?.addEventListener('click', () => {
+      if (window.SayebanConfiglessUI && typeof window.SayebanConfiglessUI.openFirefoxVpnModal === 'function') {
+        window.SayebanConfiglessUI.openFirefoxVpnModal({
+          toast,
+          onNodesChanged: async () => { await refreshStateQuiet(); renderDashboard(); },
+          onSelectNode: async (nodeId, connectNow) => {
+            try {
+              await api('POST', '/api/select', { id: nodeId });
+              if (connectNow) await api('POST', '/api/connect', { id: nodeId }).catch(() => {});
+              await refreshStateQuiet();
+              renderDashboard();
+            } catch {}
+          },
+        });
+      } else {
+        state.extTab = 'configless';
+        switchView('extensions');
+      }
+    });
+    $('#dash-aether-btn', root)?.addEventListener('click', () => {
+      state.extTab = 'configless';
+      switchView('extensions');
+      setTimeout(() => {
+        const el = document.querySelector('#cl-aether-card');
+        if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('search-highlight'); setTimeout(() => el.classList.remove('search-highlight'), 2200); }
+      }, 160);
+    });
+    $('#dash-riseup-btn', root)?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        if (window.SayebanConfiglessUI && typeof window.SayebanConfiglessUI.fetchRiseupServers === 'function') {
+          await window.SayebanConfiglessUI.fetchRiseupServers({
+            toast,
+            onNodesChanged: async () => { await refreshStateQuiet(); renderDashboard(); },
+          });
+        }
+      } catch {}
+      finally { btn.disabled = false; }
+    });
     $('#dash-magic-free', root)?.addEventListener('click', async () => {
       state.busy.magicFree = true;
       renderDashboard();
@@ -2112,6 +2209,7 @@
           </div>
           <div class="toolbar-group">
             ${activeGroup.kind === 'sub' ? `<button type="button" class="btn primary small" id="subgrp-update">${ICONS.refresh} ${esc(lang === 'en' ? 'Update Sub' : 'به‌روزرسانی اشتراک')}</button>` : ''}
+            ${activeGroup.kind === 'sub' ? `<button type="button" class="btn ghost small" id="subgrp-share">${ICONS.share} ${esc(t('subs.shareBtn'))}</button>` : ''}
             ${activeGroup.id === 'mahsang-free' && activeGroup.kind !== 'sub' ? `<button type="button" class="btn primary small" id="subgrp-mahsang-refresh" ${state.busy.mahsang ? 'disabled' : ''}>${ICONS.refresh} ${esc(lang === 'en' ? 'Refresh MahsaNG' : 'به‌روزرسانی MahsaNG')}</button>` : ''}
             <button type="button" class="btn ghost small" id="subgrp-test-tcp" ${!groupNodes.length ? 'disabled' : ''}>${ICONS.zap} ${esc(lang === 'en' ? 'Test Ping' : 'تست پینگ این دسته')}</button>
             <button type="button" class="btn ghost small" id="subgrp-test-speed" ${!groupNodes.length ? 'disabled' : ''}>${ICONS.activity || ICONS.zap} ${esc(lang === 'en' ? 'Speed Test (Mbps)' : 'تست سرعت (Mbps)')}</button>
@@ -2308,6 +2406,10 @@
         toast(d ? `+${(d.added || []).length} / -${(d.removed || []).length} / ~${(d.changed || []).length}` : t('common.success'), 'ok');
         renderConfigs();
       } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#subgrp-share', root)?.addEventListener('click', () => {
+      if (!activeGroup || activeGroup.kind !== 'sub' || !activeGroup.sub) return;
+      openSubShareModal(activeGroup.sub);
     });
     const startSpeedTestFor = async (ids, label) => {
       if (!ids || !ids.length) return;
@@ -3365,6 +3467,7 @@
                 ` : ''}
                 ${s.lastError ? `<div class="ed-error">${esc(s.lastError)}</div>` : ''}
                 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center">
+                  <button type="button" class="btn primary small" data-sub-share="${esc(s.id)}">${ICONS.share} ${esc(t('subs.shareBtn'))}</button>
                   <button type="button" class="btn ghost small" data-sub-upd="${esc(s.id)}">${ICONS.refresh} ${esc(t('subs.updateOne'))}</button>
                   <button type="button" class="btn ghost small" data-sub-diff="${esc(s.id)}">${esc(t('subs.diffBtn'))}</button>
                   <button type="button" class="btn ghost small" data-sub-mirrors="${esc(s.id)}">${ICONS.globe} ${esc(t('subs.mirrorsBtn'))}${s.mirrorUrls && s.mirrorUrls.length ? ` (${fmtNum(s.mirrorUrls.length)})` : ''}</button>
@@ -3467,6 +3570,12 @@
         } catch (err) { toast(err.message, 'err'); }
       });
     });
+    $$('[data-sub-share]', root).forEach((b) => {
+      b.addEventListener('click', () => {
+        const sub = subs.find((x) => x.id === b.dataset.subShare);
+        if (sub) openSubShareModal(sub);
+      });
+    });
     $$('[data-sub-del]', root).forEach((b) => {
       b.addEventListener('click', async () => {
         try {
@@ -3475,6 +3584,200 @@
         } catch (err) { toast(err.message, 'err'); }
       });
     });
+  }
+
+  async function openSubShareModal(sub) {
+    const mRoot = $('#modal-root');
+    if (!mRoot || !sub) return;
+    const lang = I18N.getLang();
+    const isEn = lang === 'en';
+    mRoot.hidden = false;
+    mRoot.innerHTML = `
+      <div class="modal-backdrop" id="subsh-backdrop">
+        <div class="modal-card" style="max-width:640px" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>${ICONS.share} ${esc(t('subs.shareTitle'))} — ${esc(sub.name)}</h3>
+            <button type="button" class="icon-btn" id="subsh-close">✕</button>
+          </div>
+          <div class="modal-body" id="subsh-body">
+            <div class="caption">${esc(isEn ? 'Preparing share payload...' : 'در حال آماده‌سازی اطلاعات اشتراک‌گذاری...')}</div>
+          </div>
+        </div>
+      </div>
+    `;
+    const close = () => { mRoot.hidden = true; mRoot.innerHTML = ''; };
+    $('#subsh-close', mRoot)?.addEventListener('click', close);
+    $('#subsh-backdrop', mRoot)?.addEventListener('click', (e) => { if (e.target && e.target.id === 'subsh-backdrop') close(); });
+
+    let data;
+    try {
+      const res = await api('GET', `/api/subscriptions/${encodeURIComponent(sub.id)}/share`);
+      data = res.subscription;
+    } catch (err) {
+      const bodyEl = $('#subsh-body', mRoot);
+      if (bodyEl) bodyEl.innerHTML = `<div class="ed-error">${esc(err.message)}</div>`;
+      return;
+    }
+    if (!data) return;
+
+    const dlTextFile = (content, fileName) => {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const safeFileBase = String(data.name || 'subscription').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'sayeban-sub';
+    const maskedDefault = Boolean(state.S && state.S.settings && state.S.settings.securityLock && state.S.settings.securityLock.maskSensitive);
+
+    let tab = data.url ? 'qr' : 'bundle';
+    let qrMode = 'url';
+    let revealUrl = !maskedDefault;
+    const dlEntries = [
+      { key: 'url', label: isEn ? 'Subscription URL' : 'لینک اشتراک', value: data.url || '' },
+      { key: 'v2rayng', label: 'v2rayNG', value: (data.deepLinks && data.deepLinks.v2rayng) || '' },
+      { key: 'hiddify', label: 'Hiddify', value: (data.deepLinks && data.deepLinks.hiddify) || '' },
+      { key: 'v2box', label: 'V2Box', value: (data.deepLinks && data.deepLinks.v2box) || '' },
+      { key: 'streisand', label: 'Streisand', value: (data.deepLinks && data.deepLinks.streisand) || '' },
+      { key: 'clash', label: 'Clash / Mihomo', value: (data.deepLinks && data.deepLinks.clash) || '' },
+    ].filter((x) => Boolean(x.value));
+
+    const draw = () => {
+      const bodyEl = $('#subsh-body', mRoot);
+      if (!bodyEl) return;
+      const activeEntry = dlEntries.find((x) => x.key === qrMode) || dlEntries[0] || { key: 'url', label: '', value: '' };
+      const qrMarkup = activeEntry.value && window.SayebanQR ? window.SayebanQR.renderSvg(activeEntry.value, 224) : '';
+      const lockedNote = data.lockedNodesCount > 0
+        ? `<div class="caption" style="margin-top:6px;color:var(--warn)">${esc(isEn ? `${data.lockedNodesCount} locked .syb node(s) are excluded for security.` : `${fmtNum(data.lockedNodesCount)} سرور قفل‌شده (.syb) برای امنیت از خروجی خام حذف شده است.`)}</div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button type="button" class="btn ${tab === 'qr' ? 'primary' : 'ghost'} small" data-subsh-tab="qr" ${!data.url ? 'disabled' : ''}>${ICONS.qr} ${esc(isEn ? 'Link & QR' : 'لینک و QR')}</button>
+          <button type="button" class="btn ${tab === 'bundle' ? 'primary' : 'ghost'} small" data-subsh-tab="bundle">${ICONS.copy} ${esc(isEn ? 'Servers Bundle' : 'بسته سرورها (Base64 / خام)')}</button>
+          <button type="button" class="btn ${tab === 'text' ? 'primary' : 'ghost'} small" data-subsh-tab="text">${ICONS.globe} ${esc(isEn ? 'Mirrors & Text' : 'متن آماده و آینه‌ها')}</button>
+        </div>
+
+        ${tab === 'qr' ? `
+          <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
+            <div style="flex:0 0 auto;margin:0 auto;text-align:center">
+              <div style="padding:10px;background:#ffffff;border-radius:14px;display:inline-block">${qrMarkup}</div>
+              <div class="caption" style="margin-top:8px">${esc(activeEntry.label)}</div>
+            </div>
+            <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:10px">
+              <label class="field" style="margin:0">
+                <span>${esc(isEn ? 'QR / Import Format' : 'فرمت QR و ورود خودکار')}</span>
+                <select class="input" id="subsh-qr-mode">
+                  ${dlEntries.map((x) => `<option value="${esc(x.key)}" ${x.key === activeEntry.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="field" style="margin:0">
+                <span>${esc(isEn ? 'Link' : 'لینک اشتراک')}</span>
+                <textarea class="input ltr" rows="3" readonly id="subsh-url-box" style="font-size:11.5px">${esc(revealUrl ? activeEntry.value : '••••••••••••••••••••••••')}</textarea>
+              </label>
+              <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <button type="button" class="btn primary small" id="subsh-copy-active">${ICONS.copy} ${esc(isEn ? 'Copy Link' : 'کپی لینک')}</button>
+                <button type="button" class="btn ghost small" id="subsh-toggle-mask">${esc(revealUrl ? (isEn ? 'Hide' : 'مخفی کردن') : (isEn ? 'Reveal' : 'نمایش'))}</button>
+                ${window.SayebanQRStudio ? `<button type="button" class="btn ghost small" id="subsh-open-studio">${ICONS.qr} ${esc(isEn ? 'QR Studio (PNG/SVG)' : 'استودیو QR (PNG/SVG)')}</button>` : ''}
+              </div>
+              <div class="caption" style="margin-top:2px">${esc(isEn ? 'Quick copy deep-link for mobile clients:' : 'کپی سریع لینک ورود مستقیم به برنامه‌ها:')}</div>
+              <div class="dest-chips">
+                ${dlEntries.filter((x) => x.key !== 'url').map((x) => `<button type="button" class="dest-chip" data-subsh-dl="${esc(x.key)}">${esc(x.label)}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${tab === 'bundle' ? `
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="caption" style="margin:0">${esc(isEn ? `${data.shareableNodesCount} shareable server(s) ready to export as standard Base64 subscription or plain links.` : `${fmtNum(data.shareableNodesCount)} سرور قابل اشتراک آماده خروجی Base64 (سازگار با v2rayNG، NekoBox و V2Box) یا لینک‌های خام است.`)}</div>
+            ${lockedNote}
+            ${data.shareableNodesCount > 0 ? `
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+                  <strong>${esc(isEn ? 'Base64 Subscription (Standard)' : 'اشتراک Base64 (استاندارد)')}</strong>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn primary small" id="subsh-copy-b64">${ICONS.copy} ${esc(isEn ? 'Copy Base64' : 'کپی Base64')}</button>
+                    <button type="button" class="btn ghost small" id="subsh-dl-b64">${ICONS.download} ${esc(isEn ? 'Download .txt' : 'دانلود .txt')}</button>
+                  </div>
+                </div>
+                <textarea class="input ltr" rows="3" readonly style="font-size:11px">${esc(revealUrl ? data.base64Bundle : '••••••••••••••••••••••••')}</textarea>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+                  <strong>${esc(isEn ? 'Plain Share Links' : 'لینک‌های خام سرورها')}</strong>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn ghost small" id="subsh-copy-plain">${ICONS.copy} ${esc(isEn ? 'Copy Links' : 'کپی لینک‌ها')}</button>
+                    <button type="button" class="btn ghost small" id="subsh-dl-plain">${ICONS.download} ${esc(isEn ? 'Download .txt' : 'دانلود .txt')}</button>
+                  </div>
+                </div>
+                <textarea class="input ltr" rows="4" readonly style="font-size:11px">${esc(revealUrl ? data.plainLinks : '••••••••••••••••••••••••')}</textarea>
+              </div>
+              <div>
+                <button type="button" class="btn ghost small" id="subsh-toggle-mask">${esc(revealUrl ? (isEn ? 'Hide Values' : 'مخفی کردن مقادیر') : (isEn ? 'Reveal Values' : 'نمایش مقادیر'))}</button>
+              </div>
+            ` : `<div class="empty-box">${esc(isEn ? 'No shareable raw configs found in this subscription.' : 'کانفیگ قابل اشتراکی در این اشتراک پیدا نشد.')}</div>`}
+          </div>
+        ` : ''}
+
+        ${tab === 'text' ? `
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <div class="caption" style="margin:0">${esc(isEn ? 'Ready-to-send message including subscription name, primary link, and backup mirrors:' : 'متن آماده ارسال شامل نام اشتراک، لینک اصلی و آینه‌های پشتیبان:')}</div>
+            <textarea class="input ltr" rows="6" readonly style="font-size:12px">${esc(revealUrl ? data.shareText : '••••••••••••••••••••••••')}</textarea>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn primary small" id="subsh-copy-text">${ICONS.copy} ${esc(isEn ? 'Copy Message' : 'کپی متن آماده')}</button>
+              <button type="button" class="btn ghost small" id="subsh-toggle-mask">${esc(revealUrl ? (isEn ? 'Hide' : 'مخفی کردن') : (isEn ? 'Reveal' : 'نمایش'))}</button>
+            </div>
+            ${data.mirrorUrls && data.mirrorUrls.length ? `<div class="caption">${esc(isEn ? `${data.mirrorUrls.length} backup mirror(s) included.` : `${fmtNum(data.mirrorUrls.length)} آینه جایگزین در متن گنجانده شده است.`)}</div>` : ''}
+          </div>
+        ` : ''}
+      `;
+
+      $$('[data-subsh-tab]', bodyEl).forEach((btn) => btn.addEventListener('click', () => {
+        tab = btn.dataset.subshTab;
+        draw();
+      }));
+      $('#subsh-qr-mode', bodyEl)?.addEventListener('change', (e) => {
+        qrMode = e.target.value;
+        draw();
+      });
+      $('#subsh-toggle-mask', bodyEl)?.addEventListener('click', () => {
+        revealUrl = !revealUrl;
+        draw();
+      });
+      $('#subsh-copy-active', bodyEl)?.addEventListener('click', () => {
+        if (activeEntry.value) copyText(activeEntry.value);
+      });
+      $$('[data-subsh-dl]', bodyEl).forEach((btn) => btn.addEventListener('click', () => {
+        const hit = dlEntries.find((x) => x.key === btn.dataset.subshDl);
+        if (hit && hit.value) copyText(hit.value);
+      }));
+      $('#subsh-open-studio', bodyEl)?.addEventListener('click', () => {
+        window.SayebanQRStudio.openStudio({
+          id: data.id,
+          name: data.name,
+          protocol: 'SUB',
+          host: isEn ? `${data.count} configs` : `${fmtNum(data.count)} کانفیگ`,
+          raw: activeEntry.value,
+          sybLocked: false,
+        }, { copyText, toast, masked: !revealUrl });
+      });
+      $('#subsh-copy-b64', bodyEl)?.addEventListener('click', () => copyText(data.base64Bundle));
+      $('#subsh-dl-b64', bodyEl)?.addEventListener('click', () => {
+        dlTextFile(data.base64Bundle, `${safeFileBase}-sub-base64.txt`);
+        toast(isEn ? 'Base64 file downloaded' : 'فایل اشتراک Base64 دانلود شد', 'ok');
+      });
+      $('#subsh-copy-plain', bodyEl)?.addEventListener('click', () => copyText(data.plainLinks));
+      $('#subsh-dl-plain', bodyEl)?.addEventListener('click', () => {
+        dlTextFile(data.plainLinks, `${safeFileBase}-links.txt`);
+        toast(isEn ? 'Links file downloaded' : 'فایل لینک‌ها دانلود شد', 'ok');
+      });
+      $('#subsh-copy-text', bodyEl)?.addEventListener('click', () => copyText(data.shareText));
+    };
+
+    draw();
   }
 
   /* ------------------------------- Rules View ------------------------------ */
@@ -4408,7 +4711,8 @@
     const extTab = state.extTab || 'free';
     const extHide = (panel) => (extTab === 'all' || extTab === panel ? '' : 'hidden');
     const extTabs = [
-      ['free', lang === 'en' ? 'Free Hub & VPNGate' : 'کانفیگ رایگان و VPNGate', 'zap'],
+      ['free', lang === 'en' ? 'Free Configs & VPNGate' : 'کانفیگ رایگان و VPNGate', 'zap'],
+      ['configless', lang === 'en' ? 'No-Config VPN (Aether / Firefox)' : 'VPN بدون کانفیگ (Aether / Firefox)', 'globe'],
       ['warp_tor', lang === 'en' ? 'WARP & Tor' : 'وارپ و تور', 'shield'],
       ['sidecars', lang === 'en' ? 'Psiphon, DNSTT & Relays' : 'سایفون، DNSTT و پل‌ها', 'globe'],
       ['security', lang === 'en' ? 'Security & Stealth' : 'امنیت و مخفی‌سازی', 'route'],
@@ -4419,6 +4723,24 @@
     root.innerHTML = `
       <div class="subtab-bar" role="tablist" aria-label="${esc(lang === 'en' ? 'Tools sections' : 'تب‌های ابزارها')}">
         ${extTabs.map(([id, label, ico]) => `<button type="button" role="tab" aria-selected="${extTab === id}" class="seg-pill-btn ${extTab === id ? 'is-active' : ''}" data-ext-tab="${id}">${ICONS[ico] || ''}<span>${esc(label)}</span></button>`).join('')}
+      </div>
+      <div class="quick-free-grid" data-ext-panel="free" ${extHide('free')}>
+        <button type="button" class="quick-free-card is-accent" data-ext-jump="configless">
+          <strong>${esc(lang === 'en' ? 'Aether & Firefox VPN' : 'Aether و Firefox VPN')}</strong>
+          <small>${esc(lang === 'en' ? 'No subscription needed: MASQUE WARP or free Mozilla account with country list.' : 'بدون اشتراک: WARP روی MASQUE یا اکانت رایگان فایرفاکس با لیست کشورها.')}</small>
+        </button>
+        <button type="button" class="quick-free-card" data-ext-jump="warp_tor">
+          <strong>${esc(lang === 'en' ? 'Cloudflare WARP & Tor' : 'WARP و شبکه Tor')}</strong>
+          <small>${esc(lang === 'en' ? 'Auto-register free WARP, double-hop chain, or Tor with Snowflake bridges.' : 'ثبت‌نام خودکار WARP رایگان، زنجیره دولایه و Tor با پل Snowflake.')}</small>
+        </button>
+        <button type="button" class="quick-free-card" data-ext-jump="sidecars">
+          <strong>${esc(lang === 'en' ? 'Psiphon & DNSTT' : 'سایفون و DNSTT')}</strong>
+          <small>${esc(lang === 'en' ? 'Choose exit country on Psiphon or connect over DNS tunnel during blackouts.' : 'انتخاب کشور خروجی سایفون یا عبور اضطراری از تونل DNS.')}</small>
+        </button>
+        <button type="button" class="quick-free-card" id="ext-jump-worker">
+          <strong>${esc(lang === 'en' ? 'Personal Cloud Worker' : 'ورکر شخصی مبهم‌شده')}</strong>
+          <small>${esc(lang === 'en' ? 'Generate obfuscated Cloudflare/Deno/HF server with 0-RTT & fallback relay.' : 'ساخت سرور شخصی مبهم‌شده با 0-RTT و رله کمکی بدون خطای Abuse.')}</small>
+        </button>
       </div>
       <div class="grid-2">
         <section class="card ed-span2" data-ext-panel="free" ${extHide('free')} style="grid-column:1 / -1;border-color:rgba(45,212,191,0.34)">
@@ -4569,7 +4891,10 @@
             </div>
           ` : ''}
           <div id="ext-worker-section" style="padding-top:12px;border-top:1px solid var(--border-soft)">
-            <strong style="display:block;font-size:13px;margin-bottom:4px">${esc(t(cloudProv === 'deno' ? 'ext.workerTitleDeno' : cloudProv === 'huggingface' ? 'ext.workerTitleHf' : 'ext.workerTitle'))}</strong>
+            <div class="ext-subtab-header">
+              <strong style="display:block;font-size:13px">${esc(t(cloudProv === 'deno' ? 'ext.workerTitleDeno' : cloudProv === 'huggingface' ? 'ext.workerTitleHf' : 'ext.workerTitle'))}</strong>
+              ${cloudProv === 'cloudflare' ? `<span class="ext-obf-badge">${esc(lang === 'en' ? 'Obfuscated · 0-RTT ?ed=2048 · Fallback Relay' : 'مبهم‌سازی‌شده · 0-RTT ?ed=2048 · رله کمکی')}</span>` : ''}
+            </div>
             <p class="caption" style="margin:0 0 10px">${esc(t(cloudProv === 'deno' ? 'ext.workerSubDeno' : cloudProv === 'huggingface' ? 'ext.workerSubHf' : 'ext.workerSub'))}</p>
             <div class="ed-grid">
               <label class="field">
@@ -4582,12 +4907,17 @@
               </label>
               <label class="field">
                 <span>${esc(t(cloudProv === 'deno' ? 'ext.workerHostDeno' : cloudProv === 'huggingface' ? 'ext.workerHostHf' : 'ext.workerHost'))}</span>
-                <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'my-sayeban.yourname.workers.dev'}" value="${esc((wb && wb.workerHost) || '')}">
+                <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'edge.yourdomain.com'}" value="${esc((wb && wb.workerHost) || '')}">
               </label>
-              <label class="field ed-span2">
+              <label class="field ${cloudProv === 'cloudflare' ? '' : 'ed-span2'}">
                 <span>${esc(t('ext.workerCleanIp'))}</span>
                 <input class="input ltr" id="worker-clean-in" placeholder="104.16.132.229" value="${esc((wb && wb.cleanIp) || '')}">
               </label>
+              ${cloudProv === 'cloudflare' ? `
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Fallback Relay / ProxyIP (optional)' : 'رله کمکی / ProxyIP (اختیاری)')}</span>
+                <input class="input ltr" id="worker-relay-in" placeholder="cdn.xn--b6gac.eu.org" value="${esc((wb && wb.relayHost) || '')}">
+              </label>` : ''}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
               <button type="button" class="btn primary small" id="worker-gen-btn">${ICONS.plus} ${esc(t('ext.workerGenBtn'))}</button>
@@ -4737,14 +5067,14 @@
             ? `<div class="hero-error" style="margin-bottom:10px">${esc(inst.error)}</div>` : ''}
           <div style="padding-bottom:10px;border-bottom:1px solid var(--border-soft);margin-bottom:10px">
             <div class="ed-grid">
-              <div class="field">
+              <div class="field" style="min-width:0">
                 <span>${esc(t('ext.psiphonRegion'))}</span>
-                <button type="button" class="btn ghost" id="psi-country-btn" style="justify-content:space-between;width:100%" data-tip="${esc(lang === 'en' ? 'Open country selector & auto-recommend fastest region' : 'باز کردن لیست کشورها با پرچم، تست همه و پیشنهاد بهترین کشور')}">
-                  <span style="display:inline-flex;align-items:center;gap:8px">
+                <button type="button" class="btn ghost psi-country-trigger" id="psi-country-btn" data-tip="${esc(lang === 'en' ? 'Open country selector & auto-recommend fastest region' : 'باز کردن لیست کشورها با پرچم، تست همه و پیشنهاد بهترین کشور')}">
+                  <span class="psi-country-main">
                     ${psSet.region ? flagImg(String(psSet.region).toLowerCase(), 18) : ICONS.globe}
                     <span>${esc(psSet.region ? String(psSet.region).toUpperCase() : (lang === 'en' ? 'Auto (Best Country)' : 'خودکار (انتخاب هوشمند)'))}</span>
                   </span>
-                  <span class="caption" style="margin:0">${esc(lang === 'en' ? 'Choose / Test' : 'انتخاب / تست همه')}</span>
+                  <span class="caption psi-country-cta">${esc(lang === 'en' ? 'Choose / Test' : 'انتخاب / تست همه')}</span>
                 </button>
               </div>
               <div class="field" style="justify-content:flex-end">
@@ -5184,9 +5514,54 @@
             `;
           })()}
         </section>
+        <div id="ext-configless-host" data-ext-panel="configless" ${extHide('configless')} style="grid-column:1 / -1"></div>
       </div>
     `;
 
+    const cfglessHost = $('#ext-configless-host', root);
+    const jumpFromConfigless = (targetView, targetExtTab, targetSel) => {
+      if (targetView === 'extensions' && targetExtTab) {
+        setExtTab(targetExtTab);
+      } else if (targetView) {
+        if (targetExtTab) state.extTab = targetExtTab;
+        switchView(targetView);
+      }
+      if (targetSel) {
+        setTimeout(() => {
+          const el = document.querySelector(targetSel);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const card = el.closest('.card') || el;
+            card.classList.add('search-highlight');
+            setTimeout(() => card.classList.remove('search-highlight'), 2400);
+          }
+        }, 90);
+      }
+    };
+    const mountConfigless = () => {
+      if (!cfglessHost || !window.SayebanConfiglessUI) return;
+      cfglessHost.dataset.loaded = '1';
+      window.SayebanConfiglessUI.renderConfiglessPanel(cfglessHost, {
+        toast,
+        onNodesChanged: async () => { await refreshStateQuiet(); },
+        onNavigate: jumpFromConfigless,
+        onOpenWireGuardModal: () => {
+          if (window.SayebanV33UI && typeof window.SayebanV33UI.openWireGuardModal === 'function') {
+            window.SayebanV33UI.openWireGuardModal({
+              nodes: (state.S && state.S.nodes) || [],
+              toast,
+              copyText,
+              onChanged: (st) => { if (st) state.S = st; renderActiveView(); },
+            });
+          } else {
+            switchView('configs');
+          }
+        },
+      });
+    };
+    if (cfglessHost && (extTab === 'configless' || extTab === 'all')) {
+      mountConfigless();
+    }
     const setExtTab = (tabId) => {
       state.extTab = tabId || 'free';
       $$('[data-ext-tab]', root).forEach((btn) => {
@@ -5197,6 +5572,10 @@
       $$('[data-ext-panel]', root).forEach((el) => {
         el.hidden = state.extTab !== 'all' && el.dataset.extPanel !== state.extTab;
       });
+      renderNav();
+      if ((state.extTab === 'configless' || state.extTab === 'all') && cfglessHost && !cfglessHost.dataset.loaded) {
+        mountConfigless();
+      }
     };
     $$('[data-ext-tab]', root).forEach((btn) => btn.addEventListener('click', () => setExtTab(btn.dataset.extTab)));
     $$('[data-ext-jump]', root).forEach((btn) => btn.addEventListener('click', () => setExtTab(btn.dataset.extJump)));
@@ -5466,11 +5845,13 @@
       const provider = $('#worker-provider', root)?.value || state.cloudProvider || 'cloudflare';
       const workerHost = ($('#worker-host-in', root)?.value || '').trim();
       const cleanIp = ($('#worker-clean-in', root)?.value || '').trim();
+      const relayHost = ($('#worker-relay-in', root)?.value || '').trim();
       try {
         const res = await api('POST', '/api/free/worker-bundle', {
           provider,
           workerHost,
           cleanIp,
+          relayHost,
           importNode: Boolean(workerHost),
         });
         state.workerBundle = res;
@@ -8126,6 +8507,7 @@
       { fa: 'رله‌های VPNGate و OpenVPN', en: 'VPNGate Relays & OpenVPN', view: 'extensions', extTab: 'free', sel: '#vpngate-fetch-btn', tagFa: 'ابزارها', tagEn: 'Tools', kw: 'ovpn vpngate 502' },
       { fa: 'کانفیگ بهینه یوتیوب و گوگل (ضد DPI)', en: 'YouTube & Google Fast Preset', view: 'extensions', extTab: 'free', sel: '#yt-preset-btn', tagFa: 'ابزارها', tagEn: 'Tools', kw: 'youtube google dpi fragment greentunnel' },
       { fa: 'سرور ابری رایگان (Cloudflare / Deno / HF)', en: 'Free Cloud Worker Builder', view: 'extensions', extTab: 'free', sel: '#ext-worker-section', tagFa: 'ابزارها', tagEn: 'Tools', kw: 'cloudflare worker deno huggingface' },
+      { fa: 'Aether (MASQUE / WARP / Gool) و Firefox VPN (Arman)', en: 'Aether (MASQUE/Gool) & Firefox VPN (Arman)', view: 'extensions', extTab: 'configless', sel: '#ext-configless-host', tagFa: 'بدون کانفیگ', tagEn: 'Config-Free', kw: 'aether masque gool ironclad firefox mozilla arman fastly' },
       { fa: 'Cloudflare WARP و WARP-in-WARP', en: 'Cloudflare WARP & Chaining', view: 'extensions', extTab: 'warp_tor', sel: '#warp-enable', tagFa: 'وارپ/تور', tagEn: 'WARP/Tor', kw: 'warp wireguard amnezia plus endpoint' },
       { fa: 'شبکه Tor و پل‌های Snowflake/Meek', en: 'Built-in Tor & Bridges', view: 'extensions', extTab: 'warp_tor', sel: '#tor-start-btn', tagFa: 'وارپ/تور', tagEn: 'WARP/Tor', kw: 'tor obfs4 snowflake bridge onion' },
       { fa: 'سایفون (Psiphon) و انتخاب کشور', en: 'Psiphon & Country Picker', view: 'extensions', extTab: 'sidecars', sel: '#psi-country-btn', tagFa: 'سایدکار', tagEn: 'Sidecar', kw: 'psiphon region country ping' },

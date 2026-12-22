@@ -2697,7 +2697,7 @@ function createApp(options = {}) {
       }
     }
 
-    if (resource === 'subscriptions' && method === 'GET') {
+    if (resource === 'subscriptions' && method === 'GET' && rest.length === 0) {
       sendJson(res, 200, { ok: true, subscriptions: store.get().subscriptions });
       return;
     }
@@ -2760,6 +2760,58 @@ function createApp(options = {}) {
       if (!sub) return httpError(res, 404, 'اشتراک پیدا نشد');
       sendJson(res, 200, { ok: true, diff: sub.lastDiff || null });
       return;
+    }
+
+    if (resource === 'subscriptions' && rest[0] && rest[1] === 'share' && method === 'GET') {
+      const st = store.get();
+      const sub = (st.subscriptions || []).find((s) => s.id === rest[0]);
+      if (!sub) return httpError(res, 404, 'اشتراک پیدا نشد');
+      const subUrl = String(sub.url || '').trim();
+      const subName = String(sub.name || 'Sayeban Subscription').trim();
+      const mirrors = Array.isArray(sub.mirrorUrls) ? sub.mirrorUrls.map((m) => String(m || '').trim()).filter(Boolean) : [];
+      const subNodes = (st.nodes || []).filter((n) => n && n.subscriptionId === sub.id);
+      let lockedNodesCount = 0;
+      const rawLinks = [];
+      for (const n of subNodes) {
+        if (n.sybLocked) { lockedNodesCount += 1; continue; }
+        const raw = typeof n.raw === 'string' ? n.raw.trim() : '';
+        if (raw && !raw.startsWith('sayeban://')) rawLinks.push(raw);
+      }
+      const plainLinks = rawLinks.join('\n');
+      const base64Bundle = plainLinks ? Buffer.from(plainLinks, 'utf8').toString('base64') : '';
+      const encUrl = encodeURIComponent(subUrl);
+      const encName = encodeURIComponent(subName);
+      const deepLinks = subUrl ? {
+        v2rayng: `v2rayng://install-sub?url=${encUrl}&name=${encName}`,
+        hiddify: `hiddify://import/${encUrl}#${encName}`,
+        v2box: `v2box://install-sub?url=${encUrl}&name=${encName}`,
+        streisand: `streisand://import/${encUrl}`,
+        clash: `clash://install-config?url=${encUrl}&name=${encName}`,
+      } : {};
+      const lines = [`${subName}`];
+      if (subUrl) lines.push(subUrl);
+      if (mirrors.length) {
+        lines.push('', 'Mirrors:');
+        for (const m of mirrors) lines.push(m);
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        subscription: {
+          id: sub.id,
+          name: subName,
+          url: subUrl,
+          mirrorUrls: mirrors,
+          count: subNodes.length,
+          shareableNodesCount: rawLinks.length,
+          lockedNodesCount,
+          usage: sub.usage || null,
+          updatedAt: sub.updatedAt || null,
+          deepLinks,
+          plainLinks,
+          base64Bundle,
+          shareText: lines.join('\n'),
+        },
+      });
     }
 
     if (resource === 'subscriptions' && rest[0] && rest[1] === 'auto' && method === 'POST') {
@@ -4121,6 +4173,7 @@ function createApp(options = {}) {
             uuid: body.uuid,
             cleanIp: body.cleanIp,
             wsPath: body.wsPath,
+            relayHost: body.relayHost,
           });
           let importedNode = null;
           let warning = null;

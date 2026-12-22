@@ -110,6 +110,25 @@ function defaultState() {
       psiphon: {
         region: '',
       },
+      aether: {
+        enabled: false,
+        transport: 'masque',
+        scanMode: 'balanced',
+        port: 1819,
+        noize: false,
+        torInside: false,
+        team: '',
+        handshakeVia: '',
+        autoAddNode: true,
+      },
+      firefoxVpn: {
+        enabled: false,
+        proxyPort: 10810,
+        dashboardPort: 10820,
+        rotateQuotaPercent: 95,
+        preferredLocation: 'auto',
+        autoAddNode: true,
+      },
       icmp: {
         server: '',
         password: '',
@@ -130,6 +149,7 @@ function defaultState() {
       autoPortFallback: true,
       desktopNotifications: true,
       clipboardMonitor: false,
+      trafficMonitorEnabled: false,
       dnsLeakProtection: true,
       fragmentEnabled: false,
       fragmentPreset: 'standard',

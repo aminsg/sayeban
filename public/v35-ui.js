@@ -328,7 +328,7 @@
         </div>
 
         <div class="nic-pro-toolbar">
-          <select class="input select-compact ltr nic-adapter-sel" id="nic-adapter-sel" aria-label="${esc(isEn ? 'Network adapter' : 'انتخاب کارت شبکه')}">
+          <select class="input select-compact nic-adapter-sel" dir="auto" id="nic-adapter-sel" aria-label="${esc(isEn ? 'Network adapter' : 'انتخاب کارت شبکه')}">
             <option value="auto">${esc(isEn ? 'All Adapters' : 'همه کارت‌ها')}</option>
           </select>
           <div class="nic-legend" aria-hidden="true">

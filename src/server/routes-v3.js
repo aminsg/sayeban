@@ -73,6 +73,21 @@ const {
   exportFullProfileBundle,
   importFullProfileBundle,
 } = require('../v35-suite');
+const {
+  DEFAULT_AETHER_SETTINGS,
+  DEFAULT_FIREFOX_VPN_SETTINGS,
+  FIREFOX_VPN_LOCATIONS,
+  normalizeAetherSettings,
+  normalizeFirefoxVpnSettings,
+  probeFirefoxDashboard,
+  fetchFirefoxLocations,
+  selectFirefoxLocationOnCore,
+  addFirefoxAccountOnCore,
+  removeFirefoxAccountOnCore,
+  fetchRiseupVpnNodes,
+  upsertLocalSocksNode,
+  ConfiglessVpnManager,
+} = require('../configless-vpns');
 
 /**
  * Modular HTTP route handler for Sayeban 3.0 features & Settings Reset.
@@ -107,6 +122,10 @@ function createV3Router({
   runWatchdogCheck = null,
 }) {
   const localNicMonitor = nicMonitor || new SystemNicMonitor();
+  const localConfigless = new ConfiglessVpnManager({
+    supervisor: sidecars && sidecars.supervisor ? sidecars.supervisor : null,
+    resourcesDir: resourcesDir || '',
+  });
   return async function handleV3(req, res, url, segments) {
     const method = req.method;
     const resource = segments[1];
@@ -922,7 +941,34 @@ function createV3Router({
         status: sp.get('status') || '',
         q: sp.get('q') || '',
       });
+      if (sub2 === 'toggle' && method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        const enabled = Boolean(body.enabled);
+        store.update((s) => {
+          if (!s.settings) s.settings = {};
+          s.settings.trafficMonitorEnabled = enabled;
+        });
+        store.save();
+        if (engine) {
+          engine.trafficMonitorEnabled = enabled;
+          engine.historyLimit = enabled ? 1500 : 120;
+        }
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, enabled, warning });
+      }
       if (sub2 === 'flows' && method === 'GET') {
+        const enabled = Boolean((store.get().settings || {}).trafficMonitorEnabled);
+        if (!enabled) {
+          return sendJson(res, 200, {
+            ok: true,
+            enabled: false,
+            total: 0,
+            matched: 0,
+            apps: [],
+            items: [],
+          });
+        }
         const limit = Math.max(10, Math.min(1000, Number(url.searchParams.get('limit')) || 250));
         const all = getAllFlows();
         const filtered = filterTrafficFlows(all, readFilters(url.searchParams));
@@ -930,6 +976,7 @@ function createV3Router({
         const apps = Array.from(new Set(all.map((f) => f && (f.app || f.process)).filter(Boolean))).sort();
         return sendJson(res, 200, {
           ok: true,
+          enabled: true,
           total: all.length,
           matched: filtered.length,
           apps,
@@ -1065,7 +1112,7 @@ function createV3Router({
           else if (binId === 'xray' && installers.installXray) installFn = () => installers.installXray({ proxyPort });
           else if (binId === 'mihomo' && installers.installMihomo) installFn = () => installers.installMihomo({ proxyPort });
           else if (binId === 'tor' && installers.installTor) installFn = () => installers.installTor({ proxyPort });
-          else if (['psiphon', 'dnstt', 'i2p', 'icmp', 'cloudflared', 'openvpn', 'hysteria', 'gost', 'slipstream', 'naive', 'amneziawg'].includes(binId) && installers.installSidecar) {
+          else if (['psiphon', 'dnstt', 'i2p', 'icmp', 'cloudflared', 'openvpn', 'hysteria', 'gost', 'slipstream', 'naive', 'amneziawg', 'aether', 'arman-vpn'].includes(binId) && installers.installSidecar) {
             installFn = () => installers.installSidecar(binId, { proxyPort });
           } else if (binId === 'geoip' || binId === 'geosite') {
             installFn = () => installGeoDatabase(binId, { resourcesDir: resourcesDir || '', proxyPort });
@@ -1447,6 +1494,208 @@ function createV3Router({
           return sendJson(res, 200, { ok: true, hotkeys: next, defaults: DEFAULT_GLOBAL_HOTKEYS });
         } catch (err) {
           return httpError(res, 400, err.message);
+        }
+      }
+    }
+
+    // Config-Free VPNs: Aether (MASQUE/WARP/Gool) & Arman VPN (Firefox VPN / Mozilla IP Protection)
+    if (resource === 'v3' && rest[0] === 'configless') {
+      const target = rest[1] || '';
+      const action = rest[2] || '';
+      if (target === 'status' && method === 'GET') {
+        const status = await localConfigless.getStatus((store.get() && store.get().settings) || {});
+        return sendJson(res, 200, status);
+      }
+      if (target === 'aether' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          if (action === 'config') {
+            const cur = ((store.get().settings || {}).aether) || DEFAULT_AETHER_SETTINGS;
+            const next = normalizeAetherSettings(body, cur);
+            store.update((s) => { s.settings.aether = next; });
+            store.save();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, aether: next });
+          }
+          if (action === 'install') {
+            if (!installers.installSidecar) return httpError(res, 501, 'نصب‌کننده داخلی در دسترس نیست.');
+            const proxyPort = engine && engine.status === 'running' ? engine.mixedPort : null;
+            const out = await runVerifiedBinaryInstall('aether', () => installers.installSidecar('aether', { proxyPort }), { resourcesDir: resourcesDir || '' });
+            broadcastState();
+            return sendJson(res, 200, out);
+          }
+          if (action === 'start') {
+            const cfg = ((store.get().settings || {}).aether) || DEFAULT_AETHER_SETTINGS;
+            const merged = Object.keys(body || {}).length ? normalizeAetherSettings(body, cfg) : cfg;
+            store.update((s) => { s.settings.aether = merged; });
+            store.save();
+            const run = localConfigless.startAether(merged);
+            if (merged.autoAddNode !== false) {
+              upsertLocalSocksNode(store, { id: 'configless-aether', name: `Aether (${merged.transport.toUpperCase()})`, port: merged.port, tag: 'aether' });
+            }
+            broadcastState();
+            return sendJson(res, 200, { ok: true, runtime: run, state: publicState() });
+          }
+          if (action === 'stop') {
+            const run = localConfigless.stopAether();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, runtime: run });
+          }
+          if (action === 'add-node') {
+            const cfg = ((store.get().settings || {}).aether) || DEFAULT_AETHER_SETTINGS;
+            const port = body.port !== undefined ? body.port : cfg.port;
+            const node = upsertLocalSocksNode(store, { id: 'configless-aether', name: `Aether (${String(cfg.transport || 'masque').toUpperCase()})`, port, tag: 'aether' });
+            broadcastState();
+            return sendJson(res, 200, { ok: true, node, state: publicState() });
+          }
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (target === 'firefox' && action === 'locations' && method === 'GET') {
+        try {
+          const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+          const out = await fetchFirefoxLocations({ dashboardPort: cfg.dashboardPort || 10820 });
+          return sendJson(res, 200, out);
+        } catch {
+          return sendJson(res, 200, { ok: true, source: 'builtin-catalog', locations: FIREFOX_VPN_LOCATIONS });
+        }
+      }
+      if (target === 'firefox' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          if (action === 'config') {
+            const cur = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const next = normalizeFirefoxVpnSettings(body, cur);
+            store.update((s) => { s.settings.firefoxVpn = next; });
+            store.save();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, firefoxVpn: next });
+          }
+          if (action === 'install') {
+            if (!installers.installSidecar) return httpError(res, 501, 'نصب‌کننده داخلی در دسترس نیست.');
+            const proxyPort = engine && engine.status === 'running' ? engine.mixedPort : null;
+            const out = await runVerifiedBinaryInstall('arman-vpn', () => installers.installSidecar('arman-vpn', { proxyPort }), { resourcesDir: resourcesDir || '' });
+            broadcastState();
+            return sendJson(res, 200, out);
+          }
+          if (action === 'start') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const merged = Object.keys(body || {}).length ? normalizeFirefoxVpnSettings(body, cfg) : cfg;
+            store.update((s) => { s.settings.firefoxVpn = merged; });
+            store.save();
+            const run = localConfigless.startFirefox(merged);
+            if (merged.autoAddNode !== false) {
+              const locLabel = merged.preferredLocation && merged.preferredLocation !== 'auto' ? ` · ${merged.preferredLocation.toUpperCase()}` : ' · Auto';
+              upsertLocalSocksNode(store, { id: 'configless-firefox-vpn', name: `Firefox VPN${locLabel}`, port: merged.proxyPort, tag: 'firefox-vpn' });
+            }
+            broadcastState();
+            return sendJson(res, 200, { ok: true, runtime: run, state: publicState() });
+          }
+          if (action === 'connect') {
+            const cur = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const merged = normalizeFirefoxVpnSettings({ preferredLocation: body.location || body.preferredLocation || cur.preferredLocation || 'auto' }, cur);
+            store.update((s) => { s.settings.firefoxVpn = merged; });
+            store.save();
+            const coreSynced = await selectFirefoxLocationOnCore(merged.dashboardPort, merged.preferredLocation);
+            let started = false;
+            if (!localConfigless.procs.firefox) {
+              try {
+                localConfigless.startFirefox(merged);
+                started = true;
+              } catch {}
+            }
+            const locObj = FIREFOX_VPN_LOCATIONS.find((l) => l.code === merged.preferredLocation);
+            const locLabel = merged.preferredLocation && merged.preferredLocation !== 'auto'
+              ? ` · ${locObj ? locObj.nameEn : merged.preferredLocation.toUpperCase()}`
+              : ' · Auto';
+            const node = upsertLocalSocksNode(store, {
+              id: 'configless-firefox-vpn',
+              name: `Firefox VPN${locLabel}`,
+              port: merged.proxyPort,
+              tag: 'firefox-vpn',
+            });
+            broadcastState();
+            return sendJson(res, 200, {
+              ok: true,
+              location: merged.preferredLocation,
+              coreSynced: coreSynced.synced,
+              started,
+              node,
+              dashboardUrl: `http://127.0.0.1:${merged.dashboardPort}/app/`,
+              state: publicState(),
+            });
+          }
+          if (action === 'stop') {
+            const run = localConfigless.stopFirefox();
+            broadcastState();
+            return sendJson(res, 200, { ok: true, runtime: run });
+          }
+          if (action === 'add-node') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const port = body.port !== undefined ? body.port : cfg.proxyPort;
+            const locLabel = cfg.preferredLocation && cfg.preferredLocation !== 'auto' ? ` · ${cfg.preferredLocation.toUpperCase()}` : ' · Auto';
+            const node = upsertLocalSocksNode(store, { id: 'configless-firefox-vpn', name: `Firefox VPN${locLabel}`, port, tag: 'firefox-vpn' });
+            broadcastState();
+            return sendJson(res, 200, { ok: true, node, state: publicState() });
+          }
+          if (action === 'account') {
+            const subAction = rest[3] || '';
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            if (subAction === 'add') {
+              const out = await addFirefoxAccountOnCore(cfg.dashboardPort || 10820, body);
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+            }
+            if (subAction === 'remove') {
+              const out = await removeFirefoxAccountOnCore(cfg.dashboardPort || 10820, body.id || body.accountId || '');
+              return sendJson(res, out.ok ? 200 : 400, out);
+            }
+          }
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
+      if (target === 'firefox' && action === 'accounts' && method === 'GET') {
+        try {
+          const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+          const info = await probeFirefoxDashboard(cfg.dashboardPort || 10820);
+          return sendJson(res, 200, { ok: true, ...info });
+        } catch (err) {
+          return sendJson(res, 200, { ok: true, reachable: false, accounts: [], hasAccount: false, error: err.message });
+        }
+      }
+      if (target === 'riseup' && action === 'fetch' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const maxNodes = Math.max(1, Math.min(12, Number(body.maxNodes || 6)));
+          const fetched = await fetchRiseupVpnNodes({ maxNodes });
+          let added = 0;
+          store.update((st) => {
+            st.nodes = Array.isArray(st.nodes) ? st.nodes : [];
+            for (const prof of fetched.profiles) {
+              const idx = st.nodes.findIndex((n) => n && n.id === prof.id);
+              const entry = {
+                ...prof,
+                outbound: null,
+                addedAt: Date.now(),
+              };
+              if (idx >= 0) st.nodes[idx] = { ...st.nodes[idx], ...entry, updatedAt: Date.now() };
+              else { st.nodes.unshift(entry); added += 1; }
+            }
+          });
+          store.save();
+          broadcastState();
+          return sendJson(res, 200, {
+            ok: true,
+            added,
+            totalFetched: fetched.profiles.length,
+            totalGateways: fetched.totalGateways,
+            locations: fetched.locations,
+            nodes: fetched.profiles.map((p) => ({ id: p.id, name: p.name, host: p.host, port: p.port, country: p.country })),
+            state: publicState(),
+          });
+        } catch (err) {
+          return httpError(res, 502, err.message || 'دریافت سرورهای RiseupVPN ناموفق بود.');
         }
       }
     }

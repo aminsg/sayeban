@@ -7,7 +7,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { spawn, execFile } = require('child_process');
-const { buildConfig, cleanPort } = require('./config');
+const { buildConfig, cleanPort, filterValidSingBoxNodes, findLocalRuleSet } = require('./config');
 const { buildXrayConfig } = require('./xray-config');
 const { buildMihomoConfig } = require('./mihomo-config');
 const { ensureDir, xrayBinaryPath, mihomoBinaryPath, hysteriaBinaryPath, gostBinaryPath } = require('./paths');
@@ -420,7 +420,12 @@ class EngineManager extends EventEmitter {
         ? { enabled: true, user: String(settings.authUser), pass: String(settings.authPass) }
         : null;
 
-      const nodes = (state.nodes || []).filter((n) => n && n.outbound && n.outbound.server && n.outbound.server_port);
+      this.trafficMonitorEnabled = Boolean(settings.trafficMonitorEnabled);
+      this.historyLimit = this.trafficMonitorEnabled ? 1500 : 120;
+      const allRawNodes = (state.nodes || []).filter((n) => n && n.outbound && n.outbound.server && n.outbound.server_port);
+      const nodes = runOpts.singleNodeOnlyId
+        ? allRawNodes.filter((n) => n.id === runOpts.singleNodeOnlyId)
+        : allRawNodes;
       const wiCfg = settings.warpInWarp && settings.warpInWarp.enabled && settings.warpInWarp.innerPrivateKey
         ? settings.warpInWarp
         : null;
@@ -581,13 +586,24 @@ class EngineManager extends EventEmitter {
         configPath = path.join(this.runtimeDir, 'gost-config.json');
         fs.writeFileSync(configPath, JSON.stringify(gostCfg, null, 2), 'utf8');
       } else {
-        const config = buildConfig(state, {
+        const { valid: sbValid, skipped: sbSkipped } = filterValidSingBoxNodes(nodes);
+        if (sbSkipped.length) {
+          const skipMsg = `${sbSkipped.length} کانفیگ ناسازگار/ناقص برای جلوگیری از خطا موقتاً نادیده گرفته شد (${sbSkipped.slice(0, 2).map((x) => x.name).join('، ')}).`;
+          this.warning = this.warning ? `${this.warning} ${skipMsg}` : skipMsg;
+        }
+        const allLocalCached = ['geosite-ir', 'geoip-ir', 'geosite-category-ads-all']
+          .every((tag) => Boolean(findLocalRuleSet(tag, this.runtimeDir, this.resourcesDir)));
+        const skipRemote = runOpts.skipRemoteRules !== undefined
+          ? Boolean(runOpts.skipRemoteRules)
+          : !allLocalCached;
+        const effectiveState = runOpts.singleNodeOnlyId ? { ...state, nodes: sbValid } : state;
+        const config = buildConfig(effectiveState, {
           runtimeDir: this.runtimeDir,
           resourcesDir: this.resourcesDir,
           mixedPort: this.mixedPort,
           apiPort: this.apiPort,
           apiSecret: this.secret,
-          nodeTags: nodes.map((n) => `node-${n.id}`),
+          nodeTags: sbValid.map((n) => `node-${n.id}`),
           selectedTag: this.selectedTag,
           warpOutbound,
           warp2Outbound,
@@ -596,7 +612,7 @@ class EngineManager extends EventEmitter {
           dnsttPort,
           i2pPort,
           icmpPort,
-          skipRemoteRuleSets: Boolean(runOpts.skipRemoteRules),
+          skipRemoteRuleSets: skipRemote,
         });
         configPath = path.join(this.runtimeDir, 'config.json');
         fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
@@ -692,13 +708,14 @@ class EngineManager extends EventEmitter {
           throw new Error('موتور پیش از آماده شدن متوقف شد.');
         }
         this.readinessStage = 'api_available';
-        await this._connectEvents();
         try {
-          await this._api('PUT', '/proxies/proxy', { name: this.selectedTag }, 3000);
+          await this._api('PUT', '/proxies/proxy', { name: this.selectedTag }, 1800);
         } catch {
           // selector default already matches; not fatal
         }
-        await this._refreshProxies().catch(() => {});
+        // Attach events and proxy refresh without blocking connect completion
+        void this._connectEvents().catch(() => {});
+        void this._refreshProxies().catch(() => {});
       }
 
       if (mode === 'system') {
@@ -727,12 +744,21 @@ class EngineManager extends EventEmitter {
     } catch (err) {
       const rawMsg = `${err && err.message ? err.message : ''}\n${this.engineLogs.slice(-25).join('\n')}`;
       const ruleSetFailed = this.coreType === 'sing-box' && /initial rule-set|rule-set\[\d+\]/i.test(rawMsg);
+      const configDecodeFailed = this.coreType === 'sing-box' && /decode config|unknown field|invalid outbound|outbound\[|endpoint\[|missing .*key/i.test(rawMsg);
       await this._cleanupFailedStart({ keepSystemProxy: Boolean(runOpts.keepExistingSystemProxy) });
       if (ruleSetFailed && !runOpts.skipRemoteRules) {
         // Geo rule-sets could not be downloaded (blocked GitHub / proxy not ready yet): start without them.
         this._setStatus('stopped');
         const info = await this.start(state, { ...runOpts, skipRemoteRules: true });
         this.warning = 'لیست‌های جغرافیایی (geosite/geoip ایران و تبلیغات) دانلود نشدند؛ برنامه با لیست داخلی اجرا شد. بعد از اتصال، از بخش «قوانین» گزینه به‌روزرسانی لیست‌ها را بزنید.';
+        this.emit('state');
+        return info;
+      }
+      if (configDecodeFailed && !runOpts.singleNodeOnlyId && this.selectedTag && this.selectedTag.startsWith('node-')) {
+        const onlyId = this.selectedTag.slice(5);
+        this._setStatus('stopped');
+        const info = await this.start(state, { ...runOpts, skipRemoteRules: true, singleNodeOnlyId: onlyId });
+        this.warning = 'یک یا چند کانفیگ ناسازگار دیگر در لیست مانع شروع هسته بود؛ اتصال به‌صورت ایمن فقط با سرور انتخاب‌شده برقرار شد.';
         this.emit('state');
         return info;
       }
@@ -1145,16 +1171,18 @@ class EngineManager extends EventEmitter {
   async _waitForTcpPort(port, host = '127.0.0.1', timeoutMs = 12000) {
     const deadline = Date.now() + timeoutMs;
     let lastErr = null;
+    let delay = 35;
     while (Date.now() < deadline) {
       if (this.exitInfo) throw new Error('موتور پیش از آماده شدن متوقف شد.');
       const ok = await new Promise((resolve) => {
-        const s = net.connect({ port, host, timeout: 600 });
+        const s = net.connect({ port, host, timeout: 350 });
         s.once('connect', () => { s.destroy(); resolve(true); });
         s.once('timeout', () => { s.destroy(); resolve(false); });
         s.once('error', (err) => { lastErr = err; s.destroy(); resolve(false); });
       });
       if (ok) return;
-      await sleep(160);
+      await sleep(delay);
+      delay = Math.min(100, delay + 15);
     }
     throw new Error(`موتور در زمان مقرر آماده نشد (${lastErr ? lastErr.message : 'timeout'}).`);
   }
@@ -1162,14 +1190,16 @@ class EngineManager extends EventEmitter {
   async _waitForApi(timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     let lastErr = null;
+    let delay = 40;
     while (Date.now() < deadline) {
       if (this.exitInfo) throw new Error('موتور پیش از آماده شدن متوقف شد.');
       try {
-        await this._api('GET', '/proxies', null, 800);
+        await this._api('GET', '/proxies', null, 450);
         return;
       } catch (err) {
         lastErr = err;
-        await sleep(180);
+        await sleep(delay);
+        delay = Math.min(120, delay + 20);
       }
     }
     throw new Error(`موتور در زمان مقرر آماده نشد (${lastErr ? lastErr.message : 'timeout'}).`);
@@ -1283,19 +1313,22 @@ class EngineManager extends EventEmitter {
 
   _startSafetyLoop() {
     this._stopTimers();
+    const intervalMs = this.trafficMonitorEnabled ? 1600 : 4500;
     this.safetyTimer = setInterval(async () => {
       if (this.status !== 'running' || this.stopping) return;
       this.tick += 1;
-      try {
-        const data = await this._api('GET', '/connections', null, 2500);
-        if (data && Array.isArray(data.connections)) this._handleSnapshot(data);
-      } catch {
-        // engine API may be briefly unavailable while stopping
+      if (this.trafficMonitorEnabled || !this.ws || this.ws.readyState !== 1) {
+        try {
+          const data = await this._api('GET', '/connections', null, 2000);
+          if (data && Array.isArray(data.connections)) this._handleSnapshot(data);
+        } catch {
+          // engine API may be briefly unavailable while stopping
+        }
       }
       if (this.tick % 2 === 0) {
         await this._refreshProxies().catch(() => {});
       }
-    }, 1600);
+    }, intervalMs);
     if (this.safetyTimer.unref) this.safetyTimer.unref();
   }
 

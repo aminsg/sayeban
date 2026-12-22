@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.5.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.7.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-164%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-173%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -57,6 +57,26 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 - **Safe local operation** — Built-in SSRF/DNS-rebinding guards, Origin checks on mutating routes, Tor cookie authentication, AES-256-GCM encrypted vault, and redacted diagnostic exports.
 
 ---
+
+## What's New in v3.7
+
+| Area | Highlights |
+| --- | --- |
+| **Built-in Firefox VPN Modal** | Manage Mozilla accounts (email/password, 2FA, or session token), install/start the local core, and pick countries directly inside Sayeban without external forms. |
+| **Dashboard Quick Shortcuts** | Prominent 1-click cards on the Dashboard for **Firefox VPN**, **Aether (WARP/MASQUE)**, and live **RiseupVPN** server fetching. |
+| **Native RiseupVPN & Proton Shortcut** | Fetches live RiseupVPN OpenVPN gateways and anonymous certs straight into Servers; ProtonVPN row opens the built-in WireGuard `.conf` importer. Honest notes explain why closed-API tools (Opera Proxy, Lantern) stay external. |
+| **403 Fix & Layout Polish** | Reverse-proxied same-origin requests now pass CSRF checks while cross-site requests stay blocked (403); fixed Psiphon country button overflow and widened the NIC adapter combobox. |
+| **Responsive Mobile Web UI** | Full narrow-viewport polish: swipeable subtabs, contained scrollable tables, mobile-friendly modals, compact headers, clean touch targets, and hidden sticky hover tooltips on touch screens. |
+
+## What's New in v3.6
+
+| Area | Highlights |
+| --- | --- |
+| **Flat Free Access & No-Config Navigation** | Dedicated top-level **Free Access** sidebar group with direct **Free Configs** and **No-Config VPN** entries, quick-launch cards, and an actionable comparison table where every row opens its tool directly. |
+| **Firefox VPN (Arman VPN) Fix & Country Picker** | Unified binary detection across `resources/cores/arman-vpn/` and `resources/bin/` with alias support, 4-step account workflow, live dashboard status, country list (local core → Mozilla serverlist → built-in), **Best Location (Auto)**, and direct connect. |
+| **Obfuscated Cloudflare Worker Builder** | Runtime base64-decoded script with zero sensitive keywords, `0-RTT (?ed=2048)`, IPv6 support, optional fallback relay (`ProxyIP`), benign landing page, and custom-domain guidance. |
+| **Bad-Config Isolation & Faster Connect** | Strict outbound validation/sanitization across `sing-box`, `Xray`, and `Mihomo` plus automatic single-node fallback retry; faster readiness loops, cold-start skip of uncached rule-sets, and non-blocking WS init. |
+| **Low-Resource Traffic Monitor** | Traffic Monitor is now **OFF by default** to minimize CPU & RAM usage, with a clean ON/OFF toggle button inside the monitor view. |
 
 ## What's New in v3.4
 
