@@ -17,6 +17,32 @@ const APP_VERSION = readPackageVersion();
 
 const CHANGELOG = [
   {
+    version: '3.8.0',
+    date: '2026-12-23',
+    titleFa: 'سایه‌بان ۳.۸ — مرکز کامل ابزارهای اندروید، اصلاح دکمه اتصال، کش پایدار باینری در ویندوز و بیلدر حرفه‌ای v3',
+    titleEn: 'Sayeban 3.8 — Native Android Tools Hub, Tunnel Stability Fixes, Persistent Windows Binary Cache & Smart Builder v3',
+    categories: [
+      { key: 'feat', labelFa: 'ویژگی‌های جدید', labelEn: 'New Features' },
+      { key: 'sec', labelFa: 'ضدسانسور و امنیت', labelEn: 'Anti-DPI & Security' },
+      { key: 'ops', labelFa: 'بسته‌بندی و ساخت', labelEn: 'Build & Packaging' },
+      { key: 'fix', labelFa: 'پایداری و بهبود', labelEn: 'Stability & Fixes' },
+    ],
+    changesFa: [
+      '[feat] افزودن مرکز کامل ابزارهای بومی اندروید (تب ابزارها) شامل ۵ بخش: رایگان (فیدهای گیت‌هاب، پروکسی‌های SOCKS5/HTTP، VPNGate و RiseupVPN)، WARP/WG (ثبت‌نام واقعی کلودفلر، کلید X25519 خالص، خروجی AmneziaWG، اسکنر اندپوینت و سازنده سرورلس)، Tor/DNS (Tor، DNSTT، Slipstream، NaiveProxy و Aether)، فایرفاکس (فهرست زنده موزیلا و کنترل هسته محلی) و پیشرفته (تست DPI با فرگمنت و پنهان‌سازی متن/JSON).',
+      '[fix] رفع خطاهای اتصال تونل اندروید (نگه‌داشتن پیام خطا پس از توقف، باز کردن خطای واقعی InvocationTargetException، اصلاح DNS بوت‌استرپ و قواعد v1.11 و اجرای ایمن سرویس پس‌زمینه در اندروید ۱۴/۱۵) همراه با کنسول لاگ زنده.',
+      '[ops] ارتقای کامل اسکریپت build-windows.bat (Smart Builder v3) با ظاهر حرفه‌ای رنگی، نمایش وضعیت آماده‌باش محیط، زمان‌سنج ساخت، منوی ۶ حالته (شامل Lite و Refresh) و پشتیبانی از کش پایدار باینری‌ها در ویندوز (%LOCALAPPDATA%\\Sayeban\\build-cache).',
+      '[ops] افزودن پشتیبانی کش دائمی به scripts/fetch-engine.mjs برای sing-box، wintun، Tor، قوانین Geo، Xray و Mihomo با پارامترهای --cache و --force جهت جلوگیری از دانلود تکراری در بیلدهای بعدی.',
+      '[sec] بهبود پایپ‌لاین انتشار خودکار GitHub Actions برای ساخت هم‌زمان ویندوز، لینوکس و اندروید همراه با فایل SHA256SUMS.txt.',
+    ],
+    changesEn: [
+      '[feat] Added the native Android Tools Hub with 5 sub-tabs: Free Configs (GitHub feeds, SOCKS5/HTTP pools, live VPNGate & RiseupVPN), WARP/WG (real Cloudflare registration, pure-Kotlin X25519, AmneziaWG export, endpoint scanner & Serverless builder), Tor/DNS (Tor, DNSTT, Slipstream, NaiveProxy, Aether), Firefox VPN (live Mozilla serverlist & local core control), and Advanced (DPI probe + fragment tester & cover-text/JSON steganography).',
+      '[fix] Fixed Android tunnel connect failures (preserved error details across stop, unwrapped InvocationTargetException, hardened bootstrap DNS & v1.11 rules, Android 14/15 foreground service safety) and added live Logs console.',
+      '[ops] Upgraded build-windows.bat to Smart Builder v3 with ANSI banner, pre-flight environment & cache status table, elapsed build timer, 6-option menu (including Lite & Refresh), and persistent Windows binary caching (%LOCALAPPDATA%\\Sayeban\\build-cache).',
+      '[ops] Added persistent cache support to scripts/fetch-engine.mjs (--cache / --force / SAYEBAN_CACHE_DIR) covering sing-box, wintun, Tor, Geo rules, Xray, and Mihomo so future builds skip re-downloading.',
+      '[sec] Refined automated multi-OS GitHub Actions release pipeline for Windows, Linux, and Android with unified SHA256SUMS.txt.',
+    ],
+  },
+  {
     version: '3.7.0',
     date: '2026-12-22',
     titleFa: 'سایه‌بان ۳.۷ — مودال داخلی Firefox VPN، میانبر داشبورد، دریافت زنده RiseupVPN، رفع خطای 403 و رابط کاملاً ریسپانسیو موبایل',

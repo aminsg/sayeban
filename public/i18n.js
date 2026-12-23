@@ -741,7 +741,7 @@
     en: {
       brandName: 'Sayeban',
       brandSub: 'Smart Proxy & Tunnel Console',
-      versionTag: 'v3.7.0 Pro',
+      versionTag: 'v3.8.0 Pro',
       nav: {
         dashboard: 'Smart Dashboard',
         configs: 'Servers & Configs',

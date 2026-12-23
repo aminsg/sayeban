@@ -4,14 +4,15 @@ import android.content.Context
 import android.util.Log
 import java.io.File
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 
 /**
  * Dynamic bridge to SagerNet/sing-box's `io.nekohasekai.libbox` Android AAR.
  *
  * Uses reflection + JDK dynamic Proxy so the Android project compiles cleanly
- * both before and after `libbox.aar` is placed in `app/libs/` (and gracefully
- * tolerates minor PlatformInterface signature differences across sing-box releases).
+ * across sing-box releases, unwraps InvocationTargetException for real error messages,
+ * and properly reads StringBox values returned by TunOptions.
  */
 class LibboxBridge(
     private val context: Context,
@@ -51,11 +52,21 @@ class LibboxBridge(
             String::class.java,
             platformInterfaceClass
         )
-        val service = newServiceMethod.invoke(null, configJson, proxy)
-            ?: error("Libbox.newService returned null")
+        val service = try {
+            newServiceMethod.invoke(null, configJson, proxy)
+        } catch (t: InvocationTargetException) {
+            throw unwrap(t)
+        } ?: error("Libbox.newService returned null")
+
         activeService = service
-        service.javaClass.getMethod("start").invoke(service)
-    }
+        try {
+            service.javaClass.getMethod("start").invoke(service)
+        } catch (t: InvocationTargetException) {
+            activeService = null
+            runCatching { service.javaClass.getMethod("close").invoke(service) }
+            throw unwrap(t)
+        }
+    }.recoverCatching { throw unwrap(it) }
 
     fun resetNetwork() {
         val service = activeService ?: return
@@ -66,6 +77,14 @@ class LibboxBridge(
         val service = activeService ?: return
         activeService = null
         runCatching { service.javaClass.getMethod("close").invoke(service) }
+    }
+
+    private fun unwrap(t: Throwable): Throwable {
+        var cur: Throwable = t
+        while (cur is InvocationTargetException && cur.targetException != null) {
+            cur = cur.targetException
+        }
+        return cur
     }
 
     private fun ensureSetup(libboxClass: Class<*>) {
@@ -84,7 +103,12 @@ class LibboxBridge(
             runCatching { optClass.getMethod("setBasePath", String::class.java).invoke(opts, baseDir.absolutePath) }
             runCatching { optClass.getMethod("setWorkingPath", String::class.java).invoke(opts, workDir.absolutePath) }
             runCatching { optClass.getMethod("setTempPath", String::class.java).invoke(opts, tempDir.absolutePath) }
-            setupWithOptions.invoke(null, opts)
+            runCatching { optClass.getMethod("setFixAndroidStack", Boolean::class.javaPrimitiveType).invoke(opts, true) }
+            try {
+                setupWithOptions.invoke(null, opts)
+            } catch (t: InvocationTargetException) {
+                throw unwrap(t)
+            }
             setupDone = true
             return
         }
@@ -114,7 +138,10 @@ class LibboxBridge(
             "usePlatformAutoDetectInterfaceControl" -> true
             "autoDetectInterfaceControl" -> {
                 val fd = (args?.firstOrNull() as? Number)?.toInt() ?: -1
-                if (fd >= 0) onProtectFd(fd)
+                if (fd >= 0) {
+                    val ok = onProtectFd(fd)
+                    if (!ok) onLog("WARN: VpnService.protect($fd) returned false")
+                }
                 null
             }
             "openTun" -> {
@@ -122,9 +149,8 @@ class LibboxBridge(
                 val mtu = readIntMethod(opts, "getMTU", "getMtu") ?: 1400
                 val v4 = readFirstPrefix(opts, "getInet4Address")
                 val v6 = readFirstPrefix(opts, "getInet6Address")
-                val dns = runCatching {
-                    opts?.javaClass?.getMethod("getDNSServerAddress")?.invoke(opts)?.toString()
-                }.getOrNull()
+                val dns = readStringBox(opts, "getDNSServerAddress")
+                onLog("INFO: Opening TUN (mtu=$mtu, v4=${v4 ?: "default"}, dns=${dns ?: "default"})")
                 onOpenTun(mtu, v4, v6, dns)
             }
             "useProcFS" -> false
@@ -141,12 +167,26 @@ class LibboxBridge(
                 }
                 null
             }
-            "clearDNSCache", "startDefaultInterfaceMonitor", "closeDefaultInterfaceMonitor", "sendNotification" -> null
+            "clearDNSCache",
+            "startDefaultInterfaceMonitor",
+            "closeDefaultInterfaceMonitor",
+            "sendNotification" -> null
             "hashCode" -> System.identityHashCode(this)
             "equals" -> false
             "toString" -> "SayebanPlatformInterface"
             else -> defaultReturnValue(method.returnType)
         }
+    }
+
+    private fun readStringBox(target: Any?, methodName: String): String? {
+        if (target == null) return null
+        return runCatching {
+            val res = target.javaClass.getMethod(methodName).invoke(target) ?: return null
+            if (res is String) return res.takeIf { it.isNotBlank() }
+            // gomobile StringBox exposes getValue(): String
+            val value = runCatching { res.javaClass.getMethod("getValue").invoke(res) as? String }.getOrNull()
+            (value ?: res.toString()).takeIf { it.isNotBlank() && !it.contains('@') }
+        }.getOrNull()
     }
 
     private fun readIntMethod(target: Any?, vararg names: String): Int? {

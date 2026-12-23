@@ -83,6 +83,6 @@ jobs:
       - name: Upload Sayeban Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Sayeban-Android-v3.7.0-APKs
+          name: Sayeban-Android-v3.8.0-APKs
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error

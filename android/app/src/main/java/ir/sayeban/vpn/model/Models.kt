@@ -48,6 +48,26 @@ enum class TunnelPhase {
     ERROR
 }
 
+enum class EngineCore(val id: String, val label: String) {
+    SING_BOX("sing-box", "sing-box (libbox)"),
+    XRAY("xray", "Xray-core"),
+    MIHOMO("mihomo", "Mihomo"),
+    HYSTERIA2("hysteria", "Hysteria2"),
+    GOST("gost", "GoST v3");
+
+    companion object {
+        fun fromId(raw: String): EngineCore = entries.firstOrNull { it.id.equals(raw, true) } ?: SING_BOX
+    }
+}
+
+data class SplitDnsConfig(
+    val enabled: Boolean = false,
+    val aiDns: String = "https://1.0.0.1/dns-query",
+    val streamingDns: String = "https://8.8.8.8/dns-query",
+    val workDns: String = "https://9.9.9.9/dns-query",
+    val workDomains: String = ""
+)
+
 data class NodeItem(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -70,13 +90,16 @@ data class NodeItem(
     val host: String = "",
     val serviceName: String = "",
     val alpn: List<String> = emptyList(),
-    // TLS / Reality
+    // TLS / Reality / PattNG
     val tls: Boolean = false,
     val sni: String = "",
     val fingerprint: String = "",
     val insecure: Boolean = false,
     val realityPublicKey: String = "",
     val realityShortId: String = "",
+    val echConfig: String = "",
+    val cipherSuites: String = "",
+    val fragmentMode: String = "",
     // Hysteria2 / TUIC
     val obfsType: String = "",
     val obfsPassword: String = "",
@@ -87,7 +110,9 @@ data class NodeItem(
     val preSharedKey: String = "",
     val localAddresses: List<String> = emptyList(),
     val reserved: List<Int> = emptyList(),
-    val mtu: Int = 1280
+    val mtu: Int = 1280,
+    // N-Hop Chain detour (optional next-hop node id)
+    val chainViaNodeId: String = ""
 )
 
 data class SubscriptionItem(
@@ -106,12 +131,28 @@ data class SubscriptionItem(
 data class SayebanSettings(
     val language: String = "fa",
     val darkTheme: Boolean = true,
+    // Full 20-theme studio
+    val themeId: String = "midnight-teal",
+    val customAccentHex: String = "",
+    val cardStyle: String = "glass",       // glass, solid, bordered, flat
+    val cornerStyle: String = "balanced",  // sharp, balanced, soft
+    val density: String = "normal",        // compact, normal, spacious
+    // Core & routing
+    val activeCore: EngineCore = EngineCore.SING_BOX,
     val routingMode: RoutingMode = RoutingMode.BYPASS_LAN_AND_IR,
     val dnsServer: String = "https://1.1.1.1/dns-query",
-    val domesticDns: String = "https://dns.shecan.ir/dns-query",
+    val domesticDns: String = "223.5.5.5",
+    val bootstrapDns: String = "223.5.5.5",
+    val splitDns: SplitDnsConfig = SplitDnsConfig(),
     val ipv6Enabled: Boolean = false,
     val mtu: Int = 1400,
+    val mixedPort: Int = 10808,
+    val localProxyEnabled: Boolean = true,
+    val fragmentEnabled: Boolean = false,
     val autoConnectOnBoot: Boolean = false,
+    val customDirectDomains: String = "",
+    val customProxyDomains: String = "",
+    val customBlockDomains: String = "",
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.BYPASS_SELECTED,
     val splitTunnelApps: Set<String> = emptySet(),
     val selectedNodeId: String? = null
@@ -124,11 +165,29 @@ data class TunnelState(
     val connectedSinceMs: Long = 0L,
     val message: String = "",
     val engineAvailable: Boolean = false,
-    val engineVersion: String = ""
+    val engineVersion: String = "",
+    val exitIp: String = "",
+    val realDelayMs: Int? = null
 )
 
 data class InstalledAppInfo(
     val packageName: String,
     val label: String,
     val isSystem: Boolean
+)
+
+data class NotificationEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val timestampMs: Long = System.currentTimeMillis(),
+    val title: String,
+    val body: String,
+    val level: String = "info" // info, ok, warn, error
+)
+
+data class DailyUsageStat(
+    val dayKey: String,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val durationSec: Long = 0L,
+    val lastNodeName: String = ""
 )

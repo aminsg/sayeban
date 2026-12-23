@@ -10,11 +10,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,12 +37,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,15 +52,27 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ir.sayeban.vpn.model.TunnelPhase
 import ir.sayeban.vpn.ui.HomeScreen
+import ir.sayeban.vpn.ui.LabScreen
+import ir.sayeban.vpn.ui.LogsScreen
 import ir.sayeban.vpn.ui.MainViewModel
 import ir.sayeban.vpn.ui.NodesScreen
 import ir.sayeban.vpn.ui.SettingsScreen
 import ir.sayeban.vpn.ui.SubscriptionsScreen
+import ir.sayeban.vpn.ui.ToolsScreen
 import ir.sayeban.vpn.ui.navIcon
+import ir.sayeban.vpn.ui.theme.AmberWarn
+import ir.sayeban.vpn.ui.theme.CyanAccent
+import ir.sayeban.vpn.ui.theme.GreenOk
+import ir.sayeban.vpn.ui.theme.RedErr
 import ir.sayeban.vpn.ui.theme.SayebanTheme
 import ir.sayeban.vpn.vpn.SayebanVpnService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -58,16 +87,43 @@ class MainActivity : ComponentActivity() {
             val nodes by viewModel.nodes.collectAsState()
             val subscriptions by viewModel.subscriptions.collectAsState()
             val tunnel by viewModel.tunnelState.collectAsState()
+            val logs by viewModel.logs.collectAsState()
             val toast by viewModel.toast.collectAsState()
             val busyTesting by viewModel.busyTesting.collectAsState()
             val busySubs by viewModel.busySubs.collectAsState()
             val installedApps by viewModel.installedApps.collectAsState()
+
+            val toolBusy by viewModel.toolBusy.collectAsState()
+            val harvestResult by viewModel.harvestResult.collectAsState()
+            val vpnGateRelays by viewModel.vpnGateRelays.collectAsState()
+            val riseupResult by viewModel.riseupResult.collectAsState()
+            val lastWarp by viewModel.lastWarp.collectAsState()
+            val warpScan by viewModel.warpScan.collectAsState()
+            val cfIpScan by viewModel.cfIpScan.collectAsState()
+            val dpiReport by viewModel.dpiReport.collectAsState()
+            val serverlessBundle by viewModel.serverlessBundle.collectAsState()
+            val firefoxLocations by viewModel.firefoxLocations.collectAsState()
+            val firefoxStatus by viewModel.firefoxStatus.collectAsState()
+            val sidecarStatuses by viewModel.sidecarStatuses.collectAsState()
+            val coreStatuses by viewModel.coreStatuses.collectAsState()
+            val aceReport by viewModel.aceReport.collectAsState()
+            val aiChecks by viewModel.aiChecks.collectAsState()
+            val leakReport by viewModel.leakReport.collectAsState()
+            val cidrResults by viewModel.cidrResults.collectAsState()
+            val ruleConflicts by viewModel.ruleConflicts.collectAsState()
+            val lastGistId by viewModel.lastGistId.collectAsState()
+            val notifications by viewModel.notifications.collectAsState()
+            val usageStats by viewModel.usageStats.collectAsState()
 
             val fa = settings.language == "fa"
             val layoutDir = if (fa) LayoutDirection.Rtl else LayoutDirection.Ltr
             val snackbarHost = remember { SnackbarHostState() }
             val clipboard = LocalClipboardManager.current
             var currentTab by remember { mutableIntStateOf(0) }
+            var serversSubTab by remember { mutableIntStateOf(0) } // 0 = Nodes, 1 = Subs
+            var showLogs by remember { mutableStateOf(false) }
+            var showNotifications by remember { mutableStateOf(false) }
+            var pendingBinaryId by remember { mutableStateOf<String?>(null) }
 
             val notifLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
@@ -80,6 +136,20 @@ class MainActivity : ComponentActivity() {
                     viewModel.selectedNode()?.let { node ->
                         SayebanVpnService.start(this@MainActivity, node.id)
                     }
+                } else {
+                    viewModel.showMessage(
+                        if (fa) "مجوز VPN داده نشد" else "VPN permission was denied"
+                    )
+                }
+            }
+
+            val binaryPickerLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val targetId = pendingBinaryId
+                pendingBinaryId = null
+                if (uri != null && targetId != null) {
+                    viewModel.importSidecarBinary(targetId, uri)
                 }
             }
 
@@ -95,32 +165,52 @@ class MainActivity : ComponentActivity() {
                 viewModel.clearToast()
             }
 
+            val connectToNode: (String) -> Unit = { nodeId ->
+                val prep = VpnService.prepare(this@MainActivity)
+                if (prep != null) {
+                    viewModel.selectNode(nodeId)
+                    vpnPermLauncher.launch(prep)
+                } else {
+                    viewModel.selectNode(nodeId)
+                    SayebanVpnService.start(this@MainActivity, nodeId)
+                }
+            }
+
             val toggleConnect: () -> Unit = {
                 if (tunnel.phase == TunnelPhase.CONNECTED || tunnel.phase == TunnelPhase.CONNECTING) {
                     SayebanVpnService.stop(this@MainActivity)
                 } else {
                     val selected = viewModel.selectedNode()
                     if (selected == null) {
-                        currentTab = 1
+                        viewModel.showMessage(
+                            if (fa) "ابتدا یک سرور، ابزار رایگان یا اشتراک اضافه کنید" else "Add a server, free config, or subscription first"
+                        )
+                        currentTab = 3
                     } else {
-                        val prep = VpnService.prepare(this@MainActivity)
-                        if (prep != null) {
-                            vpnPermLauncher.launch(prep)
-                        } else {
-                            SayebanVpnService.start(this@MainActivity, selected.id)
-                        }
+                        connectToNode(selected.id)
                     }
                 }
             }
 
+            val fastestPingMs = remember(nodes) {
+                nodes.mapNotNull { it.pingMs }.filter { it > 0 }.minOrNull()
+            }
+
             val tabLabels = if (fa) {
-                listOf("اتصال", "سرورها", "اشتراک‌ها", "تنظیمات")
+                listOf("اتصال", "سرورها", "آزمایشگاه", "ابزارها", "تنظیمات")
             } else {
-                listOf("Home", "Servers", "Subs", "Settings")
+                listOf("Home", "Servers", "Lab", "Tools", "Settings")
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-                SayebanTheme(darkTheme = settings.darkTheme) {
+                SayebanTheme(
+                    darkTheme = settings.darkTheme,
+                    themeId = settings.themeId,
+                    customAccentHex = settings.customAccentHex,
+                    cardStyle = settings.cardStyle,
+                    cornerStyle = settings.cornerStyle,
+                    density = settings.density
+                ) {
                     Scaffold(
                         containerColor = MaterialTheme.colorScheme.background,
                         snackbarHost = { SnackbarHost(snackbarHost) },
@@ -128,9 +218,33 @@ class MainActivity : ComponentActivity() {
                             CenterAlignedTopAppBar(
                                 title = {
                                     Text(
-                                        text = if (fa) "سایه‌بان" else "Sayeban",
+                                        text = if (showLogs) {
+                                            if (fa) "گزارش زنده" else "Live Logs"
+                                        } else {
+                                            if (fa) "سایه‌بان" else "Sayeban"
+                                        },
                                         fontWeight = FontWeight.Bold
                                     )
+                                },
+                                actions = {
+                                    IconButton(onClick = { showNotifications = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Notifications,
+                                            contentDescription = if (fa) "اعلان‌ها" else "Notifications",
+                                            tint = if (notifications.isNotEmpty()) CyanAccent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    IconButton(onClick = { showLogs = !showLogs }) {
+                                        Icon(
+                                            imageVector = if (showLogs) Icons.Rounded.Close else Icons.Rounded.Terminal,
+                                            contentDescription = if (fa) "گزارش‌ها" else "Logs",
+                                            tint = if (!showLogs && tunnel.phase == TunnelPhase.ERROR) {
+                                                RedErr
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    }
                                 },
                                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.background
@@ -138,71 +252,301 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         bottomBar = {
-                            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                                tabLabels.forEachIndexed { idx, label ->
-                                    NavigationBarItem(
-                                        selected = currentTab == idx,
-                                        onClick = { currentTab = idx },
-                                        icon = { Icon(navIcon(idx), contentDescription = label) },
-                                        label = { Text(label, maxLines = 1) }
-                                    )
+                            if (!showLogs) {
+                                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                                    tabLabels.forEachIndexed { idx, label ->
+                                        NavigationBarItem(
+                                            selected = currentTab == idx,
+                                            onClick = { currentTab = idx },
+                                            icon = { Icon(navIcon(idx), contentDescription = label) },
+                                            label = { Text(label, maxLines = 1) }
+                                        )
+                                    }
                                 }
                             }
                         }
                     ) { innerPadding ->
                         Box(modifier = Modifier.padding(innerPadding)) {
-                            when (currentTab) {
-                                0 -> HomeScreen(
-                                    tunnel = tunnel,
-                                    selectedNode = viewModel.selectedNode(),
-                                    nodeCount = nodes.size,
+                            if (showLogs) {
+                                LogsScreen(
+                                    logs = logs,
                                     fa = fa,
-                                    onToggleConnect = toggleConnect,
-                                    onPingSelected = { viewModel.pingSelected() },
-                                    onImportClipboard = {
-                                        val txt = clipboard.getText()?.text.orEmpty()
-                                        viewModel.importFromText(txt)
-                                    },
-                                    onGoNodes = { currentTab = 1 },
-                                    onGoSubs = { currentTab = 2 }
+                                    onClear = { viewModel.clearLogs() },
+                                    onNotify = { viewModel.showMessage(it) }
                                 )
-                                1 -> NodesScreen(
-                                    nodes = nodes,
-                                    selectedNodeId = settings.selectedNodeId,
-                                    busyTesting = busyTesting,
-                                    fa = fa,
-                                    onSelect = { viewModel.selectNode(it) },
-                                    onDelete = { viewModel.deleteNode(it) },
-                                    onPingAll = { viewModel.pingAll() },
-                                    onImportText = { viewModel.importFromText(it) }
-                                )
-                                2 -> SubscriptionsScreen(
-                                    subscriptions = subscriptions,
-                                    busySubs = busySubs,
-                                    fa = fa,
-                                    onAdd = { n, u -> viewModel.addSubscription(n, u) },
-                                    onRefresh = { viewModel.refreshSubscription(it) },
-                                    onRefreshAll = { viewModel.refreshAllSubscriptions() },
-                                    onDelete = { viewModel.removeSubscription(it) }
-                                )
-                                else -> SettingsScreen(
-                                    settings = settings,
-                                    tunnel = tunnel,
-                                    installedApps = installedApps,
-                                    fa = fa,
-                                    onLanguage = { viewModel.setLanguage(it) },
-                                    onDarkTheme = { viewModel.setDarkTheme(it) },
-                                    onRoutingMode = { viewModel.setRoutingMode(it) },
-                                    onDnsServer = { viewModel.setDnsServer(it) },
-                                    onIpv6 = { viewModel.setIpv6(it) },
-                                    onAutoBoot = { viewModel.setAutoConnectOnBoot(it) },
-                                    onSplitMode = { viewModel.setSplitTunnelMode(it) },
-                                    onToggleSplitApp = { viewModel.toggleSplitApp(it) },
-                                    onLoadApps = { viewModel.loadInstalledApps() },
-                                    onExportJson = { viewModel.exportSelectedConfigJson() }
-                                )
+                            } else {
+                                when (currentTab) {
+                                    0 -> HomeScreen(
+                                        tunnel = tunnel,
+                                        selectedNode = viewModel.selectedNode(),
+                                        nodeCount = nodes.size,
+                                        subCount = subscriptions.size,
+                                        fastestPingMs = fastestPingMs,
+                                        routingMode = settings.routingMode,
+                                        busyTesting = busyTesting,
+                                        fa = fa,
+                                        onToggleConnect = toggleConnect,
+                                        onPingSelected = { viewModel.pingSelected() },
+                                        onSelectFastest = { viewModel.selectFastestServer() },
+                                        onImportClipboard = {
+                                            val txt = clipboard.getText()?.text.orEmpty()
+                                            viewModel.importFromText(txt)
+                                        },
+                                        onGoNodes = {
+                                            serversSubTab = 0
+                                            currentTab = 1
+                                        },
+                                        onGoSubs = {
+                                            serversSubTab = 1
+                                            currentTab = 1
+                                        },
+                                        onGoLogs = { showLogs = true },
+                                        onNotify = { viewModel.showMessage(it) }
+                                    )
+                                    1 -> Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FilterChip(
+                                                selected = serversSubTab == 0,
+                                                onClick = { serversSubTab = 0 },
+                                                label = { Text(if (fa) "سرورها (${nodes.size})" else "Servers (${nodes.size})") }
+                                            )
+                                            FilterChip(
+                                                selected = serversSubTab == 1,
+                                                onClick = { serversSubTab = 1 },
+                                                label = { Text(if (fa) "اشتراک‌ها (${subscriptions.size})" else "Subscriptions (${subscriptions.size})") }
+                                            )
+                                        }
+                                        if (serversSubTab == 0) {
+                                            NodesScreen(
+                                                nodes = nodes,
+                                                selectedNodeId = settings.selectedNodeId,
+                                                busyTesting = busyTesting,
+                                                fa = fa,
+                                                onSelect = { viewModel.selectNode(it) },
+                                                onSelectAndConnect = { id ->
+                                                    connectToNode(id)
+                                                    currentTab = 0
+                                                },
+                                                onRename = { id, name -> viewModel.renameNode(id, name) },
+                                                onUpsertNode = { viewModel.upsertNode(it) },
+                                                onDelete = { viewModel.deleteNode(it) },
+                                                onRemoveDead = { viewModel.removeDeadNodes() },
+                                                onSelectFastest = { viewModel.selectFastestServer() },
+                                                onPingAll = { viewModel.pingAll() },
+                                                onImportText = { viewModel.importFromText(it) },
+                                                onExportNodeJson = { viewModel.exportNodeConfigJson(it) },
+                                                onNotify = { viewModel.showMessage(it) }
+                                            )
+                                        } else {
+                                            SubscriptionsScreen(
+                                                subscriptions = subscriptions,
+                                                busySubs = busySubs,
+                                                fa = fa,
+                                                onAdd = { n, u -> viewModel.addSubscription(n, u) },
+                                                onUpdate = { id, n, u -> viewModel.updateSubscription(id, n, u) },
+                                                onRefresh = { viewModel.refreshSubscription(it) },
+                                                onRefreshAll = { viewModel.refreshAllSubscriptions() },
+                                                onDelete = { viewModel.removeSubscription(it) },
+                                                onNotify = { viewModel.showMessage(it) }
+                                            )
+                                        }
+                                    }
+                                    2 -> LabScreen(
+                                        fa = fa,
+                                        settings = settings,
+                                        selectedNode = viewModel.selectedNode(),
+                                        busyKey = toolBusy,
+                                        aceReport = aceReport,
+                                        aiChecks = aiChecks,
+                                        leakReport = leakReport,
+                                        cidrResults = cidrResults,
+                                        ruleConflicts = ruleConflicts,
+                                        usageStats = usageStats,
+                                        lastGistId = lastGistId,
+                                        onRunAce = { viewModel.runAceAutoPilot() },
+                                        onSelectAndConnect = { id ->
+                                            connectToNode(id)
+                                            currentTab = 0
+                                        },
+                                        onEnableFragment = {
+                                            viewModel.setFragmentEnabled(true)
+                                            viewModel.showMessage(if (fa) "TLS Fragment فعال شد" else "TLS Fragment enabled")
+                                        },
+                                        onRunAi403 = { viewModel.runAi403Check(it) },
+                                        onRunLeakAudit = { dom, useProxy -> viewModel.runLeakAudit(dom, useProxy) },
+                                        onSweepCidr = { cidr, port, sni -> viewModel.sweepCidr(cidr, port, sni) },
+                                        onLintRules = { viewModel.lintRules() },
+                                        onAutoFixRules = { viewModel.autoFixRules() },
+                                        onSetActiveCore = { viewModel.setActiveCore(it) },
+                                        onExportSingBoxJson = { viewModel.exportNodeConfigJson(it) },
+                                        onImportNapsternet = { raw, pwd -> viewModel.importNapsternet(raw, pwd) },
+                                        onExportEncryptedSync = { viewModel.exportEncryptedSync(it) },
+                                        onImportEncryptedSync = { env, pwd -> viewModel.importEncryptedSync(env, pwd) },
+                                        onPushWebDav = { u, usr, pw, pp -> viewModel.pushWebDavSync(u, usr, pw, pp) },
+                                        onPullWebDav = { u, usr, pw, pp -> viewModel.pullWebDavSync(u, usr, pw, pp) },
+                                        onPushGist = { tok, gid, pp -> viewModel.pushGistSync(tok, gid, pp) },
+                                        onPullGist = { tok, gid, pp -> viewModel.pullGistSync(tok, gid, pp) },
+                                        onClearUsage = { viewModel.clearUsageStats() },
+                                        onExportNpvtAll = { viewModel.exportNpvtAll() },
+                                        onExportNpvsAll = { viewModel.exportNpvsAll(it) },
+                                        onNotify = { viewModel.showMessage(it) }
+                                    )
+                                    3 -> ToolsScreen(
+                                        fa = fa,
+                                        busyKey = toolBusy,
+                                        harvestResult = harvestResult,
+                                        vpnGateRelays = vpnGateRelays,
+                                        riseupResult = riseupResult,
+                                        lastWarp = lastWarp,
+                                        warpScan = warpScan,
+                                        cfIpScan = cfIpScan,
+                                        dpiReport = dpiReport,
+                                        serverlessBundle = serverlessBundle,
+                                        firefoxLocations = firefoxLocations,
+                                        firefoxStatus = firefoxStatus,
+                                        sidecarStatuses = sidecarStatuses,
+                                        coreStatuses = coreStatuses,
+                                        onHarvestFree = { lim, skip -> viewModel.harvestFreeConfigs(lim, skip) },
+                                        onHarvestProxies = { type, lim, skip -> viewModel.harvestFreeProxies(type, lim, skip) },
+                                        onFetchVpnGate = { viewModel.fetchVpnGate() },
+                                        onFetchRiseup = { viewModel.fetchRiseup() },
+                                        onRegisterWarp = { lic, ep, port -> viewModel.registerWarp(lic, ep, port) },
+                                        onScanWarp = { viewModel.scanWarpEndpoints() },
+                                        onScanCfIps = { port, custom -> viewModel.scanCleanCloudflareIps(port, custom) },
+                                        onImportWgText = { viewModel.importFromText(it) },
+                                        onGenerateServerless = { p, h, u, ip, path, add ->
+                                            viewModel.generateServerless(p, h, u, ip, path, add)
+                                        },
+                                        onProbeDpi = { h, p, s -> viewModel.runDpiProbe(h, p, s) },
+                                        onEnableFragment = {
+                                            viewModel.setFragmentEnabled(true)
+                                            viewModel.showMessage(if (fa) "TLS Fragment فعال شد" else "TLS Fragment enabled")
+                                        },
+                                        onRefreshSidecars = { t, d, s, n, a, f ->
+                                            viewModel.refreshAllSidecars(t, d, s, n, a, f)
+                                        },
+                                        onPickBinary = { id ->
+                                            pendingBinaryId = id
+                                            binaryPickerLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onStartTor = { sp, cp, br, ex -> viewModel.startTor(sp, cp, br, ex) },
+                                        onTorNewIdentity = { cp -> viewModel.torNewIdentity(cp) },
+                                        onStartDnstt = { d, pk, r, doh, p -> viewModel.startDnstt(d, pk, r, doh, p) },
+                                        onStartSlipstream = { d, r, p -> viewModel.startSlipstream(d, r, p) },
+                                        onStartNaive = { u, p -> viewModel.startNaive(u, p) },
+                                        onStartAether = { tr, sc, p, nz, tor -> viewModel.startAether(tr, sc, p, nz, tor) },
+                                        onStopSidecar = { viewModel.stopSidecar(it) },
+                                        onAddLocalSocks = { n, p -> viewModel.addLocalSocksBridgeNode(n, p) },
+                                        onRefreshFirefox = { dp, tok -> viewModel.refreshFirefox(dp, tok) },
+                                        onFirefoxPower = { dp, on, tok -> viewModel.firefoxPower(dp, on, tok) },
+                                        onFirefoxLocation = { dp, code, tok -> viewModel.firefoxSelectLocation(dp, code, tok) },
+                                        onFirefoxDeleteAccount = { dp, id, tok -> viewModel.firefoxDeleteAccount(dp, id, tok) },
+                                        onRefreshCores = { viewModel.refreshExtraCores() },
+                                        onDownloadCore = { viewModel.downloadExtraCore(it) },
+                                        onStartCore = { id, country -> viewModel.startExtraCore(id, country) },
+                                        onStopCore = { viewModel.stopExtraCore(it) },
+                                        onNotify = { viewModel.showMessage(it) }
+                                    )
+                                    else -> SettingsScreen(
+                                        settings = settings,
+                                        tunnel = tunnel,
+                                        installedApps = installedApps,
+                                        fa = fa,
+                                        onLanguage = { viewModel.setLanguage(it) },
+                                        onDarkTheme = { viewModel.setDarkTheme(it) },
+                                        onThemePreset = { viewModel.setThemePreset(it) },
+                                        onRandomTheme = { viewModel.randomizeTheme() },
+                                        onCustomAccentHex = { viewModel.setCustomAccentHex(it) },
+                                        onCardStyle = { viewModel.setCardStyle(it) },
+                                        onCornerStyle = { viewModel.setCornerStyle(it) },
+                                        onDensity = { viewModel.setDensity(it) },
+                                        onActiveCore = { viewModel.setActiveCore(it) },
+                                        onRoutingMode = { viewModel.setRoutingMode(it) },
+                                        onDnsServer = { viewModel.setDnsServer(it) },
+                                        onDomesticDns = { viewModel.setDomesticDns(it) },
+                                        onBootstrapDns = { viewModel.setBootstrapDns(it) },
+                                        onSplitDns = { viewModel.setSplitDns(it) },
+                                        onIpv6 = { viewModel.setIpv6(it) },
+                                        onMtu = { viewModel.setMtu(it) },
+                                        onLocalProxyEnabled = { viewModel.setLocalProxyEnabled(it) },
+                                        onMixedPort = { viewModel.setMixedPort(it) },
+                                        onFragmentEnabled = { viewModel.setFragmentEnabled(it) },
+                                        onAutoBoot = { viewModel.setAutoConnectOnBoot(it) },
+                                        onCustomDirectDomains = { viewModel.setCustomDirectDomains(it) },
+                                        onCustomProxyDomains = { viewModel.setCustomProxyDomains(it) },
+                                        onCustomBlockDomains = { viewModel.setCustomBlockDomains(it) },
+                                        onSplitMode = { viewModel.setSplitTunnelMode(it) },
+                                        onToggleSplitApp = { viewModel.toggleSplitApp(it) },
+                                        onSelectAllUserApps = { viewModel.selectAllUserApps() },
+                                        onClearSplitApps = { viewModel.clearSplitApps() },
+                                        onLoadApps = { viewModel.loadInstalledApps() },
+                                        onExportJson = { viewModel.exportSelectedConfigJson() },
+                                        onExportBackupJson = { viewModel.exportBackupJson() },
+                                        onImportBackupJson = { viewModel.importBackupJson(it) },
+                                        onNotify = { viewModel.showMessage(it) }
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    if (showNotifications) {
+                        val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
+                        AlertDialog(
+                            onDismissRequest = { showNotifications = false },
+                            title = { Text(if (fa) "تاریخچه اعلان‌ها" else "Notification History") },
+                            text = {
+                                if (notifications.isEmpty()) {
+                                    Text(
+                                        if (fa) "اعلانی ثبت نشده است." else "No notifications recorded yet.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .heightIn(max = 360.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        notifications.take(40).forEach { n ->
+                                            val col = when (n.level) {
+                                                "ok" -> GreenOk
+                                                "error" -> RedErr
+                                                "warn" -> AmberWarn
+                                                else -> CyanAccent
+                                            }
+                                            Column {
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text(n.title, fontWeight = FontWeight.SemiBold, color = col, fontSize = 13.sp)
+                                                    Text(fmt.format(Date(n.timestampMs)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                if (n.body.isNotBlank()) {
+                                                    Text(n.body, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                HorizontalDivider(modifier = Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showNotifications = false }) {
+                                    Text(if (fa) "بستن" else "Close")
+                                }
+                            },
+                            dismissButton = if (notifications.isNotEmpty()) {
+                                {
+                                    TextButton(onClick = { viewModel.clearNotifications() }) {
+                                        Text(if (fa) "پاک کردن همه" else "Clear All", color = RedErr)
+                                    }
+                                }
+                            } else null
+                        )
                     }
                 }
             }

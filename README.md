@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.7.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.8.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-173%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-177%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -24,7 +24,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 ## Table of Contents
 
 - [Overview](#overview)
-- [What's New in v3.1](#whats-new-in-v31)
+- [What's New in v3.8](#whats-new-in-v38)
 - [ACE — Adaptive Connectivity Engine](#ace--adaptive-connectivity-engine)
 - [Multi-Core Engine Matrix](#multi-core-engine-matrix)
 - [Connection & Routing Modes](#connection--routing-modes)
@@ -57,6 +57,15 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 - **Safe local operation** — Built-in SSRF/DNS-rebinding guards, Origin checks on mutating routes, Tor cookie authentication, AES-256-GCM encrypted vault, and redacted diagnostic exports.
 
 ---
+
+## What's New in v3.8
+
+| Area | Highlights |
+| --- | --- |
+| **Native Android Tools Hub** | Full 5-tab Tools hub on Android: **Free** (GitHub V2Ray feeds, free SOCKS5/HTTP pools, live VPNGate & RiseupVPN), **WARP / WG** (real Cloudflare registration, pure-Kotlin X25519, AmneziaWG export, endpoint scanner & Serverless builder), **Tor / DNS** (Tor, DNSTT, Slipstream, NaiveProxy & Aether companion/binary runners), **Firefox VPN** (live Mozilla serverlist & local core API), and **Advanced** (TLS SNI DPI probe + fragment tester & cover-text/JSON steganography). |
+| **Android Tunnel Stability & Logs** | Fixed connect-button failure paths (preserved errors across stop, unwrapped `InvocationTargetException`, bootstrap DNS & `v1.11` rule actions, Android 14/15 foreground service safety) and added live Logs console. |
+| **Windows Smart Builder v3** | Redesigned `build-windows.bat` with ANSI colors, pre-flight environment/cache status table, elapsed timer, 6 build modes (Standard, Multi-Core, Lite, Clean, Refresh, Open Cache), and auto-detected proxy support. |
+| **Persistent Windows Binary Cache** | Both `build-windows.bat` and `scripts/fetch-engine.mjs` now cache `sing-box`, `wintun`, `Tor`, Geo rules, `Xray`, and `Mihomo` under `%LOCALAPPDATA%\Sayeban\build-cache` (customizable via `SAYEBAN_CACHE_DIR` or `--cache=DIR`) so future builds reuse them without re-downloading. |
 
 ## What's New in v3.7
 
@@ -110,7 +119,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 | **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
 | **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.5.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.8.0`.
 
 ---
 
@@ -294,17 +303,19 @@ node scripts/sayeban-cli.mjs panic
 
 ## Building for Windows & Packaging
 
-Double-click **`build-windows.bat`** on Windows to build a portable bundle with ZIP archive and an elevated TUN launcher (`Run-Sayeban-Admin-TUN.bat`):
+Double-click **`build-windows.bat`** (**Smart Builder v3**) on Windows to build a portable bundle with ZIP archive and an elevated TUN launcher (`Run-Sayeban-Admin-TUN.bat`):
 
-- Automatically detects local proxies (`2080`, `10809`, `10808`, `7890`, `7897`) for reliable core downloads.
-- Validates Node.js `>= 18` before starting.
-- Offers 3 interactive modes: Standard (`sing-box + wintun + Tor + Geo rules + ZIP`), Multi-Core (`+ Xray-core + Mihomo + ZIP`), and Clean Rebuild.
+- **Persistent Binary Cache** — Stores downloaded `sing-box.exe`, `wintun.dll`, `Tor`, Geo rules, `Xray`, and `Mihomo` in `%LOCALAPPDATA%\Sayeban\build-cache` so subsequent builds check the cache first instead of re-downloading.
+- **Pre-flight Status & Timer** — Shows Node.js version, Inno Setup detection, active local proxy (`2080`, `10809`, `10808`, `7890`, `7897`, `1080`), per-binary `READY`/`CACHE`/`MISS` status, cache size in MB, and total elapsed build time.
+- **6 Interactive Modes** — Standard Portable + ZIP, Full Multi-Core (+ Xray & Mihomo), Lite Fast Build, Clean Rebuild (keeps cache), Force Refresh Binaries, and Open Binary Cache Folder.
 
 ```bat
 :: Scripted / CI flags
 build-windows.bat /auto
-build-windows.bat /auto /all-cores /zip
+build-windows.bat /auto /all-cores
+build-windows.bat /auto /lite
 build-windows.bat /auto /proxy=10809 /clean
+build-windows.bat /auto /force /cache="D:\SayebanCache"
 ```
 
 ---

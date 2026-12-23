@@ -1,10 +1,12 @@
 package ir.sayeban.vpn.data
 
 import android.content.Context
+import ir.sayeban.vpn.model.EngineCore
 import ir.sayeban.vpn.model.NodeItem
 import ir.sayeban.vpn.model.ProtocolType
 import ir.sayeban.vpn.model.RoutingMode
 import ir.sayeban.vpn.model.SayebanSettings
+import ir.sayeban.vpn.model.SplitDnsConfig
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.SubscriptionItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,21 +55,68 @@ class SayebanStore(private val context: Context) {
             }
         }
         _nodes.value = current
-        if (_settings.value.selectedNodeId == null && current.isNotEmpty()) {
-            _settings.value = _settings.value.copy(selectedNodeId = current.first().id)
+        if (_settings.value.selectedNodeId == null || current.none { it.id == _settings.value.selectedNodeId }) {
+            _settings.value = _settings.value.copy(selectedNodeId = current.firstOrNull()?.id)
         }
         save()
         return added
     }
 
     @Synchronized
+    fun upsertNode(node: NodeItem): Boolean {
+        val current = _nodes.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == node.id }
+        if (idx >= 0) current[idx] = node else current.add(node)
+        _nodes.value = current
+        if (_settings.value.selectedNodeId == null) {
+            _settings.value = _settings.value.copy(selectedNodeId = node.id)
+        }
+        save()
+        return true
+    }
+
+    @Synchronized
+    fun renameNode(id: String, newName: String): Boolean {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return false
+        var updated = false
+        _nodes.value = _nodes.value.map {
+            if (it.id == id) {
+                updated = true
+                it.copy(name = clean)
+            } else {
+                it
+            }
+        }
+        if (updated) save()
+        return updated
+    }
+
+    @Synchronized
     fun removeNode(id: String) {
-        val updated = _nodes.value.filterNot { it.id == id }
+        val updated = _nodes.value
+            .filterNot { it.id == id }
+            .map { if (it.chainViaNodeId == id) it.copy(chainViaNodeId = "") else it }
         _nodes.value = updated
         if (_settings.value.selectedNodeId == id) {
             _settings.value = _settings.value.copy(selectedNodeId = updated.firstOrNull()?.id)
         }
         save()
+    }
+
+    @Synchronized
+    fun removeDeadNodes(): Int {
+        val before = _nodes.value
+        val alive = before.filterNot { it.pingMs != null && it.pingMs <= 0 }
+        val removed = before.size - alive.size
+        if (removed > 0) {
+            _nodes.value = alive
+            if (_settings.value.selectedNodeId != null && alive.none { it.id == _settings.value.selectedNodeId }) {
+                _settings.value = _settings.value.copy(selectedNodeId = alive.firstOrNull()?.id)
+            }
+            save()
+        }
+        return removed
     }
 
     @Synchronized
@@ -95,6 +144,28 @@ class SayebanStore(private val context: Context) {
     }
 
     @Synchronized
+    fun updateSubscription(id: String, name: String, url: String): SubscriptionItem? {
+        val cleanName = name.trim()
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return null
+        var updatedItem: SubscriptionItem? = null
+        _subscriptions.value = _subscriptions.value.map { sub ->
+            if (sub.id == id) {
+                val next = sub.copy(
+                    name = cleanName.ifBlank { sub.name },
+                    url = cleanUrl
+                )
+                updatedItem = next
+                next
+            } else {
+                sub
+            }
+        }
+        if (updatedItem != null) save()
+        return updatedItem
+    }
+
+    @Synchronized
     fun removeSubscription(id: String, deleteNodes: Boolean = true) {
         _subscriptions.value = _subscriptions.value.filterNot { it.id == id }
         if (deleteNodes) {
@@ -113,9 +184,63 @@ class SayebanStore(private val context: Context) {
         save()
     }
 
+    @Synchronized
+    fun setSplitTunnelApps(apps: Set<String>) {
+        _settings.value = _settings.value.copy(splitTunnelApps = apps)
+        save()
+    }
+
     fun selectedNode(): NodeItem? {
         val id = _settings.value.selectedNodeId
         return _nodes.value.firstOrNull { it.id == id } ?: _nodes.value.firstOrNull()
+    }
+
+    @Synchronized
+    fun exportBackupJson(): String {
+        return JSONObject().apply {
+            put("app", "sayeban-android")
+            put("version", 1)
+            put("settings", encodeSettings(_settings.value))
+            put("nodes", JSONArray().apply { _nodes.value.forEach { put(encodeNode(it)) } })
+            put("subscriptions", JSONArray().apply { _subscriptions.value.forEach { put(encodeSub(it)) } })
+        }.toString(2)
+    }
+
+    @Synchronized
+    fun importBackupJson(raw: String): Result<Pair<Int, Int>> = runCatching {
+        val root = JSONObject(raw.trim())
+        val loadedNodes = mutableListOf<NodeItem>()
+        root.optJSONArray("nodes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                runCatching { decodeNode(arr.getJSONObject(i)) }.getOrNull()?.let(loadedNodes::add)
+            }
+        }
+        val loadedSubs = mutableListOf<SubscriptionItem>()
+        root.optJSONArray("subscriptions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                runCatching { decodeSub(arr.getJSONObject(i)) }.getOrNull()?.let(loadedSubs::add)
+            }
+        }
+        root.optJSONObject("settings")?.let {
+            _settings.value = decodeSettings(it)
+        }
+        var addedNodes = 0
+        if (loadedNodes.isNotEmpty()) {
+            addedNodes = addNodes(loadedNodes)
+        }
+        var addedSubs = 0
+        if (loadedSubs.isNotEmpty()) {
+            val currentSubs = _subscriptions.value.toMutableList()
+            for (s in loadedSubs) {
+                if (currentSubs.none { it.id == s.id || it.url == s.url }) {
+                    currentSubs.add(s)
+                    addedSubs++
+                }
+            }
+            _subscriptions.value = currentSubs
+        }
+        save()
+        addedNodes to addedSubs
     }
 
     @Synchronized
@@ -167,12 +292,32 @@ class SayebanStore(private val context: Context) {
     private fun encodeSettings(s: SayebanSettings) = JSONObject().apply {
         put("language", s.language)
         put("darkTheme", s.darkTheme)
+        put("themeId", s.themeId)
+        put("customAccentHex", s.customAccentHex)
+        put("cardStyle", s.cardStyle)
+        put("cornerStyle", s.cornerStyle)
+        put("density", s.density)
+        put("activeCore", s.activeCore.id)
         put("routingMode", s.routingMode.name)
         put("dnsServer", s.dnsServer)
         put("domesticDns", s.domesticDns)
+        put("bootstrapDns", s.bootstrapDns)
+        put("splitDns", JSONObject().apply {
+            put("enabled", s.splitDns.enabled)
+            put("aiDns", s.splitDns.aiDns)
+            put("streamingDns", s.splitDns.streamingDns)
+            put("workDns", s.splitDns.workDns)
+            put("workDomains", s.splitDns.workDomains)
+        })
         put("ipv6Enabled", s.ipv6Enabled)
         put("mtu", s.mtu)
+        put("mixedPort", s.mixedPort)
+        put("localProxyEnabled", s.localProxyEnabled)
+        put("fragmentEnabled", s.fragmentEnabled)
         put("autoConnectOnBoot", s.autoConnectOnBoot)
+        put("customDirectDomains", s.customDirectDomains)
+        put("customProxyDomains", s.customProxyDomains)
+        put("customBlockDomains", s.customBlockDomains)
         put("splitTunnelMode", s.splitTunnelMode.name)
         put("splitTunnelApps", JSONArray(s.splitTunnelApps.toList()))
         if (s.selectedNodeId != null) put("selectedNodeId", s.selectedNodeId)
@@ -183,16 +328,38 @@ class SayebanStore(private val context: Context) {
             val arr = o.optJSONArray("splitTunnelApps") ?: JSONArray()
             for (i in 0 until arr.length()) add(arr.optString(i))
         }
+        val sd = o.optJSONObject("splitDns")
+        val dark = o.optBoolean("darkTheme", true)
         return SayebanSettings(
             language = o.optString("language", "fa"),
-            darkTheme = o.optBoolean("darkTheme", true),
+            darkTheme = dark,
+            themeId = o.optString("themeId", if (dark) "midnight-teal" else "daylight-crisp"),
+            customAccentHex = o.optString("customAccentHex", ""),
+            cardStyle = o.optString("cardStyle", "glass"),
+            cornerStyle = o.optString("cornerStyle", "balanced"),
+            density = o.optString("density", "normal"),
+            activeCore = EngineCore.fromId(o.optString("activeCore", "sing-box")),
             routingMode = runCatching { RoutingMode.valueOf(o.optString("routingMode")) }
                 .getOrDefault(RoutingMode.BYPASS_LAN_AND_IR),
             dnsServer = o.optString("dnsServer", "https://1.1.1.1/dns-query"),
-            domesticDns = o.optString("domesticDns", "https://dns.shecan.ir/dns-query"),
+            domesticDns = o.optString("domesticDns", "223.5.5.5"),
+            bootstrapDns = o.optString("bootstrapDns", "223.5.5.5"),
+            splitDns = if (sd != null) SplitDnsConfig(
+                enabled = sd.optBoolean("enabled", false),
+                aiDns = sd.optString("aiDns", "https://1.0.0.1/dns-query"),
+                streamingDns = sd.optString("streamingDns", "https://8.8.8.8/dns-query"),
+                workDns = sd.optString("workDns", "https://9.9.9.9/dns-query"),
+                workDomains = sd.optString("workDomains", "")
+            ) else SplitDnsConfig(),
             ipv6Enabled = o.optBoolean("ipv6Enabled", false),
             mtu = o.optInt("mtu", 1400).coerceIn(1200, 1500),
+            mixedPort = o.optInt("mixedPort", 10808).coerceIn(1024, 65535),
+            localProxyEnabled = o.optBoolean("localProxyEnabled", true),
+            fragmentEnabled = o.optBoolean("fragmentEnabled", false),
             autoConnectOnBoot = o.optBoolean("autoConnectOnBoot", false),
+            customDirectDomains = o.optString("customDirectDomains", ""),
+            customProxyDomains = o.optString("customProxyDomains", ""),
+            customBlockDomains = o.optString("customBlockDomains", ""),
             splitTunnelMode = runCatching { SplitTunnelMode.valueOf(o.optString("splitTunnelMode")) }
                 .getOrDefault(SplitTunnelMode.BYPASS_SELECTED),
             splitTunnelApps = apps.filter { it.isNotBlank() }.toSet(),
@@ -226,6 +393,9 @@ class SayebanStore(private val context: Context) {
         put("insecure", n.insecure)
         put("realityPublicKey", n.realityPublicKey)
         put("realityShortId", n.realityShortId)
+        put("echConfig", n.echConfig)
+        put("cipherSuites", n.cipherSuites)
+        put("fragmentMode", n.fragmentMode)
         put("obfsType", n.obfsType)
         put("obfsPassword", n.obfsPassword)
         put("congestionControl", n.congestionControl)
@@ -235,6 +405,7 @@ class SayebanStore(private val context: Context) {
         put("localAddresses", JSONArray(n.localAddresses))
         put("reserved", JSONArray(n.reserved))
         put("mtu", n.mtu)
+        put("chainViaNodeId", n.chainViaNodeId)
     }
 
     private fun decodeNode(o: JSONObject): NodeItem {
@@ -254,7 +425,7 @@ class SayebanStore(private val context: Context) {
             port = o.getInt("port"),
             rawUri = o.optString("rawUri"),
             subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
-            pingMs = if (o.has("pingMs")) o.optInt("pingMs") else null,
+            pingMs = if (o.has("pingMs") && !o.isNull("pingMs")) o.optInt("pingMs") else null,
             uuid = o.optString("uuid"),
             password = o.optString("password"),
             username = o.optString("username"),
@@ -272,6 +443,9 @@ class SayebanStore(private val context: Context) {
             insecure = o.optBoolean("insecure", false),
             realityPublicKey = o.optString("realityPublicKey"),
             realityShortId = o.optString("realityShortId"),
+            echConfig = o.optString("echConfig"),
+            cipherSuites = o.optString("cipherSuites"),
+            fragmentMode = o.optString("fragmentMode"),
             obfsType = o.optString("obfsType"),
             obfsPassword = o.optString("obfsPassword"),
             congestionControl = o.optString("congestionControl"),
@@ -280,7 +454,8 @@ class SayebanStore(private val context: Context) {
             preSharedKey = o.optString("preSharedKey"),
             localAddresses = strList("localAddresses"),
             reserved = intList("reserved"),
-            mtu = o.optInt("mtu", 1280)
+            mtu = o.optInt("mtu", 1280),
+            chainViaNodeId = o.optString("chainViaNodeId")
         )
     }
 

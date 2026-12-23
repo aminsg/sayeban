@@ -17,11 +17,17 @@ const TOR_FALLBACK_VERSION = '14.5.3';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rawArgs = process.argv.slice(2);
 const skipTor = rawArgs.includes('--no-tor');
+const forceDownload = rawArgs.includes('--force');
+const cacheArg = rawArgs.find((a) => a.startsWith('--cache='));
+const cacheRootRaw = (cacheArg && cacheArg.slice(8)) || process.env.SAYEBAN_CACHE_DIR || '';
 const posArgs = rawArgs.filter((a) => !a.startsWith('-'));
 const platform = posArgs[0] || process.platform;
 const arch = posArgs[1] || process.arch;
 const key = `${platform}-${arch}`;
 const outDir = path.join(root, 'resources', 'bin', key);
+const rulesDir = path.join(root, 'resources', 'rules');
+const cacheBinDir = cacheRootRaw ? path.join(cacheRootRaw, 'bin', key) : '';
+const cacheRulesDir = cacheRootRaw ? path.join(cacheRootRaw, 'rules') : '';
 
 const osName = { linux: 'linux', darwin: 'darwin', win32: 'windows' }[platform];
 const archName = { x64: 'amd64', arm64: 'arm64', ia32: '386' }[arch];
@@ -34,6 +40,48 @@ const ext = platform === 'win32' ? 'zip' : 'tar.gz';
 const asset = `sing-box-${VERSION}-${osName}-${archName}.${ext}`;
 const url = `https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/${asset}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sayeban-engine-'));
+
+function hasFile(filePath, minBytes = 1) {
+  try {
+    return fs.statSync(filePath).size >= minBytes;
+  } catch {
+    return false;
+  }
+}
+
+function saveToCache(srcPath, destPath) {
+  if (!cacheRootRaw || !hasFile(srcPath)) return;
+  try {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(srcPath, destPath);
+  } catch (err) {
+    console.warn(`Warning: Failed to update cache at ${destPath} (${err.message})`);
+  }
+}
+
+function saveDirToCache(srcDir, destDir) {
+  if (!cacheRootRaw || !fs.existsSync(srcDir)) return;
+  try {
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.cpSync(srcDir, destDir, { recursive: true });
+  } catch (err) {
+    console.warn(`Warning: Failed to update cache folder at ${destDir} (${err.message})`);
+  }
+}
+
+function restoreFromCache(cachePath, destPath, minBytes = 1) {
+  if (forceDownload || !cacheRootRaw || !hasFile(cachePath, minBytes)) return false;
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.copyFileSync(cachePath, destPath);
+  return true;
+}
+
+function restoreDirFromCache(cacheDir, destDir, markerName, minBytes = 1024) {
+  if (forceDownload || !cacheRootRaw || !hasFile(path.join(cacheDir, markerName), minBytes)) return false;
+  fs.mkdirSync(destDir, { recursive: true });
+  fs.cpSync(cacheDir, destDir, { recursive: true });
+  return true;
+}
 
 // github.com / torproject.org are blocked in some countries and Node's fetch ignores system proxies.
 // Order of attempts: explicit proxy (--proxy=PORT or SAYEBAN_PROXY / HTTPS_PROXY env) -> direct ->
@@ -107,63 +155,119 @@ async function resolveTorUrl() {
 }
 
 try {
-  const archive = path.join(tmp, asset);
-  await download(archive, url);
-  const extractDir = path.join(tmp, 'sing-box');
-  extract(archive, extractDir);
-
-  // The archive contains one top-level folder with the binary, LICENSE and optional shared libraries.
-  const top = fs.readdirSync(extractDir, { withFileTypes: true }).find((d) => d.isDirectory());
-  const srcDir = top ? path.join(extractDir, top.name) : extractDir;
-  const wanted = platform === 'win32' ? ['sing-box.exe', 'LICENSE'] : ['sing-box', 'LICENSE'];
-  const optional = platform === 'win32' ? ['libcronet.dll'] : ['libcronet.so'];
-
   fs.mkdirSync(outDir, { recursive: true });
-  for (const name of [...wanted, ...optional]) {
-    const src = path.join(srcDir, name);
-    if (!fs.existsSync(src)) {
-      if (optional.includes(name)) continue;
-      throw new Error(`Missing ${name} in release archive`);
-    }
-    fs.copyFileSync(src, path.join(outDir, name));
-    if (!name.startsWith('LICENSE')) fs.chmodSync(path.join(outDir, name), 0o755);
-    console.log(`  -> resources/bin/${key}/${name}`);
+  if (cacheRootRaw) {
+    fs.mkdirSync(cacheBinDir, { recursive: true });
+    fs.mkdirSync(cacheRulesDir, { recursive: true });
+    console.log(`Binary cache: ${cacheRootRaw}${forceDownload ? ' (force refresh)' : ''}`);
   }
 
-  if (platform === 'win32') {
-    const zip = path.join(tmp, `wintun-${WINTUN_VERSION}.zip`);
-    await download(zip, `https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip`);
-    extract(zip, path.join(tmp, 'wintun'));
-    const wintunArch = arch === 'ia32' ? 'x86' : arch === 'arm64' ? 'arm64' : 'amd64';
-    fs.copyFileSync(path.join(tmp, 'wintun', 'wintun', 'bin', wintunArch, 'wintun.dll'), path.join(outDir, 'wintun.dll'));
-    const wintunLicense = path.join(tmp, 'wintun', 'LICENSE.txt');
-    if (fs.existsSync(wintunLicense)) fs.copyFileSync(wintunLicense, path.join(outDir, 'wintun-LICENSE.txt'));
-    console.log(`  -> resources/bin/${key}/wintun.dll (${WINTUN_VERSION}, ${wintunArch})`);
-  }
+  // 1. sing-box
+  const sbExeName = platform === 'win32' ? 'sing-box.exe' : 'sing-box';
+  const wanted = [sbExeName, 'LICENSE'];
+  const optional = platform === 'win32' ? ['libcronet.dll'] : ['libcronet.so'];
+  const sbOutPath = path.join(outDir, sbExeName);
+  const sbCachedPath = cacheBinDir ? path.join(cacheBinDir, sbExeName) : '';
+  const sbVersionTag = path.join(cacheBinDir || outDir, '.sing-box-version');
+  const cachedMatchesVersion = !cacheRootRaw || (fs.existsSync(sbVersionTag) && fs.readFileSync(sbVersionTag, 'utf8').trim() === VERSION);
 
-  if (!skipTor) {
-    try {
-      const torInfo = await resolveTorUrl();
-      if (torInfo) {
-        const torArchive = path.join(tmp, 'tor-expert-bundle.tar.gz');
-        await download(torArchive, torInfo.url);
-        const torExtract = path.join(tmp, 'tor-extract');
-        extract(torArchive, torExtract);
-        const torSrc = fs.existsSync(path.join(torExtract, 'tor')) ? path.join(torExtract, 'tor') : torExtract;
-        const torDest = path.join(outDir, 'tor');
-        fs.mkdirSync(torDest, { recursive: true });
-        fs.cpSync(torSrc, torDest, { recursive: true });
-        const torExe = path.join(torDest, platform === 'win32' ? 'tor.exe' : 'tor');
-        if (fs.existsSync(torExe)) fs.chmodSync(torExe, 0o755);
-        console.log(`  -> resources/bin/${key}/tor (${torInfo.version})`);
+  if (!forceDownload && hasFile(sbOutPath, 1024 * 1024)) {
+    console.log(`  [READY] resources/bin/${key}/${sbExeName}`);
+    if (cacheRootRaw) {
+      for (const name of [...wanted, ...optional]) {
+        saveToCache(path.join(outDir, name), path.join(cacheBinDir, name));
       }
-    } catch (err) {
-      console.warn(`Warning: Could not download optional Tor Expert Bundle (${err.message}). Built-in Tor can still use a system tor binary or be added later.`);
+      fs.writeFileSync(sbVersionTag, VERSION, 'utf8');
+    }
+  } else if (!forceDownload && cachedMatchesVersion && restoreFromCache(sbCachedPath, sbOutPath, 1024 * 1024)) {
+    if (platform !== 'win32') fs.chmodSync(sbOutPath, 0o755);
+    for (const name of [...wanted.slice(1), ...optional]) {
+      restoreFromCache(path.join(cacheBinDir, name), path.join(outDir, name));
+    }
+    console.log(`  [CACHE] resources/bin/${key}/${sbExeName} (${VERSION})`);
+  } else {
+    const archive = path.join(tmp, asset);
+    await download(archive, url);
+    const extractDir = path.join(tmp, 'sing-box');
+    extract(archive, extractDir);
+
+    const top = fs.readdirSync(extractDir, { withFileTypes: true }).find((d) => d.isDirectory());
+    const srcDir = top ? path.join(extractDir, top.name) : extractDir;
+    for (const name of [...wanted, ...optional]) {
+      const src = path.join(srcDir, name);
+      if (!fs.existsSync(src)) {
+        if (optional.includes(name)) continue;
+        throw new Error(`Missing ${name} in release archive`);
+      }
+      const dest = path.join(outDir, name);
+      fs.copyFileSync(src, dest);
+      if (!name.startsWith('LICENSE')) fs.chmodSync(dest, 0o755);
+      saveToCache(dest, path.join(cacheBinDir, name));
+      console.log(`  -> resources/bin/${key}/${name}`);
+    }
+    if (cacheRootRaw) fs.writeFileSync(sbVersionTag, VERSION, 'utf8');
+  }
+
+  // 2. wintun.dll (Windows)
+  if (platform === 'win32') {
+    const wintunOut = path.join(outDir, 'wintun.dll');
+    const wintunLicOut = path.join(outDir, 'wintun-LICENSE.txt');
+    if (!forceDownload && hasFile(wintunOut, 100 * 1024)) {
+      console.log(`  [READY] resources/bin/${key}/wintun.dll`);
+      saveToCache(wintunOut, path.join(cacheBinDir, 'wintun.dll'));
+      saveToCache(wintunLicOut, path.join(cacheBinDir, 'wintun-LICENSE.txt'));
+    } else if (!forceDownload && restoreFromCache(path.join(cacheBinDir, 'wintun.dll'), wintunOut, 100 * 1024)) {
+      restoreFromCache(path.join(cacheBinDir, 'wintun-LICENSE.txt'), wintunLicOut);
+      console.log(`  [CACHE] resources/bin/${key}/wintun.dll`);
+    } else {
+      const zip = path.join(tmp, `wintun-${WINTUN_VERSION}.zip`);
+      await download(zip, `https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip`);
+      extract(zip, path.join(tmp, 'wintun'));
+      const wintunArch = arch === 'ia32' ? 'x86' : arch === 'arm64' ? 'arm64' : 'amd64';
+      fs.copyFileSync(path.join(tmp, 'wintun', 'wintun', 'bin', wintunArch, 'wintun.dll'), wintunOut);
+      saveToCache(wintunOut, path.join(cacheBinDir, 'wintun.dll'));
+      const wintunLicense = path.join(tmp, 'wintun', 'LICENSE.txt');
+      if (fs.existsSync(wintunLicense)) {
+        fs.copyFileSync(wintunLicense, wintunLicOut);
+        saveToCache(wintunLicOut, path.join(cacheBinDir, 'wintun-LICENSE.txt'));
+      }
+      console.log(`  -> resources/bin/${key}/wintun.dll (${WINTUN_VERSION}, ${wintunArch})`);
     }
   }
 
-  // Pre-cache offline .srs rule-sets so sing-box starts reliably even when GitHub is blocked
-  const rulesDir = path.join(root, 'resources', 'rules');
+  // 3. Tor Expert Bundle
+  if (!skipTor) {
+    const torDest = path.join(outDir, 'tor');
+    const torExeName = platform === 'win32' ? 'tor.exe' : 'tor';
+    const torExePath = path.join(torDest, torExeName);
+    if (!forceDownload && hasFile(torExePath, 500 * 1024)) {
+      console.log(`  [READY] resources/bin/${key}/tor/${torExeName}`);
+      saveDirToCache(torDest, path.join(cacheBinDir, 'tor'));
+    } else if (!forceDownload && restoreDirFromCache(path.join(cacheBinDir, 'tor'), torDest, torExeName, 500 * 1024)) {
+      if (platform !== 'win32' && fs.existsSync(torExePath)) fs.chmodSync(torExePath, 0o755);
+      console.log(`  [CACHE] resources/bin/${key}/tor/${torExeName}`);
+    } else {
+      try {
+        const torInfo = await resolveTorUrl();
+        if (torInfo) {
+          const torArchive = path.join(tmp, 'tor-expert-bundle.tar.gz');
+          await download(torArchive, torInfo.url);
+          const torExtract = path.join(tmp, 'tor-extract');
+          extract(torArchive, torExtract);
+          const torSrc = fs.existsSync(path.join(torExtract, 'tor')) ? path.join(torExtract, 'tor') : torExtract;
+          fs.mkdirSync(torDest, { recursive: true });
+          fs.cpSync(torSrc, torDest, { recursive: true });
+          if (fs.existsSync(torExePath)) fs.chmodSync(torExePath, 0o755);
+          saveDirToCache(torDest, path.join(cacheBinDir, 'tor'));
+          console.log(`  -> resources/bin/${key}/tor (${torInfo.version})`);
+        }
+      } catch (err) {
+        console.warn(`Warning: Could not download optional Tor Expert Bundle (${err.message}). Built-in Tor can still use a system tor binary or be added later.`);
+      }
+    }
+  }
+
+  // 4. Pre-cache offline .srs rule-sets so sing-box starts reliably even when GitHub is blocked
   fs.mkdirSync(rulesDir, { recursive: true });
   const ruleSets = {
     'geosite-ir.srs': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs',
@@ -171,11 +275,21 @@ try {
     'geosite-category-ads-all.srs': 'https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-category-ads-all.srs',
   };
   for (const [name, src] of Object.entries(ruleSets)) {
-    try {
-      await download(path.join(rulesDir, name), src);
-      console.log(`  -> resources/rules/${name}`);
-    } catch (err) {
-      console.warn(`Warning: Could not pre-cache ${name} (${err.message}).`);
+    const dest = path.join(rulesDir, name);
+    const cached = path.join(cacheRulesDir, name);
+    if (!forceDownload && hasFile(dest, 1024)) {
+      console.log(`  [READY] resources/rules/${name}`);
+      saveToCache(dest, cached);
+    } else if (!forceDownload && restoreFromCache(cached, dest, 1024)) {
+      console.log(`  [CACHE] resources/rules/${name}`);
+    } else {
+      try {
+        await download(dest, src);
+        saveToCache(dest, cached);
+        console.log(`  -> resources/rules/${name}`);
+      } catch (err) {
+        console.warn(`Warning: Could not pre-cache ${name} (${err.message}).`);
+      }
     }
   }
 
@@ -183,25 +297,52 @@ try {
   const wantXray = wantAllCores || rawArgs.includes('--xray');
   const wantMihomo = wantAllCores || rawArgs.includes('--mihomo');
 
+  // 5. Optional Xray-core
   if (wantXray) {
-    try {
-      const { installXray } = require('../src/tools.js');
-      process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
-      console.log('Downloading optional Xray-core...');
-      await installXray({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
-    } catch (err) {
-      console.warn(`Warning: Could not download optional Xray-core (${err.message}).`);
+    const xrayName = platform === 'win32' ? 'xray.exe' : 'xray';
+    const xrayOut = path.join(outDir, xrayName);
+    if (!forceDownload && hasFile(xrayOut, 1024 * 1024)) {
+      console.log(`  [READY] resources/bin/${key}/${xrayName}`);
+      saveToCache(xrayOut, path.join(cacheBinDir, xrayName));
+      for (const dat of ['geoip.dat', 'geosite.dat']) saveToCache(path.join(outDir, dat), path.join(cacheBinDir, dat));
+    } else if (!forceDownload && restoreFromCache(path.join(cacheBinDir, xrayName), xrayOut, 1024 * 1024)) {
+      if (platform !== 'win32') fs.chmodSync(xrayOut, 0o755);
+      for (const dat of ['geoip.dat', 'geosite.dat']) restoreFromCache(path.join(cacheBinDir, dat), path.join(outDir, dat), 1024);
+      console.log(`  [CACHE] resources/bin/${key}/${xrayName}`);
+    } else {
+      try {
+        const { installXray } = require('../src/tools.js');
+        process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
+        console.log('Downloading optional Xray-core...');
+        await installXray({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
+        saveToCache(xrayOut, path.join(cacheBinDir, xrayName));
+        for (const dat of ['geoip.dat', 'geosite.dat']) saveToCache(path.join(outDir, dat), path.join(cacheBinDir, dat));
+      } catch (err) {
+        console.warn(`Warning: Could not download optional Xray-core (${err.message}).`);
+      }
     }
   }
 
+  // 6. Optional Mihomo (Clash Meta)
   if (wantMihomo) {
-    try {
-      const { installMihomo } = require('../src/tools.js');
-      process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
-      console.log('Downloading optional Mihomo (Clash Meta)...');
-      await installMihomo({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
-    } catch (err) {
-      console.warn(`Warning: Could not download optional Mihomo (${err.message}).`);
+    const mihomoName = platform === 'win32' ? 'mihomo.exe' : 'mihomo';
+    const mihomoOut = path.join(outDir, mihomoName);
+    if (!forceDownload && hasFile(mihomoOut, 1024 * 1024)) {
+      console.log(`  [READY] resources/bin/${key}/${mihomoName}`);
+      saveToCache(mihomoOut, path.join(cacheBinDir, mihomoName));
+    } else if (!forceDownload && restoreFromCache(path.join(cacheBinDir, mihomoName), mihomoOut, 1024 * 1024)) {
+      if (platform !== 'win32') fs.chmodSync(mihomoOut, 0o755);
+      console.log(`  [CACHE] resources/bin/${key}/${mihomoName}`);
+    } else {
+      try {
+        const { installMihomo } = require('../src/tools.js');
+        process.env.SAYEBAN_RESOURCES = path.join(root, 'resources');
+        console.log('Downloading optional Mihomo (Clash Meta)...');
+        await installMihomo({ proxyPort: workingProxy, onStatus: (m) => console.log(`  ${m}`) });
+        saveToCache(mihomoOut, path.join(cacheBinDir, mihomoName));
+      } catch (err) {
+        console.warn(`Warning: Could not download optional Mihomo (${err.message}).`);
+      }
     }
   }
 

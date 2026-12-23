@@ -5,9 +5,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import ir.sayeban.vpn.MainActivity
@@ -16,6 +18,7 @@ import ir.sayeban.vpn.SayebanApp
 import ir.sayeban.vpn.config.SingBoxConfigBuilder
 import ir.sayeban.vpn.model.NodeItem
 import ir.sayeban.vpn.model.SayebanSettings
+import ir.sayeban.vpn.tools.SyncAndStats
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.TunnelPhase
 import ir.sayeban.vpn.model.TunnelState
@@ -23,10 +26,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class SayebanVpnService : VpnService() {
 
@@ -34,11 +45,15 @@ class SayebanVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var bridge: LibboxBridge? = null
     private var currentSettings: SayebanSettings = SayebanSettings()
+    private var sessionStartMs: Long = 0L
+    private var sessionStartRx: Long = -1L
+    private var sessionStartTx: Long = -1L
+    private var sessionNodeName: String = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                stopTunnel()
+                stopTunnel(preserveError = false)
                 return START_NOT_STICKY
             }
             ACTION_CONNECT, null -> {
@@ -48,10 +63,9 @@ class SayebanVpnService : VpnService() {
                 val node = app.store.nodes.value.firstOrNull { it.id == nodeId }
                     ?: app.store.selectedNode()
                 if (node == null) {
-                    emitState(
-                        TunnelPhase.ERROR,
-                        message = if (settings.language == "fa") "هیچ سروری انتخاب نشده است" else "No server selected"
-                    )
+                    val msg = if (settings.language == "fa") "هیچ سروری انتخاب نشده است" else "No server selected"
+                    appendLog("ERROR: $msg")
+                    emitState(TunnelPhase.ERROR, message = msg)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -68,6 +82,7 @@ class SayebanVpnService : VpnService() {
         )
         startForegroundSafe(notif)
 
+        appendLog("INFO: Connecting to ${node.name} (${node.protocol.label} ${node.server}:${node.port})")
         emitState(
             phase = TunnelPhase.CONNECTING,
             nodeId = node.id,
@@ -84,32 +99,47 @@ class SayebanVpnService : VpnService() {
                 context = applicationContext,
                 onProtectFd = { fd -> protect(fd) },
                 onOpenTun = { mtu, ipv4, ipv6, dns -> establishTun(mtu, ipv4, ipv6, dns) },
-                onLog = { /* kept concise; attach log ring buffer when needed */ }
+                onLog = { line -> appendLog(line) }
             )
             bridge = libbox
 
             val (available, ver) = libbox.availability()
             if (!available) {
+                val msg = if (settings.language == "fa") {
+                    "هسته libbox.aar در این بیلد وجود ندارد. برای اتصال واقعی VPN، APK را از GitHub Actions دانلود کنید."
+                } else {
+                    "libbox.aar is missing from this build. Use the APK built by GitHub Actions."
+                }
+                appendLog("ERROR: $msg")
                 emitState(
                     phase = TunnelPhase.ERROR,
                     nodeId = node.id,
                     nodeName = node.name,
                     engineAvailable = false,
-                    message = if (settings.language == "fa") {
-                        "هسته libbox.aar در این بیلد وجود ندارد. برای اتصال واقعی VPN، APK را با GitHub Actions یا پس از افزودن libbox.aar بسازید."
-                    } else {
-                        "libbox.aar is not embedded in this build. Build the APK via GitHub Actions or add libbox.aar to app/libs/."
-                    }
+                    message = msg
                 )
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return@launch
             }
 
-            val configJson = SingBoxConfigBuilder.build(node, settings)
+            val allNodes = (application as SayebanApp).store.nodes.value
+            val configJson = SingBoxConfigBuilder.build(node, settings, allNodes)
             val result = libbox.start(configJson)
             if (result.isSuccess) {
                 val now = System.currentTimeMillis()
+                sessionStartMs = now
+                sessionNodeName = node.name
+                val uid = Process.myUid()
+                sessionStartRx = TrafficStats.getUidRxBytes(uid)
+                sessionStartTx = TrafficStats.getUidTxBytes(uid)
+                appendLog("INFO: Tunnel started successfully (libbox $ver)")
+                SyncAndStats.addNotification(
+                    applicationContext,
+                    if (settings.language == "fa") "اتصال برقرار شد" else "Tunnel Connected",
+                    "${node.name} (${node.protocol.label})",
+                    "ok"
+                )
                 updateNotification(
                     if (settings.language == "fa") "متصل به ${node.name}" else "Connected to ${node.name}"
                 )
@@ -122,8 +152,20 @@ class SayebanVpnService : VpnService() {
                     engineVersion = ver,
                     message = if (settings.language == "fa") "تونل رمزنگاری‌شده فعال است" else "Encrypted tunnel active"
                 )
+                // Run background real-delay & exit IP probe so Home shows real connectivity immediately
+                launch {
+                    delay(900L)
+                    probeExitAndDelay(settings, node.id, node.name, now, ver)
+                }
             } else {
-                val err = result.exceptionOrNull()?.message ?: "Unknown error"
+                val err = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "Unknown error"
+                appendLog("ERROR: Failed to start tunnel: $err")
+                SyncAndStats.addNotification(
+                    applicationContext,
+                    if (settings.language == "fa") "خطای اتصال" else "Connection Error",
+                    "${node.name}: ${err.take(120)}",
+                    "error"
+                )
                 emitState(
                     phase = TunnelPhase.ERROR,
                     nodeId = node.id,
@@ -132,8 +174,54 @@ class SayebanVpnService : VpnService() {
                     engineVersion = ver,
                     message = err
                 )
-                stopTunnel()
+                stopTunnel(preserveError = true)
             }
+        }
+    }
+
+    private fun probeExitAndDelay(
+        settings: SayebanSettings,
+        nodeId: String,
+        nodeName: String,
+        connectedSinceMs: Long,
+        ver: String
+    ) {
+        val proxy = if (settings.localProxyEnabled) {
+            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.mixedPort.coerceIn(1024, 65535)))
+        } else {
+            Proxy.NO_PROXY
+        }
+        val start = System.nanoTime()
+        val delayMs = runCatching {
+            val conn = (URL("https://cp.cloudflare.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                instanceFollowRedirects = false
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..204) ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1) else null
+        }.getOrNull()
+
+        val exitIp = runCatching {
+            val conn = (URL("https://api.ipify.org").openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 6_000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText().trim() }
+            conn.disconnect()
+            body.takeIf { it.length in 7..45 && !it.contains('<') }.orEmpty()
+        }.getOrDefault("")
+
+        if (_state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == nodeId) {
+            if (delayMs != null) appendLog("INFO: Real delay ${delayMs}ms" + if (exitIp.isNotBlank()) " · Exit IP: $exitIp" else "")
+            _state.value = _state.value.copy(
+                activeNodeName = nodeName,
+                connectedSinceMs = connectedSinceMs,
+                engineVersion = ver,
+                exitIp = exitIp.ifBlank { _state.value.exitIp },
+                realDelayMs = delayMs ?: _state.value.realDelayMs
+            )
         }
     }
 
@@ -156,8 +244,11 @@ class SayebanVpnService : VpnService() {
             }
         }
 
-        // DNS
-        val cleanDns = dnsServer?.takeIf { !it.startsWith("http") && it.isNotBlank() } ?: "1.1.1.1"
+        // DNS (avoid invalid StringBox object text or HTTP URLs)
+        val cleanDns = dnsServer
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("http") && !it.contains('@') }
+            ?: "1.1.1.1"
         runCatching { builder.addDnsServer(cleanDns) }
 
         // Per-app split tunneling
@@ -181,7 +272,7 @@ class SayebanVpnService : VpnService() {
             }
         }
 
-        val pfd = builder.establish() ?: error("Failed to establish Android VPN TUN interface")
+        val pfd = builder.establish() ?: error("Failed to establish Android VPN TUN interface (permission denied or blocked by another VPN)")
         tunInterface = pfd
         return pfd.fd
     }
@@ -193,32 +284,62 @@ class SayebanVpnService : VpnService() {
         return ip to prefix
     }
 
-    private fun stopTunnel() {
+    private fun flushSessionUsage() {
+        val start = sessionStartMs
+        if (start <= 0L) return
+        val durSec = ((System.currentTimeMillis() - start) / 1000L).coerceAtLeast(0L)
+        val uid = Process.myUid()
+        val endRx = TrafficStats.getUidRxBytes(uid)
+        val endTx = TrafficStats.getUidTxBytes(uid)
+        val rxDelta = if (sessionStartRx >= 0L && endRx >= sessionStartRx) endRx - sessionStartRx else 0L
+        val txDelta = if (sessionStartTx >= 0L && endTx >= sessionStartTx) endTx - sessionStartTx else 0L
+        SyncAndStats.recordUsage(applicationContext, rxDelta, txDelta, durSec, sessionNodeName)
+        sessionStartMs = 0L
+        sessionStartRx = -1L
+        sessionStartTx = -1L
+    }
+
+    private fun stopTunnel(preserveError: Boolean = false) {
+        flushSessionUsage()
         runCatching { bridge?.stop() }
         bridge = null
         runCatching { tunInterface?.close() }
         tunInterface = null
-        emitState(TunnelPhase.DISCONNECTED)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (!preserveError) {
+            appendLog("INFO: Disconnected")
+            SyncAndStats.addNotification(
+                applicationContext,
+                if (currentSettings.language == "fa") "اتصال قطع شد" else "Disconnected",
+                sessionNodeName.ifBlank { "Sayeban VPN" },
+                "info"
+            )
+            emitState(TunnelPhase.DISCONNECTED)
+        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
     private fun startForegroundSafe(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-            )
-        } else {
-            startForeground(NOTIF_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+                )
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        } catch (t: Throwable) {
+            appendLog("WARN: Foreground type fallback: ${t.message}")
+            runCatching { startForeground(NOTIF_ID, notification) }
         }
     }
 
     private fun updateNotification(text: String) {
         val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
-        nm.notify(NOTIF_ID, buildNotification(text))
+        runCatching { nm.notify(NOTIF_ID, buildNotification(text)) }
     }
 
     private fun buildNotification(text: String): Notification {
@@ -246,11 +367,13 @@ class SayebanVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopTunnel()
+        appendLog("WARN: VPN permission revoked by Android")
+        stopTunnel(preserveError = false)
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        flushSessionUsage()
         runCatching { bridge?.stop() }
         runCatching { tunInterface?.close() }
         scope.cancel()
@@ -265,6 +388,12 @@ class SayebanVpnService : VpnService() {
         const val ACTION_DISCONNECT = "ir.sayeban.vpn.ACTION_DISCONNECT"
         const val EXTRA_NODE_ID = "node_id"
         private const val NOTIF_ID = 3701
+        private const val MAX_LOGS = 250
+
+        private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+        private val _logs = MutableStateFlow<List<String>>(emptyList())
+        val logs: StateFlow<List<String>> = _logs.asStateFlow()
 
         private val _state = MutableStateFlow(
             TunnelState(
@@ -274,6 +403,19 @@ class SayebanVpnService : VpnService() {
         )
         val state: StateFlow<TunnelState> = _state.asStateFlow()
 
+        fun appendLog(message: String) {
+            val clean = message.trim()
+            if (clean.isEmpty()) return
+            val line = "[${timeFmt.format(Date())}] $clean"
+            val cur = _logs.value
+            val next = if (cur.size >= MAX_LOGS) cur.drop(cur.size - MAX_LOGS + 1) + line else cur + line
+            _logs.value = next
+        }
+
+        fun clearLogs() {
+            _logs.value = emptyList()
+        }
+
         private fun emitState(
             phase: TunnelPhase,
             nodeId: String? = null,
@@ -281,7 +423,9 @@ class SayebanVpnService : VpnService() {
             connectedSinceMs: Long = 0L,
             message: String = "",
             engineAvailable: Boolean = LibboxBridge.isAvailable(),
-            engineVersion: String = LibboxBridge.versionOrEmpty()
+            engineVersion: String = LibboxBridge.versionOrEmpty(),
+            exitIp: String = "",
+            realDelayMs: Int? = null
         ) {
             _state.value = TunnelState(
                 phase = phase,
@@ -290,7 +434,9 @@ class SayebanVpnService : VpnService() {
                 connectedSinceMs = connectedSinceMs,
                 message = message,
                 engineAvailable = engineAvailable,
-                engineVersion = engineVersion
+                engineVersion = engineVersion,
+                exitIp = exitIp,
+                realDelayMs = realDelayMs
             )
         }
 
@@ -299,10 +445,16 @@ class SayebanVpnService : VpnService() {
                 action = ACTION_CONNECT
                 if (nodeId != null) putExtra(EXTRA_NODE_ID, nodeId)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                appendLog("ERROR: Failed to launch VPN service: $msg")
+                emitState(TunnelPhase.ERROR, nodeId = nodeId, message = msg)
             }
         }
 
@@ -310,7 +462,8 @@ class SayebanVpnService : VpnService() {
             val intent = Intent(context, SayebanVpnService::class.java).apply {
                 action = ACTION_DISCONNECT
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
+                .onFailure { emitState(TunnelPhase.DISCONNECTED) }
         }
     }
 }

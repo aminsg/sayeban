@@ -1555,10 +1555,29 @@ body.compact-sidebar .tooltip-mode-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--border-soft);
 }
-.modal-head h3 { margin: 0; font-size: 15px; font-weight: 800; }
+.modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.modal-head h3 svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .modal-body { padding: 16px 18px; overflow-y: auto; }
 .modal-foot {
   display: flex;

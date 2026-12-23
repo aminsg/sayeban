@@ -227,7 +227,7 @@ test('HTTP v3.2/v3.5 API endpoints: version 3.5.0, rules lint/fix, site-profiles
   try {
     const ver = await req('GET', '/api/version');
     assert.equal(ver.json.version, APP_VERSION);
-    assert.equal(ver.json.version, '3.7.0');
+    assert.equal(ver.json.version, '3.8.0');
 
     // Save bootstrapDns
     const sd = await req('POST', '/api/settings', { settings: { bootstrapDns: '8.8.8.8' } });

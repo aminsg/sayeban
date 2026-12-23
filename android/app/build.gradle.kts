@@ -12,8 +12,8 @@ android {
         applicationId = "ir.sayeban.vpn"
         minSdk = 23
         targetSdk = 35
-        versionCode = 30700
-        versionName = "3.7.0"
+        versionCode = 30800
+        versionName = "3.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

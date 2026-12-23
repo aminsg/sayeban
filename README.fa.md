@@ -12,11 +12,11 @@
 
 [**فارسی (Persian)**](README.fa.md) · [**English**](README.md) · [**تاریخچه تغییرات**](CHANGELOG.md) · [**مشارکت**](CONTRIBUTING.md) · [**امنیت**](SECURITY.md) · [**راهنمای گیت‌هاب**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.7.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-3.8.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-173%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-177%20passing-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -26,7 +26,7 @@
 ## فهرست مطالب
 
 - [معرفی کلی](#معرفی-کلی)
-- [تغییرات کلیدی نسخه ۳.۱](#تغییرات-کلیدی-نسخه-۳۱)
+- [تغییرات کلیدی نسخه ۳.۸](#تغییرات-کلیدی-نسخه-۳۸)
 - [هسته هوشمند ACE](#هسته-هوشمند-ace)
 - [ماتریس ۵ هسته اتصال](#ماتریس-۵-هسته-اتصال)
 - [حالت‌های اتصال و مسیریابی](#حالت‌های-اتصال-و-مسیریابی)
@@ -59,6 +59,13 @@
 - **امنیت داخلی:** محافظت SSRF/DNS-Rebinding، اعتبارسنجی Origin، احراز هویت کوکی Tor، صندوقچه رمزنگاری‌شده AES-256-GCM و حذف خودکار اطلاعات حساس از خروجی‌های گزارش خطا.
 
 ---
+
+## تغییرات کلیدی نسخه ۳.۸
+
+- **مرکز کامل ابزارهای بومی اندروید (تب `ابزارها`)**: شامل ۵ بخش **رایگان** (فیدهای گیت‌هاب، پروکسی‌های SOCKS5/HTTP، VPNGate و RiseupVPN)، **WARP / WG** (ثبت‌نام واقعی کلودفلر، کلید X25519 خالص، خروجی AmneziaWG، اسکنر اندپوینت و سازنده سرورلس)، **Tor / DNS** (پشتیبانی باینری یا پورت محلی Tor، DNSTT، Slipstream، NaiveProxy و Aether)، **فایرفاکس** (فهرست زنده موزیلا و کنترل هسته محلی) و **پیشرفته** (تست تشخیص DPI با فرگمنت و پنهان‌سازی متن/JSON).
+- **رفع خطاهای اتصال تونل اندروید**: حفظ پیام خطای واقعی پس از توقف، باز کردن خطای `InvocationTargetException`، اصلاح DNS بوت‌استرپ و قوانین `v1.11`، اجرای ایمن در اندروید ۱۴/۱۵ و کنسول لاگ زنده.
+- **بیلدر حرفه‌ای ویندوز (`build-windows.bat` v3)**: بنر رنگی، نمایش وضعیت محیط و کش باینری‌ها، زمان‌سنج ساخت، تشخیص خودکار پروکسی محلی و منوی ۶ حالته (استاندارد، چندموتوره، Lite، بازسازی تمیز، تازه‌سازی باینری‌ها و باز کردن پوشه کش).
+- **کش پایدار باینری‌ها در ویندوز**: ذخیره دائمی `sing-box`، `wintun`، `Tor`، قوانین Geo، `Xray` و `Mihomo` در `%LOCALAPPDATA%\Sayeban\build-cache` (قابل تغییر با `SAYEBAN_CACHE_DIR` یا `--cache=DIR`) در هر دو اسکریپت `build-windows.bat` و `scripts/fetch-engine.mjs` تا در بیلدهای بعدی نیازی به دانلود مجدد نباشد.
 
 ## تغییرات کلیدی نسخه ۳.۷
 
@@ -300,19 +307,21 @@ node scripts/sayeban-cli.mjs panic
 
 ## ساخت نسخه ویندوز و بسته‌بندی
 
-فقط با دوبار کلیک روی فایل **`build-windows.bat`** در ویندوز، نسخه قابل‌حمل همراه با **فایل ZIP** و میانبر اجرای مدیر (`Run-Sayeban-Admin-TUN.bat`) ساخته می‌شود:
+فقط با دوبار کلیک روی فایل **`build-windows.bat`** (**Smart Builder v3**) در ویندوز، نسخه قابل‌حمل همراه با **فایل ZIP** و میانبر اجرای مدیر (`Run-Sayeban-Admin-TUN.bat`) ساخته می‌شود:
 
-- **تشخیص خودکار پروکسی محلی** (`2080`، `10809`، `10808`، `7890`، `7897`) برای دانلود پایدار هسته‌ها.
-- **بررسی نسخه Node.js (حداقل ۱۸)** پیش از شروع فرآیند ساخت.
-- **منوی تعاملی ۳ حالته:** استاندارد (`sing-box + wintun + Tor + Geo rules + ZIP`)، چندموتوره (`+ Xray-core + Mihomo + ZIP`) و بازسازی تمیز (`Clean rebuild`).
+- **کش پایدار باینری‌ها:** باینری‌های دانلودشده (`sing-box.exe`، `wintun.dll`، `Tor`، قوانین Geo، `Xray` و `Mihomo`) به‌صورت دائمی در `%LOCALAPPDATA%\Sayeban\build-cache` ذخیره می‌شوند تا در بیلدهای بعدی ابتدا از کش خوانده شوند و دوباره دانلود نشوند.
+- **جدول وضعیت و زمان‌سنج:** نمایش نسخه Node.js، وضعیت Inno Setup، پروکسی محلی (`2080`، `10809`، `10808`، `7890`، `7897`، `1080`)، وضعیت `READY`/`CACHE`/`MISS` هر باینری، حجم کش و زمان کل ساخت.
+- **منوی تعاملی ۶ حالته:** استاندارد + ZIP، چندموتوره (+ Xray و Mihomo)، سبک (`Lite`)، بازسازی تمیز (با حفظ کش)، تازه‌سازی اجباری باینری‌ها (`Refresh`) و باز کردن پوشه کش.
 
 <div dir="ltr">
 
 ```bat
 :: اجرا با پارامتر (مناسب اسکریپت و CI)
 build-windows.bat /auto
-build-windows.bat /auto /all-cores /zip
+build-windows.bat /auto /all-cores
+build-windows.bat /auto /lite
 build-windows.bat /auto /proxy=10809 /clean
+build-windows.bat /auto /force /cache="D:\SayebanCache"
 ```
 
 </div>

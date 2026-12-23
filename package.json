@@ -1,8 +1,8 @@
 {
   "name": "sayeban",
   "productName": "Sayeban",
-  "version": "3.7.0",
-  "description": "Sayeban 3.7 Adaptive Connectivity & Network Intelligence Platform (ACE) with built-in Firefox VPN modal & Dashboard shortcuts, native live RiseupVPN OpenVPN fetcher, ProtonVPN WireGuard .conf shortcut, reverse-proxy same-origin 403 fix, fully responsive mobile web UI, and 5 supervised engines.",
+  "version": "3.8.0",
+  "description": "Sayeban 3.8 Adaptive Connectivity & Network Intelligence Platform (ACE) with native Android Tools Hub (Free Configs, WARP/AmneziaWG, Tor/DNSTT/Slipstream/NaiveProxy/Aether, Firefox VPN, DPI Probe, Steganography), persistent Windows binary cache builder, 5 supervised engines, and 20 themes.",
   "main": "electron/main.cjs",
   "license": "GPL-3.0-or-later",
   "private": true,
