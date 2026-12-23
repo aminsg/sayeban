@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "proxy": {
+    "listen": "127.0.0.1:10812",
+    "country": "DE"
+  },
+  "dashboard": {
+    "enabled": true,
+    "listen": "127.0.0.1:10822"
+  },
+  "accounts": {
+    "switch_threshold_percent": 90
+  }
+}

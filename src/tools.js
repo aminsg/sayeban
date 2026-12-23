@@ -543,10 +543,22 @@ function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.
 
   if (kind === 'arman-vpn') {
     const patterns = isWin
-      ? [/arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.(zip|exe)$/i, /arman-vpn.*portable.*(x64|amd64|win).*\.zip$/i]
+      ? [
+          isArm64 ? /arman-vpn-core.*win(dows)?.*(arm64|aarch64).*\.zip$/i : /arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.zip$/i,
+          isArm64 ? /arman-vpn-core.*win(dows)?.*(arm64|aarch64).*\.exe$/i : /arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.exe$/i,
+          isArm64 ? /arman-vpn.*win(dows)?.*(arm64|aarch64).*\.zip$/i : /arman-vpn.*win(dows)?.*(x64|amd64|x86_64).*\.zip$/i,
+          /arman-vpn.*portable.*(x64|amd64|win).*\.zip$/i,
+          /arman-vpn.*win(dows)?.*\.zip$/i,
+        ]
       : isMac
-        ? [isArm64 ? /arman-vpn-core.*(darwin|macos).*arm64.*\.(tar\.gz|zip)$/i : /arman-vpn-core.*(darwin|macos).*(amd64|x86_64|x64).*\.(tar\.gz|zip)$/i]
-        : [isArm64 ? /arman-vpn-core.*linux.*(arm64|aarch64)\.tar\.gz$/i : /arman-vpn-core.*linux.*(amd64|x86_64)\.tar\.gz$/i];
+        ? [
+            isArm64 ? /arman-vpn-core.*(darwin|macos).*arm64.*\.(tar\.gz|zip)$/i : /arman-vpn-core.*(darwin|macos).*(amd64|x86_64|x64).*\.(tar\.gz|zip)$/i,
+            /arman-vpn.*(macos|darwin).*\.(tar\.gz|zip)$/i,
+          ]
+        : [
+            isArm64 ? /arman-vpn-core.*linux.*(arm64|aarch64)\.tar\.gz$/i : /arman-vpn-core.*linux.*(amd64|x86_64)\.tar\.gz$/i,
+            isArm64 ? /arman-vpn.*linux.*(arm64|aarch64)\.tar\.gz$/i : /arman-vpn.*linux.*(amd64|x86_64)\.tar\.gz$/i,
+          ];
     return {
       binName: `arman-vpn-core${ext}`,
       releaseApi: 'https://api.github.com/repos/armanlife/arman-vpn-client/releases/latest',
@@ -665,6 +677,19 @@ async function installSidecar(kind, {
     if (!bin) throw new Error(`فایل اجرایی ${spec.binName} داخل آرشیو دانلودشده پیدا نشد`);
     try { if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe); } catch {}
     fs.copyFileSync(bin, targetExe);
+    if (kind === 'arman-vpn') {
+      const binDir = path.dirname(bin);
+      const companionRe = /^(lib)?(cronet|wintun|wireguard|arman).*\.(dll|so(\.\d+)*|dylib)$/i;
+      try {
+        for (const e of fs.readdirSync(binDir, { withFileTypes: true })) {
+          if (!e.isFile() || !companionRe.test(e.name)) continue;
+          const srcLib = path.join(binDir, e.name);
+          const dstLib = path.join(destDir, e.name);
+          if (path.resolve(srcLib) === path.resolve(dstLib)) continue;
+          try { fs.copyFileSync(srcLib, dstLib); } catch {}
+        }
+      } catch {}
+    }
     if (process.platform !== 'win32') {
       try { fs.chmodSync(targetExe, 0o755); } catch {}
     }

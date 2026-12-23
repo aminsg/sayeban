@@ -79,10 +79,23 @@ const {
   FIREFOX_VPN_LOCATIONS,
   normalizeAetherSettings,
   normalizeFirefoxVpnSettings,
+  syncFirefoxCoreConfig,
   probeFirefoxDashboard,
   fetchFirefoxLocations,
+  pingFirefoxLocationsOnCore,
   selectFirefoxLocationOnCore,
+  setFirefoxPowerOnCore,
+  testFirefoxConnectionOnCore,
+  retryFirefoxConnectionOnCore,
+  startFirefoxSignIn,
+  pollFirefoxSignIn,
+  answerFirefoxSignIn,
+  cancelFirefoxSignIn,
   addFirefoxAccountOnCore,
+  activateFirefoxAccount,
+  setFirefoxAccountEnabled,
+  refreshFirefoxAccount,
+  reorderFirefoxAccounts,
   removeFirefoxAccountOnCore,
   fetchRiseupVpnNodes,
   upsertLocalSocksNode,
@@ -1555,27 +1568,50 @@ function createV3Router({
       if (target === 'firefox' && action === 'locations' && method === 'GET') {
         try {
           const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
-          const out = await fetchFirefoxLocations({ dashboardPort: cfg.dashboardPort || 10820 });
+          const out = await fetchFirefoxLocations({ dashboardPort: cfg.dashboardPort || 10820, resourcesDir: resourcesDir || '' });
           return sendJson(res, 200, out);
         } catch {
           return sendJson(res, 200, { ok: true, source: 'builtin-catalog', locations: FIREFOX_VPN_LOCATIONS });
         }
       }
+      if (target === 'firefox' && action === 'signin' && rest[3]) {
+        const sessionId = rest[3];
+        const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+        try {
+          if (method === 'GET') {
+            const out = await pollFirefoxSignIn(cfg.dashboardPort || 10820, sessionId, { resourcesDir: resourcesDir || '' });
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+          if (method === 'POST') {
+            const body = await readBody(req).catch(() => ({}));
+            const out = await answerFirefoxSignIn(cfg.dashboardPort || 10820, sessionId, body.value || body.code || '', { resourcesDir: resourcesDir || '' });
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+          if (method === 'DELETE') {
+            const out = await cancelFirefoxSignIn(cfg.dashboardPort || 10820, sessionId, { resourcesDir: resourcesDir || '' });
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+        } catch (err) {
+          return httpError(res, 400, err.message);
+        }
+      }
       if (target === 'firefox' && method === 'POST') {
         try {
           const body = await readBody(req).catch(() => ({}));
+          const ffOpts = { resourcesDir: resourcesDir || '' };
           if (action === 'config') {
             const cur = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
             const next = normalizeFirefoxVpnSettings(body, cur);
             store.update((s) => { s.settings.firefoxVpn = next; });
             store.save();
+            syncFirefoxCoreConfig(next, ffOpts);
             broadcastState();
             return sendJson(res, 200, { ok: true, firefoxVpn: next });
           }
           if (action === 'install') {
             if (!installers.installSidecar) return httpError(res, 501, 'نصب‌کننده داخلی در دسترس نیست.');
             const proxyPort = engine && engine.status === 'running' ? engine.mixedPort : null;
-            const out = await runVerifiedBinaryInstall('arman-vpn', () => installers.installSidecar('arman-vpn', { proxyPort }), { resourcesDir: resourcesDir || '' });
+            const out = await runVerifiedBinaryInstall('arman-vpn', () => installers.installSidecar('arman-vpn', { proxyPort }), ffOpts);
             broadcastState();
             return sendJson(res, 200, out);
           }
@@ -1592,12 +1628,36 @@ function createV3Router({
             broadcastState();
             return sendJson(res, 200, { ok: true, runtime: run, state: publicState() });
           }
+          if (action === 'power') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const out = await setFirefoxPowerOnCore(cfg.dashboardPort || 10820, Boolean(body.on), ffOpts);
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+          if (action === 'test') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const out = await testFirefoxConnectionOnCore(cfg.dashboardPort || 10820, ffOpts);
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+          if (action === 'retry') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const out = await retryFirefoxConnectionOnCore(cfg.dashboardPort || 10820, ffOpts);
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
+          if (action === 'locations' && rest[3] === 'ping') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const out = await pingFirefoxLocationsOnCore(cfg.dashboardPort || 10820, body.codes || [], { ...ffOpts, fresh: body.fresh !== false });
+            return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
           if (action === 'connect') {
             const cur = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
             const merged = normalizeFirefoxVpnSettings({ preferredLocation: body.location || body.preferredLocation || cur.preferredLocation || 'auto' }, cur);
             store.update((s) => { s.settings.firefoxVpn = merged; });
             store.save();
-            const coreSynced = await selectFirefoxLocationOnCore(merged.dashboardPort, merged.preferredLocation);
+            syncFirefoxCoreConfig(merged, ffOpts);
+            const coreSynced = await selectFirefoxLocationOnCore(merged.dashboardPort, merged.preferredLocation, ffOpts);
+            if (coreSynced.synced) {
+              await setFirefoxPowerOnCore(merged.dashboardPort, true, ffOpts);
+            }
             let started = false;
             if (!localConfigless.procs.firefox) {
               try {
@@ -1606,9 +1666,11 @@ function createV3Router({
               } catch {}
             }
             const locObj = FIREFOX_VPN_LOCATIONS.find((l) => l.code === merged.preferredLocation);
-            const locLabel = merged.preferredLocation && merged.preferredLocation !== 'auto'
-              ? ` · ${locObj ? locObj.nameEn : merged.preferredLocation.toUpperCase()}`
-              : ' · Auto';
+            const locLabel = merged.preferredLocation === 'fastest'
+              ? ' · Fastest'
+              : (merged.preferredLocation && merged.preferredLocation !== 'auto'
+                ? ` · ${locObj ? locObj.nameEn : merged.preferredLocation.toUpperCase()}`
+                : ' · Auto');
             const node = upsertLocalSocksNode(store, {
               id: 'configless-firefox-vpn',
               name: `Firefox VPN${locLabel}`,
@@ -1639,16 +1701,68 @@ function createV3Router({
             broadcastState();
             return sendJson(res, 200, { ok: true, node, state: publicState() });
           }
+          if (action === 'signin' && (!rest[3] || rest[3] === 'start')) {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const out = await startFirefoxSignIn(cfg.dashboardPort || 10820, body, ffOpts);
+            return sendJson(res, out.ok ? 202 : (out.coreOffline ? 409 : (out.status || 400)), out);
+          }
           if (action === 'account') {
             const subAction = rest[3] || '';
             const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const port = cfg.dashboardPort || 10820;
+            const accId = body.id || body.accountId || '';
             if (subAction === 'add') {
-              const out = await addFirefoxAccountOnCore(cfg.dashboardPort || 10820, body);
+              const out = await addFirefoxAccountOnCore(port, body, ffOpts);
               return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
             }
+            if (subAction === 'activate') {
+              const out = await activateFirefoxAccount(port, accId, { ...ffOpts, powerOn: body.powerOn !== false });
+              if (out.ok && cfg.autoAddNode !== false) {
+                const locLabel = cfg.preferredLocation && cfg.preferredLocation !== 'auto' ? ` · ${cfg.preferredLocation.toUpperCase()}` : ' · Auto';
+                upsertLocalSocksNode(store, { id: 'configless-firefox-vpn', name: `Firefox VPN${locLabel}`, port: cfg.proxyPort, tag: 'firefox-vpn' });
+                broadcastState();
+              }
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+            }
+            if (subAction === 'enabled') {
+              const out = await setFirefoxAccountEnabled(port, accId, Boolean(body.enabled), ffOpts);
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+            }
+            if (subAction === 'refresh') {
+              const out = await refreshFirefoxAccount(port, accId, ffOpts);
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+            }
+            if (subAction === 'reorder') {
+              const out = await reorderFirefoxAccounts(port, body.ids || [], ffOpts);
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
+            }
+            if (subAction === 'label') {
+              const idStr = String(accId || '').trim();
+              if (!idStr || !/^[A-Za-z0-9._:@-]{1,128}$/.test(idStr)) {
+                return httpError(res, 400, 'شناسه اکانت نامعتبر است.');
+              }
+              const label = String(body.label || '').trim().slice(0, 64);
+              const nextLabels = { ...((cfg.accountLabels && typeof cfg.accountLabels === 'object') ? cfg.accountLabels : {}) };
+              if (label) nextLabels[idStr] = label;
+              else delete nextLabels[idStr];
+              const next = normalizeFirefoxVpnSettings({ accountLabels: nextLabels }, cfg);
+              store.update((s) => { s.settings.firefoxVpn = next; });
+              store.save();
+              broadcastState();
+              return sendJson(res, 200, { ok: true, id: idStr, label, accountLabels: next.accountLabels });
+            }
             if (subAction === 'remove') {
-              const out = await removeFirefoxAccountOnCore(cfg.dashboardPort || 10820, body.id || body.accountId || '');
-              return sendJson(res, out.ok ? 200 : 400, out);
+              const out = await removeFirefoxAccountOnCore(port, accId, ffOpts);
+              if (out.ok && cfg.accountLabels && cfg.accountLabels[accId]) {
+                const nextLabels = { ...cfg.accountLabels };
+                delete nextLabels[accId];
+                store.update((s) => {
+                  s.settings.firefoxVpn = normalizeFirefoxVpnSettings({ accountLabels: nextLabels }, cfg);
+                });
+                store.save();
+                broadcastState();
+              }
+              return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
             }
           }
         } catch (err) {
@@ -1658,7 +1772,7 @@ function createV3Router({
       if (target === 'firefox' && action === 'accounts' && method === 'GET') {
         try {
           const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
-          const info = await probeFirefoxDashboard(cfg.dashboardPort || 10820);
+          const info = await probeFirefoxDashboard(cfg.dashboardPort || 10820, { resourcesDir: resourcesDir || '', accountLabels: cfg.accountLabels });
           return sendJson(res, 200, { ok: true, ...info });
         } catch (err) {
           return sendJson(res, 200, { ok: true, reachable: false, accounts: [], hasAccount: false, error: err.message });

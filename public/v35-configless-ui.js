@@ -79,14 +79,21 @@
 
     document.body.appendChild(backdrop);
 
+    let pollTimer = null;
+    const stopPolling = () => {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    };
+
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        stopPolling();
         document.removeEventListener('keydown', onKey);
         closeExistingFirefoxModal();
       }
     };
     document.addEventListener('keydown', onKey);
     const closeModal = () => {
+      stopPolling();
       document.removeEventListener('keydown', onKey);
       closeExistingFirefoxModal();
     };
@@ -96,11 +103,94 @@
     });
 
     let authTab = 'credentials';
-    let needs2FA = false;
     let selectedLocation = 'auto';
     let locationsList = [];
     let locationsSource = 'builtin-catalog';
     let searchQuery = '';
+    let activeSignIn = null;
+    let editingAccountId = '';
+    let confirmDeleteId = '';
+    let lastTestSummary = '';
+
+    const formatQuotaBytes = (bytes) => {
+      const n = Number(bytes || 0);
+      if (!Number.isFinite(n) || n <= 0) return '0 B';
+      if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+      if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+      return `${Math.round(n / 1024)} KB`;
+    };
+
+    const accStatusLabel = (acc) => {
+      if (!acc.enabled) return { cls: 'is-off', text: en ? 'Disabled' : 'غیرفعال' };
+      if (acc.reasonCode === 'not_entitled') return { cls: 'is-bad', text: en ? 'Not entitled' : 'غیرمجاز موزیلا' };
+      if (acc.active && acc.status === 'ready') return { cls: 'is-active', text: en ? 'Active' : 'فعال (متصل)' };
+      if (acc.status === 'ready') return { cls: 'is-ready', text: en ? 'Ready' : 'آماده' };
+      if (acc.status === 'reauth_required') return { cls: 'is-warn', text: en ? 'Sign in again' : 'نیاز به ورود مجدد' };
+      if (acc.status === 'quota_exceeded' || acc.status === 'exhausted') return { cls: 'is-warn', text: en ? 'Quota full' : 'اتمام سهمیه' };
+      if (acc.status === 'cooldown' || acc.status === 'rate_limited') return { cls: 'is-warn', text: en ? 'Waiting' : 'در انتظار' };
+      return { cls: 'is-off', text: acc.status || (en ? 'Unknown' : 'نامشخص') };
+    };
+
+    const signInErrorFa = {
+      no_account: 'هیچ اکانت فایرفاکسی با این ایمیل ثبت نشده است.',
+      wrong_password: 'رمز عبور اشتباه است.',
+      no_password: 'این اکانت رمز ندارد (با گوگل یا اپل ساخته شده)؛ از تب «توکن نشست» استفاده کنید.',
+      too_many_attempts: 'تلاش‌های بیش از حد مجاز؛ چند دقیقه صبر کنید و دوباره امتحان کنید.',
+      unblock_code_rejected: 'کد رفع انسداد ایمیل رد شد.',
+      wrong_code: 'کد تایید ایمیل اشتباه است.',
+      wrong_totp: 'کد احراز هویت دو مرحله‌ای (TOTP) اشتباه است.',
+      too_many_codes: 'تعداد کدهای اشتباه زیاد شد؛ ورود را از ابتدا شروع کنید.',
+      timed_out: 'مهلت ورود به پایان رسید؛ دوباره تلاش کنید.',
+      network: 'ارتباط با سرورهای موزیلا برقرار نشد.',
+      dns: 'خطای DNS در ارتباط با موزیلا.',
+      blocked: 'درخواست ورود توسط محافظت Fastly مسدود شد.',
+      token_blocked: 'درخواست نهایی دریافت توکن توسط Fastly رد شد.',
+    };
+
+    const signInStepLabel = (s) => {
+      if (!s) return '';
+      const map = {
+        working: en ? 'Contacting Mozilla...' : 'در حال ارتباط با موزیلا...',
+        need_email_code: en ? 'Enter the verification code sent to your email:' : 'کد تایید ارسال‌شده به ایمیل خود را وارد کنید:',
+        need_totp: en ? 'Enter your 6-digit authenticator (2FA/TOTP) code:' : 'کد ۶ رقمی برنامه احراز هویت (2FA) را وارد کنید:',
+        need_unblock_code: en ? 'Enter the unblock code emailed by Mozilla:' : 'کد رفع انسداد ارسال‌شده به ایمیل را وارد کنید:',
+        need_captcha: en ? 'Solve the captcha below and submit the answer:' : 'پاسخ کپچای زیر را وارد کنید:',
+        need_email_link: en ? 'Open your inbox and click the confirmation link from Mozilla. This window updates automatically.' : 'ایمیل خود را باز کنید و روی لینک تایید موزیلا بزنید؛ این پنجره به‌صورت خودکار ادامه می‌دهد.',
+        done: en ? 'Account added and verified!' : 'اکانت با موفقیت اضافه و تایید شد!',
+        failed: en ? 'Sign-in failed.' : 'ورود ناموفق بود.',
+        cancelled: en ? 'Sign-in cancelled.' : 'فرآیند ورود لغو شد.',
+      };
+      return map[s.step] || s.message || s.step;
+    };
+
+    function scheduleSignInPoll(id) {
+      stopPolling();
+      pollTimer = setTimeout(async () => {
+        if (!activeSignIn || activeSignIn.id !== id || !document.body.contains(backdrop)) return;
+        try {
+          const res = await apiCall('GET', `/api/v3/configless/firefox/signin/${encodeURIComponent(id)}`);
+          const view = res.session || res;
+          activeSignIn = view;
+          if (view.step === 'done') {
+            stopPolling();
+            notify(en ? 'Firefox account added & ready!' : 'اکانت فایرفاکس با موفقیت اضافه شد!', 'ok');
+            activeSignIn = null;
+            renderModalBody();
+            return;
+          }
+          if (view.step === 'failed' || view.step === 'cancelled') {
+            stopPolling();
+            renderModalBody();
+            return;
+          }
+          renderModalBody();
+          scheduleSignInPoll(id);
+        } catch (err) {
+          stopPolling();
+          notify(err.message, 'err');
+        }
+      }, 1000);
+    }
 
     async function renderModalBody() {
       const bodyEl = backdrop.querySelector('#ffm-body');
@@ -120,20 +210,69 @@
       const ffRun = ff.runtime || {};
       const ffDash = ff.dashboardInfo || {};
       const accounts = Array.isArray(ffDash.accounts) ? ffDash.accounts : [];
-      if (!selectedLocation || selectedLocation === 'auto') {
+      const threshold = Number(ffDash.switchThresholdPercent || ffCfg.rotateQuotaPercent || 95);
+
+      if (!selectedLocation || (selectedLocation === 'auto' && ffCfg.preferredLocation)) {
         selectedLocation = String(ffCfg.preferredLocation || 'auto').toLowerCase();
       }
       if (!locationsList.length) {
-        locationsList = Array.isArray(ff.locations) && ff.locations.length
+        const baseList = Array.isArray(ff.locations) && ff.locations.length
           ? ff.locations
           : [{ code: 'auto', nameFa: 'بهترین کشور (انتخاب هوشمند خودکار)', nameEn: 'Best Location (Auto)', flag: '🌐' }];
+        locationsList = baseList.some((l) => l.code === 'fastest')
+          ? baseList
+          : [baseList[0], { code: 'fastest', nameFa: 'سریع‌ترین کشور (کمترین پینگ)', nameEn: 'Fastest Location', flag: '⚡' }, ...baseList.slice(1)];
       }
 
       const installed = Boolean(ffBin.installed);
       const running = Boolean(ffRun.status === 'running' || ffRun.proxyPortOpen || ffRun.dashboardPortOpen);
       const dashReady = Boolean(ffDash.reachable || ffRun.dashboardPortOpen);
       const hasAccounts = accounts.length > 0 || ffDash.hasAccount === true;
-      const connectedReady = Boolean(running && ffRun.proxyPortOpen);
+      const rawState = ffDash.state;
+      const coreStateRaw = (typeof rawState === 'string' && rawState.trim())
+        ? rawState.trim()
+        : (rawState && typeof rawState === 'object'
+          ? String(rawState.status || rawState.state || rawState.phase || rawState.label || rawState.name || rawState.mode || (rawState.connected ? 'connected' : (rawState.on ? 'on' : 'running')))
+          : (running ? 'running' : 'stopped'));
+      const coreStateKey = coreStateRaw.toLowerCase();
+      const stateLabels = en
+        ? {
+          connected: 'Connected',
+          ready: 'Ready',
+          running: 'Running',
+          on: 'ON',
+          connecting: 'Connecting',
+          starting: 'Starting',
+          sleeping: 'Idle',
+          idle: 'Idle',
+          off: 'OFF',
+          stopped: 'Stopped',
+          disconnected: 'Disconnected',
+          error: 'Error',
+          failed: 'Failed',
+        }
+        : {
+          connected: 'متصل',
+          ready: 'آماده',
+          running: 'در حال اجرا',
+          on: 'روشن',
+          connecting: 'در حال اتصال',
+          starting: 'در حال راه‌اندازی',
+          sleeping: 'آماده‌باش',
+          idle: 'آماده‌باش',
+          off: 'خاموش',
+          stopped: 'متوقف',
+          disconnected: 'قطع',
+          error: 'خطا',
+          failed: 'ناموفق',
+        };
+      const coreStateLabel = stateLabels[coreStateKey] || coreStateRaw;
+      const powerIsOn = typeof ffDash.powerOn === 'boolean'
+        ? ffDash.powerOn
+        : (['on', 'connected', 'ready', 'connecting', 'sleeping'].includes(coreStateKey) || ffDash.connected === true);
+      const connectedReady = Boolean(running && ffRun.proxyPortOpen && powerIsOn);
+      const exitInfo = ffDash.exit || null;
+      const activeAcc = ffDash.activeAccount || accounts.find((a) => a.active) || null;
 
       const filteredLocs = locationsList.filter((loc) => {
         const q = searchQuery.trim().toLowerCase();
@@ -146,10 +285,14 @@
       const statusText = !installed
         ? (en ? 'Core engine is not installed yet. Click "Install Engine" once to set up Firefox VPN inside Sayeban.' : 'هسته داخلی Firefox VPN هنوز نصب نشده است. برای استفاده، یک‌بار روی «نصب هسته» بزنید.')
         : (!running
-          ? (en ? 'Core engine is installed and ready. Click "Start Engine" to add your Mozilla account and connect.' : 'هسته نصب و آماده است. برای افزودن اکانت فایرفاکس و اتصال، روی «راه‌اندازی هسته» بزنید.')
-          : (hasAccounts
-            ? (en ? `${accounts.length || 1} Mozilla account(s) active — select any country below and connect.` : `${accounts.length || 1} اکانت فایرفاکس آماده است — کشور دلخواه را پایین انتخاب کرده و وصل شوید.`)
-            : (en ? 'Core is running! Add your free Mozilla account below, then pick a country.' : 'هسته فعال است! اکانت رایگان فایرفاکس خود را در بخش پایین اضافه کنید و سپس کشور را انتخاب نمایید.')));
+          ? (en ? 'Core engine is installed. Click "Start Engine" to manage Mozilla accounts and connect.' : 'هسته نصب و آماده است. برای مدیریت اکانت‌های فایرفاکس و اتصال، روی «راه‌اندازی هسته» بزنید.')
+          : (ffDash.authRequired
+            ? (en ? 'Core dashboard requires login or local-api.token. Make sure Sayeban launched the core.' : 'داشبورد هسته نیاز به احراز هویت یا فایل local-api.token دارد.')
+            : (hasAccounts
+              ? (en ? `${accounts.length || 1} Mozilla account(s) loaded · Active: ${activeAcc ? activeAcc.name : '—'}` : `${accounts.length || 1} اکانت فایرفاکس متصل · اکانت فعال: ${activeAcc ? activeAcc.name : '—'}`)
+              : (en ? 'Core is running! Sign in with your free Mozilla account below.' : 'هسته فعال است! اکانت رایگان فایرفاکس خود را در بخش پایین اضافه کنید.'))));
+
+      const needsInputStep = activeSignIn && String(activeSignIn.step || '').startsWith('need_') && activeSignIn.step !== 'need_email_link';
 
       bodyEl.innerHTML = `
         <div class="cl-steps-bar ffm-steps">
@@ -161,87 +304,169 @@
 
         <div class="ffm-status-banner ${running ? 'is-live' : (!installed ? 'is-warn' : '')}">
           <div class="ffm-status-copy">
-            <strong>${esc(running ? (en ? 'Firefox VPN Core Active' : 'هسته Firefox VPN فعال است') : (installed ? (en ? 'Ready to Start' : 'آماده اجرا') : (en ? 'Setup Required' : 'نیاز به نصب اولیه')))}</strong>
+            <strong>${esc(running ? (en ? `Core Active · ${coreStateLabel}` : `هسته فعال · وضعیت: ${coreStateLabel}`) : (installed ? (en ? 'Ready to Start' : 'آماده اجرا') : (en ? 'Setup Required' : 'نیاز به نصب اولیه')))}</strong>
             <div class="caption" style="margin-top:2px">${esc(statusText)}</div>
+            ${exitInfo && (exitInfo.ipv4 || exitInfo.country_code) ? `
+              <div class="ffm-exit-bar ltr">
+                <span>IP: ${esc(exitInfo.ipv4 || exitInfo.ipv6 || '—')}</span>
+                ${exitInfo.country_code ? `<span>· ${esc(exitInfo.country_name || exitInfo.country_code)}</span>` : ''}
+                ${exitInfo.city ? `<span>(${esc(exitInfo.city)})</span>` : ''}
+                ${exitInfo.latency_ms ? `<span>· ${esc(exitInfo.latency_ms)}ms</span>` : ''}
+              </div>
+            ` : ''}
+            ${lastTestSummary ? `<div class="caption" style="margin-top:3px;color:var(--ok-text)">${esc(lastTestSummary)}</div>` : ''}
+            ${ffDash.connectFailure ? `<div class="caption" style="margin-top:3px;color:var(--danger-text)">${esc(ffDash.connectFailure)}</div>` : ''}
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;flex:0 0 auto">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;flex:0 0 auto;align-items:center">
             ${!installed
               ? `<button type="button" class="btn primary small" id="ffm-install-btn">${esc(en ? 'Install Engine' : 'نصب هسته')}</button>`
-              : (running
-                ? `<button type="button" class="btn danger-ghost small" id="ffm-stop-btn">${esc(en ? 'Stop' : 'توقف')}</button>`
-                : `<button type="button" class="btn primary small" id="ffm-start-btn">${esc(en ? 'Start Engine' : 'راه‌اندازی هسته')}</button>`)}
+              : (!running
+                ? `<button type="button" class="btn primary small" id="ffm-start-btn">${esc(en ? 'Start Engine' : 'راه‌اندازی هسته')}</button>`
+                : `
+                  <button type="button" class="btn ${powerIsOn ? 'ghost' : 'primary'} small" id="ffm-power-btn" ${!hasAccounts ? 'disabled' : ''}>${esc(powerIsOn ? (en ? 'Turn Off VPN' : 'قطع VPN') : (en ? 'Turn On VPN' : 'اتصال VPN'))}</button>
+                  <button type="button" class="btn ghost small" id="ffm-test-btn" ${!hasAccounts ? 'disabled' : ''}>${esc(en ? 'Test' : 'تست')}</button>
+                  <button type="button" class="btn danger-ghost small" id="ffm-stop-btn">${esc(en ? 'Stop' : 'توقف')}</button>
+                `)}
             <button type="button" class="btn ghost small" id="ffm-refresh-btn">${esc(en ? 'Refresh' : 'تازه‌سازی')}</button>
           </div>
         </div>
         ${ffRun.lastError ? `<div class="ed-error" style="margin-top:8px">${esc(ffRun.lastError)}</div>` : ''}
 
         <div class="ffm-section-grid">
-          <!-- Column 1: Mozilla Account Management (Built-in) -->
+          <!-- Column 1: Mozilla Account Management (Full native arman-vpn-core API) -->
           <div class="ffm-form-card">
-            <div class="card-head-row" style="gap:6px;margin-bottom:8px">
+            <div class="card-head-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
               <h4 style="margin:0;font-size:13px">${esc(en ? 'Firefox / Mozilla Accounts' : 'اکانت‌های فایرفاکس (موزیلا)')}</h4>
-              <span class="nav-badge">${esc(en ? `${accounts.length} linked` : `${accounts.length} اکانت`)}</span>
+              <span class="nav-badge">${esc(en ? `${accounts.length} linked · rotate @${threshold}%` : `${accounts.length} اکانت · چرخش ${threshold}%`)}</span>
             </div>
 
             ${accounts.length ? `
               <div class="ffm-acc-list">
-                ${accounts.map((acc) => {
-                  const id = String(acc.id || acc.uid || acc.email || '');
-                  const label = String(acc.email || acc.name || acc.displayName || id || 'Mozilla Account');
-                  const usedPct = Number.isFinite(Number(acc.quotaPercent || acc.usedPercent)) ? `${Math.round(Number(acc.quotaPercent || acc.usedPercent))}%` : '';
+                ${accounts.map((acc, idx) => {
+                  const id = String(acc.id || '');
+                  const st = accStatusLabel(acc);
+                  const usage = acc.usage || null;
+                  const usedPct = Number.isFinite(Number(acc.usedPercent)) ? Math.round(Number(acc.usedPercent)) : null;
+                  const isEditing = editingAccountId === id;
+                  const isConfirmDel = confirmDeleteId === id;
+                  const refused = acc.reasonCode === 'not_entitled';
+                  const canActivate = acc.enabled && !acc.active && acc.status !== 'reauth_required' && !refused;
                   return `
-                    <div class="ffm-acc-row">
-                      <div style="min-width:0">
-                        <strong class="ltr" style="font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis">${esc(label)}</strong>
-                        ${usedPct ? `<small class="caption">${esc(en ? `Quota used: ${usedPct}` : `مصرف سهمیه: ${usedPct}`)}</small>` : ''}
+                    <article class="ffm-acc-card ${acc.active ? 'is-active' : ''} ${!acc.enabled ? 'is-disabled' : ''}">
+                      <div class="ffm-acc-top">
+                        <span class="ffm-acc-pos" title="${esc(en ? 'Priority order' : 'اولویت چرخش')}">#${esc(acc.position || idx + 1)}</span>
+                        <div style="min-width:0;flex:1">
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                            <strong style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(acc.name || acc.email || id)}</strong>
+                            <span class="ffm-acc-chip ${st.cls}">${esc(st.text)}</span>
+                          </div>
+                          ${acc.email ? `<div class="caption ltr" style="font-size:11px;opacity:.85;overflow:hidden;text-overflow:ellipsis">${esc(acc.email)}</div>` : ''}
+                          ${acc.customLabel && acc.coreName && acc.customLabel !== acc.coreName ? `<div class="caption" style="font-size:10.5px;opacity:.65">${esc(acc.coreName)}</div>` : ''}
+                        </div>
+                        <div style="display:flex;gap:3px;flex:0 0 auto">
+                          <button type="button" class="btn ghost small ffm-icon-btn" data-ffm-move="${esc(id)}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="${esc(en ? 'Move up' : 'انتقال به بالا')}">↑</button>
+                          <button type="button" class="btn ghost small ffm-icon-btn" data-ffm-move="${esc(id)}" data-dir="1" ${idx === accounts.length - 1 ? 'disabled' : ''} title="${esc(en ? 'Move down' : 'انتقال به پایین')}">↓</button>
+                        </div>
                       </div>
-                      <button type="button" class="btn ghost small" data-ffm-del-acc="${esc(id)}">${esc(en ? 'Remove' : 'حذف')}</button>
-                    </div>
+
+                      ${usedPct !== null ? `
+                        <div class="ffm-quota-wrap">
+                          <div class="ffm-quota-bar"><span style="width:${Math.min(100, usedPct)}%;${usedPct >= threshold ? 'background:var(--red)' : ''}"></span></div>
+                          <small class="caption ltr">${usage && usage.total_bytes ? `${esc(formatQuotaBytes(usage.used_bytes))} / ${esc(formatQuotaBytes(usage.total_bytes))} ` : ''}(${esc(usedPct)}%)</small>
+                        </div>
+                      ` : ''}
+
+                      ${acc.reason ? `<div class="caption" style="font-size:11px;color:${refused ? 'var(--danger-text)' : 'var(--warn-text)'};margin-top:4px">${esc(acc.reason)}</div>` : ''}
+
+                      ${isEditing ? `
+                        <form class="ffm-edit-form" data-ffm-edit-form="${esc(id)}">
+                          <input class="input" type="text" data-ffm-label-input value="${esc(acc.customLabel || acc.name || '')}" placeholder="${esc(en ? 'Custom display label...' : 'نام نمایشی دلخواه در سایه‌بان...')}">
+                          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+                            <button type="submit" class="btn primary small">${esc(en ? 'Save Label' : 'ذخیره نام')}</button>
+                            <button type="button" class="btn ghost small" data-ffm-reauth="${esc(id)}">${esc(en ? 'Re-sign in' : 'ورود مجدد / تمدید')}</button>
+                            <button type="button" class="btn ghost small" data-ffm-edit-cancel>${esc(en ? 'Cancel' : 'انصراف')}</button>
+                          </div>
+                        </form>
+                      ` : isConfirmDel ? `
+                        <div class="ffm-confirm-del">
+                          <span class="caption" style="color:var(--danger-text)">${esc(en ? 'Remove this account and its stored credentials?' : 'این اکانت و اطلاعات ورودش حذف شود؟')}</span>
+                          <div style="display:flex;gap:6px">
+                            <button type="button" class="btn danger-ghost small" data-ffm-del-confirm="${esc(id)}">${esc(en ? 'Confirm Remove' : 'تایید حذف')}</button>
+                            <button type="button" class="btn ghost small" data-ffm-del-cancel>${esc(en ? 'Cancel' : 'انصراف')}</button>
+                          </div>
+                        </div>
+                      ` : `
+                        <div class="ffm-acc-actions">
+                          ${canActivate ? `<button type="button" class="btn primary small" data-ffm-activate="${esc(id)}">${esc(en ? 'Use & Connect' : 'اتصال با این اکانت')}</button>` : ''}
+                          ${(acc.status === 'reauth_required' || refused) ? `<button type="button" class="btn primary small" data-ffm-reauth="${esc(id)}">${esc(en ? 'Sign in again' : 'ورود مجدد')}</button>` : ''}
+                          <button type="button" class="btn ghost small" data-ffm-edit="${esc(id)}">${esc(en ? 'Edit' : 'ویرایش')}</button>
+                          <button type="button" class="btn ghost small" data-ffm-acc-refresh="${esc(id)}" title="${esc(en ? 'Refresh quota' : 'تازه‌سازی سهمیه')}">↻</button>
+                          <button type="button" class="btn ghost small" data-ffm-toggle="${esc(id)}" data-next-enabled="${acc.enabled ? '0' : '1'}">${esc(acc.enabled ? (en ? 'Disable' : 'غیرفعال') : (en ? 'Enable' : 'فعال'))}</button>
+                          <button type="button" class="btn danger-ghost small" data-ffm-del-ask="${esc(id)}">${esc(en ? 'Remove' : 'حذف')}</button>
+                        </div>
+                      `}
+                    </article>
                   `;
                 }).join('')}
               </div>
             ` : `
               <div class="caption" style="margin-bottom:8px;opacity:.9">
                 ${esc(dashReady
-                  ? (en ? 'No Mozilla account linked yet. Sign in below — credentials are sent only to your local core and never stored by Sayeban.' : 'هنوز اکانتی اضافه نشده است. اطلاعات ورود فقط به هسته محلی ارسال می‌شود و در سایه‌بان ذخیره نمی‌گردد.')
-                  : (en ? 'Start the local engine above to link your Mozilla account directly from here.' : 'برای اتصال مستقیم اکانت موزیلا از داخل همین پنجره، ابتدا هسته را از بالا راه‌اندازی کنید.'))}
+                  ? (en ? 'No Mozilla account linked yet. Sign in below via arman-vpn-core — credentials stay strictly local.' : 'هنوز اکانتی اضافه نشده است. اطلاعات ورود مستقیماً به هسته محلی ارسال می‌شود و در سایه‌بان ذخیره نمی‌گردد.')
+                  : (en ? 'Start the local engine above to link your Mozilla account directly from here.' : 'برای مدیریت یا افزودن اکانت موزیلا از داخل همین پنجره، ابتدا هسته را از بالا راه‌اندازی کنید.'))}
               </div>
             `}
 
-            <div class="ffm-auth-tabs" role="tablist">
-              <button type="button" class="ffm-auth-tab ${authTab === 'credentials' ? 'is-active' : ''}" data-ffm-authtab="credentials">${esc(en ? 'Email & Password' : 'ایمیل و رمز عبور')}</button>
-              <button type="button" class="ffm-auth-tab ${authTab === 'token' ? 'is-active' : ''}" data-ffm-authtab="token">${esc(en ? 'Session Token' : 'توکن نشست')}</button>
-            </div>
+            ${activeSignIn ? `
+              <div class="ffm-signin-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <strong style="font-size:12.5px">${esc(en ? 'Mozilla Sign-In Verification' : 'تایید ورود اکانت فایرفاکس')}</strong>
+                  <button type="button" class="btn ghost small" id="ffm-signin-cancel">${esc(en ? 'Cancel' : 'لغو')}</button>
+                </div>
+                <div class="caption" style="margin-top:4px">${esc(signInStepLabel(activeSignIn))}</div>
+                ${activeSignIn.error ? `<div class="ed-error" style="margin-top:6px;padding:6px 8px;font-size:11.5px">${esc((!en && activeSignIn.error_code && signInErrorFa[activeSignIn.error_code]) ? signInErrorFa[activeSignIn.error_code] : activeSignIn.error)}</div>` : ''}
+                ${activeSignIn.captcha ? `<img src="${esc(activeSignIn.captcha)}" alt="CAPTCHA" style="max-width:100%;border-radius:8px;margin-top:8px;background:#fff;padding:4px">` : ''}
+                ${needsInputStep ? `
+                  <form id="ffm-signin-answer-form" style="display:flex;gap:6px;margin-top:8px">
+                    <input class="input ltr" type="text" id="ffm-signin-answer" placeholder="${esc(activeSignIn.step === 'need_captcha' ? 'CAPTCHA' : '123456')}" required style="flex:1">
+                    <button type="submit" class="btn primary small">${esc(en ? 'Submit' : 'تایید')}</button>
+                  </form>
+                ` : ''}
+                ${activeSignIn.step === 'failed' || activeSignIn.step === 'cancelled' ? `
+                  <button type="button" class="btn ghost small" id="ffm-signin-dismiss" style="margin-top:8px;width:100%">${esc(en ? 'Try Again' : 'تلاش مجدد')}</button>
+                ` : ''}
+              </div>
+            ` : `
+              <div class="ffm-auth-tabs" role="tablist">
+                <button type="button" class="ffm-auth-tab ${authTab === 'credentials' ? 'is-active' : ''}" data-ffm-authtab="credentials">${esc(en ? 'Email & Password' : 'ایمیل و رمز عبور')}</button>
+                <button type="button" class="ffm-auth-tab ${authTab === 'token' ? 'is-active' : ''}" data-ffm-authtab="token">${esc(en ? 'Session Token (64-hex)' : 'توکن نشست (64 کاراکتر)')}</button>
+              </div>
 
-            <form id="ffm-acc-form" autocomplete="off">
-              ${authTab === 'credentials' ? `
+              <form id="ffm-acc-form" autocomplete="off">
                 <label class="field" style="margin:8px 0 0">
                   <span>${esc(en ? 'Mozilla Email' : 'ایمیل اکانت فایرفاکس')}</span>
                   <input class="input ltr" type="email" id="ffm-email" placeholder="you@example.com" required>
                 </label>
-                <label class="field" style="margin:8px 0 0">
-                  <span>${esc(en ? 'Password' : 'رمز عبور')}</span>
-                  <input class="input ltr" type="password" id="ffm-password" placeholder="••••••••" required>
-                </label>
-                <label class="field" style="margin:8px 0 0;${needs2FA ? '' : 'opacity:.85'}">
-                  <span>${esc(en ? '2FA Code (optional / if required)' : 'کد دو مرحله‌ای 2FA (در صورت فعال بودن)')}</span>
-                  <input class="input ltr" type="text" id="ffm-code" inputmode="numeric" placeholder="123456">
-                </label>
-              ` : `
-                <label class="field" style="margin:8px 0 0">
-                  <span>${esc(en ? 'Label (optional)' : 'نام دلخواه (اختیاری)')}</span>
-                  <input class="input" type="text" id="ffm-tok-label" placeholder="${esc(en ? 'Account 1' : 'اکانت ۱')}">
-                </label>
-                <label class="field" style="margin:8px 0 0">
-                  <span>${esc(en ? 'Firefox Session Token' : 'توکن نشست فایرفاکس (Session Token)')}</span>
-                  <textarea class="input ltr" id="ffm-tok-val" rows="3" placeholder="fxa_..." required></textarea>
-                </label>
-              `}
-              <div id="ffm-acc-msg" class="caption" style="margin-top:8px"></div>
-              <button type="submit" class="btn primary small" id="ffm-acc-submit" style="margin-top:8px;width:100%" ${!running ? 'disabled' : ''}>
-                ${esc(en ? 'Add Firefox Account' : 'افزودن اکانت فایرفاکس')}
-              </button>
-            </form>
+                ${authTab === 'credentials' ? `
+                  <label class="field" style="margin:8px 0 0">
+                    <span>${esc(en ? 'Password' : 'رمز عبور')}</span>
+                    <input class="input ltr" type="password" id="ffm-password" placeholder="••••••••" required>
+                  </label>
+                  <p class="caption" style="margin:6px 0 0;opacity:.8">
+                    ${esc(en ? 'If Mozilla asks for an email code, 2FA/TOTP, or captcha, the verification box appears right here automatically.' : 'اگر موزیلا کد ایمیل، کد دو مرحله‌ای (2FA) یا کپچا بخواهد، کادر تایید به‌صورت خودکار همین‌جا باز می‌شود.')}
+                  </p>
+                ` : `
+                  <label class="field" style="margin:8px 0 0">
+                    <span>${esc(en ? 'Session Token (64 lowercase hex chars)' : 'توکن نشست فایرفاکس (۶۴ کاراکتر هگز)')}</span>
+                    <textarea class="input ltr" id="ffm-tok-val" rows="2" placeholder="0123abcd... (64 hex chars)" required></textarea>
+                  </label>
+                `}
+                <div id="ffm-acc-msg" class="caption" style="margin-top:8px"></div>
+                <button type="submit" class="btn primary small" id="ffm-acc-submit" style="margin-top:8px;width:100%" ${!running ? 'disabled' : ''}>
+                  ${esc(en ? 'Add Firefox Account' : 'افزودن اکانت فایرفاکس')}
+                </button>
+              </form>
+            `}
 
             <details class="ffm-advanced-details">
               <summary>${esc(en ? 'Advanced ports & rotation' : 'پورت‌های محلی و چرخش اکانت')}</summary>
@@ -264,17 +489,20 @@
               </div>
               <p class="caption" style="margin:8px 0 0;opacity:.85">
                 ${esc(en
-                  ? 'Windows core setup: auto-install downloads the compatible core binary when available; if needed, place the Firefox VPN core executable inside resources/cores/arman-vpn/ or resources/bin/win32-x64/.'
-                  : 'نکته ویندوز: در صورت عدم استخراج خودکار، فایل اجرایی هسته را می‌توانید در مسیر resources/cores/arman-vpn/ یا resources/bin/win32-x64/ قرار دهید.')}
+                  ? 'Local API token (user-data/local-api.token) is read automatically by Sayeban so every account action works without login prompts.'
+                  : 'سایه‌بان توکن امن محلی (user-data/local-api.token) را خودکار می‌خواند و تنظیمات پورت را در user-data/config.json همگام‌سازی می‌کند.')}
               </p>
             </details>
           </div>
 
-          <!-- Column 2: Country / Best Location Selector + Connect -->
+          <!-- Column 2: Country / Fastest Selector + Ping + Connect -->
           <div class="ffm-form-card">
             <div class="card-head-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
-              <h4 style="margin:0;font-size:13px">${esc(en ? 'Select Country / Best Server' : 'انتخاب کشور یا بهترین سرور')}</h4>
-              <button type="button" class="btn ghost small" id="ffm-reload-locs">${esc(en ? '↻ Refresh List' : '↻ دریافت لیست زنده')}</button>
+              <h4 style="margin:0;font-size:13px">${esc(en ? 'Select Country / Fastest Server' : 'انتخاب کشور یا سریع‌ترین سرور')}</h4>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn ghost small" id="ffm-ping-locs" ${!running ? 'disabled' : ''}>${esc(en ? 'Ping All' : 'تست پینگ')}</button>
+                <button type="button" class="btn ghost small" id="ffm-reload-locs">${esc(en ? '↻ Refresh' : '↻ لیست زنده')}</button>
+              </div>
             </div>
             <input type="search" class="input" id="ffm-loc-search" value="${esc(searchQuery)}" placeholder="${esc(en ? 'Search country...' : 'جستجوی نام یا کد کشور...')}" style="margin-bottom:8px">
             <div class="ffm-loc-grid" id="ffm-loc-grid">
@@ -286,13 +514,13 @@
                   <button type="button" class="ffm-loc-btn ${active ? 'is-active' : ''}" data-ffm-loc="${esc(code)}">
                     <span class="ffm-loc-flag" aria-hidden="true">${esc(loc.flag || '🌐')}</span>
                     <span class="ffm-loc-name">${esc(label)}</span>
-                    ${Number.isFinite(Number(loc.latencyMs)) && loc.latencyMs !== null ? `<small class="ltr caption">${esc(loc.latencyMs)}ms</small>` : ''}
+                    ${Number.isFinite(Number(loc.latencyMs)) && loc.latencyMs > 0 ? `<small class="ltr caption">${esc(Math.round(Number(loc.latencyMs)))}ms</small>` : ''}
                   </button>
                 `;
               }).join('')}
             </div>
             <div class="caption" style="margin-top:6px;opacity:.8">
-              ${esc(en ? `List source: ${locationsSource} · ${locationsList.length} locations` : `منبع لیست سرورها: ${locationsSource} · ${locationsList.length} موقعیت`)}
+              ${esc(en ? `Source: ${locationsSource} · ${locationsList.length} options` : `منبع لیست سرورها: ${locationsSource} · ${locationsList.length} گزینه`)}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
               <button type="button" class="btn primary" id="ffm-connect-btn" style="flex:1 1 180px">
@@ -306,7 +534,7 @@
         </div>
       `;
 
-      // Bind actions
+      // Core controls
       bodyEl.querySelector('#ffm-refresh-btn')?.addEventListener('click', renderModalBody);
       bodyEl.querySelector('#ffm-install-btn')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
@@ -316,27 +544,46 @@
           await apiCall('POST', '/api/v3/configless/firefox/install', {});
           notify(en ? 'Core installed successfully' : 'هسته Firefox VPN با موفقیت نصب شد', 'ok');
           renderModalBody();
-        } catch (err) {
-          notify(err.message, 'err');
-          btn.disabled = false;
-        }
+        } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
       });
       bodyEl.querySelector('#ffm-start-btn')?.addEventListener('click', async () => {
         try {
           await apiCall('POST', '/api/v3/configless/firefox/start', {});
           notify(en ? 'Firefox VPN engine started' : 'هسته Firefox VPN راه‌اندازی شد', 'ok');
           if (typeof onNodesChanged === 'function') onNodesChanged();
-          renderModalBody();
+          setTimeout(renderModalBody, 450);
         } catch (err) { notify(err.message, 'err'); }
       });
       bodyEl.querySelector('#ffm-stop-btn')?.addEventListener('click', async () => {
         try {
+          stopPolling();
           await apiCall('POST', '/api/v3/configless/firefox/stop', {});
           notify(en ? 'Firefox VPN engine stopped' : 'هسته Firefox VPN متوقف شد', 'info');
           renderModalBody();
         } catch (err) { notify(err.message, 'err'); }
       });
+      bodyEl.querySelector('#ffm-power-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget; btn.disabled = true;
+        try {
+          await apiCall('POST', '/api/v3/configless/firefox/power', { on: !powerIsOn });
+          notify(!powerIsOn ? (en ? 'VPN turned ON' : 'اتصال VPN روشن شد') : (en ? 'VPN turned OFF' : 'اتصال VPN قطع شد'), 'ok');
+          setTimeout(renderModalBody, 500);
+        } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+      });
+      bodyEl.querySelector('#ffm-test-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget; btn.disabled = true;
+        try {
+          const res = await apiCall('POST', '/api/v3/configless/firefox/test', {});
+          const r = res.result || {};
+          lastTestSummary = r.ok
+            ? (en ? `Connection test OK · ${r.latency_ms || r.latencyMs || '?'}ms` : `تست اتصال موفق · تاخیر: ${r.latency_ms || r.latencyMs || '?'}ms`)
+            : (r.error || (en ? 'Connection test failed' : 'تست اتصال ناموفق بود'));
+          notify(lastTestSummary, r.ok ? 'ok' : 'err');
+          renderModalBody();
+        } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+      });
 
+      // Auth tabs
       bodyEl.querySelectorAll('[data-ffm-authtab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           authTab = btn.dataset.ffmAuthtab || 'credentials';
@@ -344,48 +591,171 @@
         });
       });
 
-      bodyEl.querySelectorAll('[data-ffm-del-acc]').forEach((btn) => {
+      // Account actions: activate, edit label, re-sign in, refresh, enable/disable, reorder, remove
+      bodyEl.querySelectorAll('[data-ffm-activate]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          btn.disabled = true;
           try {
-            await apiCall('POST', '/api/v3/configless/firefox/account/remove', { id: btn.dataset.ffmDelAcc });
-            notify(en ? 'Account removed' : 'اکانت حذف شد', 'ok');
+            await apiCall('POST', '/api/v3/configless/firefox/account/activate', { id: btn.dataset.ffmActivate, powerOn: true });
+            notify(en ? 'Switched account & connected!' : 'اکانت فعال شد و اتصال برقرار گردید!', 'ok');
+            if (typeof onNodesChanged === 'function') onNodesChanged();
+            setTimeout(renderModalBody, 450);
+          } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-refresh-acc], [data-ffm-acc-refresh]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await apiCall('POST', '/api/v3/configless/firefox/account/refresh', { id: btn.dataset.ffmAccRefresh });
+            notify(en ? 'Quota refreshed' : 'سهمیه اکانت تازه‌سازی شد', 'ok');
+            renderModalBody();
+          } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-toggle]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          const nextEnabled = btn.dataset.nextEnabled === '1';
+          try {
+            await apiCall('POST', '/api/v3/configless/firefox/account/enabled', { id: btn.dataset.ffmToggle, enabled: nextEnabled });
+            notify(nextEnabled ? (en ? 'Account enabled' : 'اکانت فعال شد') : (en ? 'Account disabled' : 'اکانت غیرفعال شد'), 'ok');
+            renderModalBody();
+          } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-move]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.ffmMove;
+          const delta = Number(btn.dataset.dir || 0);
+          const ids = accounts.map((a) => String(a.id));
+          const idx = ids.indexOf(id);
+          const target = idx + delta;
+          if (idx < 0 || target < 0 || target >= ids.length) return;
+          const [moved] = ids.splice(idx, 1);
+          ids.splice(target, 0, moved);
+          try {
+            await apiCall('POST', '/api/v3/configless/firefox/account/reorder', { ids });
             renderModalBody();
           } catch (err) { notify(err.message, 'err'); }
         });
       });
+      bodyEl.querySelectorAll('[data-ffm-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          confirmDeleteId = '';
+          editingAccountId = btn.dataset.ffmEdit || '';
+          renderModalBody();
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-edit-cancel]').forEach((btn) => {
+        btn.addEventListener('click', () => { editingAccountId = ''; renderModalBody(); });
+      });
+      bodyEl.querySelectorAll('[data-ffm-edit-form]').forEach((form) => {
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const id = form.dataset.ffmEditForm;
+          const label = (form.querySelector('[data-ffm-label-input]')?.value || '').trim();
+          try {
+            await apiCall('POST', '/api/v3/configless/firefox/account/label', { id, label });
+            editingAccountId = '';
+            notify(en ? 'Account label saved' : 'نام نمایشی اکانت ذخیره شد', 'ok');
+            renderModalBody();
+          } catch (err) { notify(err.message, 'err'); }
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-reauth]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.ffmReauth;
+          btn.disabled = true;
+          try {
+            const res = await apiCall('POST', '/api/v3/configless/firefox/signin/start', { accountId: id });
+            editingAccountId = '';
+            activeSignIn = res.session || { id: '', step: 'working' };
+            renderModalBody();
+            if (activeSignIn.id) scheduleSignInPoll(activeSignIn.id);
+          } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-del-ask]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          editingAccountId = '';
+          confirmDeleteId = btn.dataset.ffmDelAsk || '';
+          renderModalBody();
+        });
+      });
+      bodyEl.querySelectorAll('[data-ffm-del-cancel]').forEach((btn) => {
+        btn.addEventListener('click', () => { confirmDeleteId = ''; renderModalBody(); });
+      });
+      bodyEl.querySelectorAll('[data-ffm-del-confirm]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await apiCall('POST', '/api/v3/configless/firefox/account/remove', { id: btn.dataset.ffmDelConfirm });
+            confirmDeleteId = '';
+            notify(en ? 'Account removed' : 'اکانت با موفقیت حذف شد', 'ok');
+            renderModalBody();
+          } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+        });
+      });
 
+      // Sign-in start form
       bodyEl.querySelector('#ffm-acc-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const msgEl = bodyEl.querySelector('#ffm-acc-msg');
         const submitBtn = bodyEl.querySelector('#ffm-acc-submit');
         if (submitBtn) submitBtn.disabled = true;
-        if (msgEl) { msgEl.style.color = ''; msgEl.textContent = en ? 'Signing in via local core...' : 'در حال ارسال درخواست ورود به هسته محلی...'; }
+        if (msgEl) { msgEl.style.color = ''; msgEl.textContent = en ? 'Starting Mozilla sign-in...' : 'در حال شروع ورود به اکانت موزیلا...'; }
         const payload = authTab === 'token'
           ? {
+            email: (bodyEl.querySelector('#ffm-email')?.value || '').trim(),
             sessionToken: (bodyEl.querySelector('#ffm-tok-val')?.value || '').trim(),
-            displayName: (bodyEl.querySelector('#ffm-tok-label')?.value || '').trim(),
           }
           : {
             email: (bodyEl.querySelector('#ffm-email')?.value || '').trim(),
             password: bodyEl.querySelector('#ffm-password')?.value || '',
-            code: (bodyEl.querySelector('#ffm-code')?.value || '').trim(),
           };
         try {
-          await apiCall('POST', '/api/v3/configless/firefox/account/add', payload);
-          notify(en ? 'Firefox account added!' : 'اکانت فایرفاکس با موفقیت اضافه شد!', 'ok');
-          needs2FA = false;
+          const res = await apiCall('POST', '/api/v3/configless/firefox/signin/start', payload);
+          activeSignIn = res.session || res.data || null;
           renderModalBody();
-        } catch (err) {
-          if (err.data && err.data.needsTwoFactor) needs2FA = true;
-          if (msgEl) {
-            msgEl.style.color = 'var(--danger-text)';
-            msgEl.textContent = err.message;
+          if (activeSignIn && activeSignIn.id && !['done', 'failed', 'cancelled'].includes(activeSignIn.step)) {
+            scheduleSignInPoll(activeSignIn.id);
           }
+        } catch (err) {
+          if (msgEl) { msgEl.style.color = 'var(--danger-text)'; msgEl.textContent = err.message; }
           notify(err.message, 'err');
           if (submitBtn) submitBtn.disabled = false;
         }
       });
 
+      // Interactive sign-in answer & cancel
+      bodyEl.querySelector('#ffm-signin-answer-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!activeSignIn || !activeSignIn.id) return;
+        const val = (bodyEl.querySelector('#ffm-signin-answer')?.value || '').trim();
+        if (!val) return;
+        try {
+          const res = await apiCall('POST', `/api/v3/configless/firefox/signin/${encodeURIComponent(activeSignIn.id)}`, { value: val });
+          activeSignIn = res.session || activeSignIn;
+          renderModalBody();
+          if (activeSignIn.id) scheduleSignInPoll(activeSignIn.id);
+        } catch (err) { notify(err.message, 'err'); }
+      });
+      bodyEl.querySelector('#ffm-signin-cancel')?.addEventListener('click', async () => {
+        stopPolling();
+        if (activeSignIn && activeSignIn.id) {
+          try { await apiCall('DELETE', `/api/v3/configless/firefox/signin/${encodeURIComponent(activeSignIn.id)}`, {}); } catch {}
+        }
+        activeSignIn = null;
+        renderModalBody();
+      });
+      bodyEl.querySelector('#ffm-signin-dismiss')?.addEventListener('click', () => {
+        stopPolling();
+        activeSignIn = null;
+        renderModalBody();
+      });
+
+      // Ports & settings
       bodyEl.querySelector('#ffm-save-ports')?.addEventListener('click', async () => {
         try {
           await apiCall('POST', '/api/v3/configless/firefox/config', {
@@ -393,11 +763,12 @@
             dashboardPort: Number(bodyEl.querySelector('#ffm-dash-port')?.value || 10820),
             rotateQuotaPercent: Number(bodyEl.querySelector('#ffm-rot-pct')?.value || 95),
           });
-          notify(en ? 'Ports saved' : 'پورت‌های محلی ذخیره شدند', 'ok');
+          notify(en ? 'Ports saved & synced to user-data/config.json' : 'پورت‌ها ذخیره و در config.json همگام‌سازی شدند', 'ok');
           renderModalBody();
         } catch (err) { notify(err.message, 'err'); }
       });
 
+      // Locations search, select, ping, refresh, connect
       bodyEl.querySelector('#ffm-loc-search')?.addEventListener('input', (e) => {
         searchQuery = e.target.value || '';
         const grid = bodyEl.querySelector('#ffm-loc-grid');
@@ -409,14 +780,12 @@
           btn.hidden = Boolean(q && !code.includes(q) && !txt.includes(q));
         });
       });
-
       bodyEl.querySelectorAll('[data-ffm-loc]').forEach((btn) => {
         btn.addEventListener('click', () => {
           selectedLocation = btn.dataset.ffmLoc || 'auto';
           bodyEl.querySelectorAll('[data-ffm-loc]').forEach((b) => b.classList.toggle('is-active', b === btn));
         });
       });
-
       bodyEl.querySelector('#ffm-reload-locs')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
@@ -425,13 +794,27 @@
           if (Array.isArray(res.locations) && res.locations.length) {
             locationsList = res.locations;
             locationsSource = res.source || 'mozilla-live';
-            notify(en ? `Loaded ${locationsList.length} locations` : `${locationsList.length} کشور بارگذاری شد`, 'ok');
+            notify(en ? `Loaded ${locationsList.length} locations` : `${locationsList.length} موقعیت بارگذاری شد`, 'ok');
             renderModalBody();
           }
         } catch (err) { notify(err.message, 'err'); }
         finally { btn.disabled = false; }
       });
-
+      bodyEl.querySelector('#ffm-ping-locs')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget; btn.disabled = true;
+        notify(en ? 'Pinging locations via arman-vpn-core...' : 'در حال تست پینگ کشورها از طریق هسته محلی...', 'info');
+        try {
+          const codes = locationsList.map((l) => l.code).filter((c) => /^[a-z]{2}$/i.test(c));
+          await apiCall('POST', '/api/v3/configless/firefox/locations/ping', { codes, fresh: true });
+          const refreshed = await apiCall('GET', '/api/v3/configless/firefox/locations');
+          if (Array.isArray(refreshed.locations) && refreshed.locations.length) {
+            locationsList = refreshed.locations;
+            locationsSource = refreshed.source || 'arman-local';
+          }
+          notify(en ? 'Location pings updated' : 'پینگ کشورها به‌روزرسانی شد', 'ok');
+          renderModalBody();
+        } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
+      });
       bodyEl.querySelector('#ffm-connect-btn')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
@@ -443,17 +826,13 @@
           }
           notify(
             res.coreSynced
-              ? (en ? 'Connected to selected Firefox VPN location!' : 'کشور در Firefox VPN اعمال شد و سرور محلی آماده اتصال است!')
-              : (en ? 'Location saved & server added to Sayeban. Start core & sign in if prompted.' : 'کشور ذخیره و سرور به سایه‌بان اضافه شد؛ اگر هنوز وارد نشده‌اید هسته را اجرا و اکانت را وارد کنید.'),
+              ? (en ? 'Connected to selected Firefox VPN location!' : 'کشور اعمال شد، VPN روشن گردید و سرور محلی سایه‌بان آماده است!')
+              : (en ? 'Location saved & server added. Start core & sign in if prompted.' : 'کشور ذخیره و سرور اضافه شد؛ اگر هنوز وارد نشده‌اید هسته را اجرا و اکانت را وارد کنید.'),
             'ok'
           );
-          renderModalBody();
-        } catch (err) {
-          notify(err.message, 'err');
-          btn.disabled = false;
-        }
+          setTimeout(renderModalBody, 450);
+        } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
       });
-
       bodyEl.querySelector('#ffm-addnode-btn')?.addEventListener('click', async () => {
         try {
           await apiCall('POST', '/api/v3/configless/firefox/config', { preferredLocation: selectedLocation });

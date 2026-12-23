@@ -347,8 +347,31 @@ class Store {
     if (!Array.isArray(s.guestUsers)) s.guestUsers = [];
     if (!Array.isArray(s.canaryTimeline)) s.canaryTimeline = [];
     if (!isObject(s.operatorSla)) s.operatorSla = {};
+    const seenNodeIds = new Set();
+    const healedNodes = [];
     for (const node of s.nodes || []) {
+      if (!node || typeof node !== 'object') continue;
       if (!Array.isArray(node.tags)) node.tags = [];
+      if (!node.id || typeof node.id !== 'string' || !node.id.trim()) {
+        const isLocalSocks = node.protocol === 'socks' && node.host === '127.0.0.1';
+        if (isLocalSocks && /firefox\s*vpn/i.test(String(node.name || ''))) {
+          if (seenNodeIds.has('configless-firefox-vpn')) continue;
+          node.id = 'configless-firefox-vpn';
+          if (!node.tags.includes('firefox-vpn')) node.tags.push('firefox-vpn');
+          if (!node.tags.includes('configless')) node.tags.push('configless');
+        } else if (isLocalSocks && /^aether\b/i.test(String(node.name || ''))) {
+          if (seenNodeIds.has('configless-aether')) continue;
+          node.id = 'configless-aether';
+          if (!node.tags.includes('aether')) node.tags.push('aether');
+          if (!node.tags.includes('configless')) node.tags.push('configless');
+        } else {
+          node.id = randomId(12);
+        }
+      }
+      if (seenNodeIds.has(node.id)) {
+        node.id = randomId(12);
+      }
+      seenNodeIds.add(node.id);
       if (typeof node.favorite !== 'boolean') node.favorite = false;
       if (typeof node.pinned !== 'boolean') node.pinned = false;
       if (typeof node.note !== 'string') node.note = '';
@@ -356,7 +379,9 @@ class Store {
       if (typeof node.detourNodeId !== 'string') node.detourNodeId = '';
       if (node.spa === undefined) node.spa = null;
       if (!node.key) node.key = nodeKey(node);
+      healedNodes.push(node);
     }
+    s.nodes = healedNodes;
     for (const sub of s.subscriptions || []) {
       if (!Array.isArray(sub.tags)) sub.tags = [];
       if (!Array.isArray(sub.mirrorUrls)) sub.mirrorUrls = [];

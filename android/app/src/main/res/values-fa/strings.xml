@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">سایه‌بان</string>
+    <string name="notif_channel_vpn">وضعیت VPN</string>
+    <string name="notif_channel_vpn_desc">نمایش وضعیت تونل فعال سایه‌بان و دکمه قطع اتصال</string>
+    <string name="action_disconnect">قطع اتصال</string>
+</resources>

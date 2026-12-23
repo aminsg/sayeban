@@ -30,6 +30,7 @@ const DEFAULT_FIREFOX_VPN_SETTINGS = {
   rotateQuotaPercent: 95,
   preferredLocation: 'auto',
   autoAddNode: true,
+  accountLabels: {},
 };
 
 const OTHER_CONFIGLESS_ALTERNATIVES = [
@@ -320,6 +321,17 @@ function normalizeFirefoxVpnSettings(input = {}, current = DEFAULT_FIREFOX_VPN_S
   if (!/^[A-Za-z0-9._-]{1,32}$/.test(pref)) {
     throw new Error('کد منطقه نامعتبر است.');
   }
+  const rawLabels = (input.accountLabels !== undefined && input.accountLabels && typeof input.accountLabels === 'object' && !Array.isArray(input.accountLabels))
+    ? input.accountLabels
+    : ((base.accountLabels && typeof base.accountLabels === 'object' && !Array.isArray(base.accountLabels)) ? base.accountLabels : {});
+  const accountLabels = {};
+  for (const [k, v] of Object.entries(rawLabels).slice(0, 50)) {
+    const key = String(k || '').trim();
+    const val = String(v || '').trim().slice(0, 64);
+    if (key && /^[A-Za-z0-9._:@-]{1,128}$/.test(key) && val) {
+      accountLabels[key] = val;
+    }
+  }
   return {
     enabled: input.enabled !== undefined ? Boolean(input.enabled) : Boolean(base.enabled),
     proxyPort,
@@ -327,6 +339,7 @@ function normalizeFirefoxVpnSettings(input = {}, current = DEFAULT_FIREFOX_VPN_S
     rotateQuotaPercent: Math.round(rawRot),
     preferredLocation: pref,
     autoAddNode: input.autoAddNode !== undefined ? Boolean(input.autoAddNode) : Boolean(base.autoAddNode),
+    accountLabels,
   };
 }
 
@@ -345,10 +358,111 @@ function buildAetherArgs(rawSettings = {}) {
   return args;
 }
 
-function buildFirefoxVpnArgs(_rawSettings = {}) {
-  // arman-vpn-core manages its own dashboard (127.0.0.1:10820) and proxy (127.0.0.1:10810)
-  // via user-data/config.json; launching headless without -tray avoids duplicate tray icons inside Sayeban.
-  return [];
+function buildFirefoxVpnArgs(rawSettings = {}, { dataDir = '' } = {}) {
+  // arman-vpn-core uses -plain (log lines instead of terminal UI) and -data-dir to keep
+  // config.json, accounts, and local-api.token inside a known folder managed by Sayeban.
+  void rawSettings;
+  const args = ['-plain'];
+  if (dataDir) args.push('-data-dir', String(dataDir));
+  return args;
+}
+
+function isInsideDir(targetPath, rootDir) {
+  const root = path.resolve(rootDir);
+  const target = path.resolve(targetPath);
+  return target === root || target.startsWith(root + path.sep);
+}
+
+function resolveFirefoxDataDirs(resourcesDir = '') {
+  const dirs = [];
+  const pKey = platformKey();
+  const explicit = Boolean(resourcesDir && String(resourcesDir).trim());
+  const roots = explicit ? [String(resourcesDir).trim()] : [defaultResourcesDir()];
+  const bin = probeBinary('arman-vpn', 'arman-vpn-core', { resourcesDir });
+  if (bin.installed && bin.binaryPath) {
+    const binDataDir = path.join(path.dirname(bin.binaryPath), 'user-data');
+    if (!explicit || isInsideDir(binDataDir, roots[0])) {
+      dirs.push(binDataDir);
+    }
+  }
+  for (const r of roots) {
+    dirs.push(path.join(r, 'bin', pKey, 'user-data'));
+    dirs.push(path.join(r, 'cores', 'arman-vpn', 'user-data'));
+    dirs.push(path.join(r, 'bin', 'user-data'));
+  }
+  return Array.from(new Set(dirs.filter(Boolean)));
+}
+
+function readFirefoxLocalToken(resourcesDir = '') {
+  for (const dir of resolveFirefoxDataDirs(resourcesDir)) {
+    const tokenPath = path.join(dir, 'local-api.token');
+    try {
+      if (fs.existsSync(tokenPath) && fs.statSync(tokenPath).isFile()) {
+        const tok = fs.readFileSync(tokenPath, 'utf8').trim();
+        if (tok && tok.length >= 16) return tok;
+      }
+    } catch {}
+  }
+  return '';
+}
+
+function getFirefoxDataDir(resourcesDir = '') {
+  const explicit = Boolean(resourcesDir && String(resourcesDir).trim());
+  const bin = probeBinary('arman-vpn', 'arman-vpn-core', { resourcesDir });
+  if (bin.installed && bin.binaryPath) {
+    const binDataDir = path.join(path.dirname(bin.binaryPath), 'user-data');
+    if (!explicit || isInsideDir(binDataDir, String(resourcesDir).trim())) {
+      return binDataDir;
+    }
+  }
+  const existing = resolveFirefoxDataDirs(resourcesDir).find((d) => {
+    try { return fs.existsSync(d); } catch { return false; }
+  });
+  return existing || path.join(explicit ? String(resourcesDir).trim() : defaultResourcesDir(), 'bin', platformKey(), 'user-data');
+}
+
+function mapLocationToArmanCountry(locationCode) {
+  const loc = String(locationCode || 'auto').trim().toLowerCase();
+  if (!loc || loc === 'auto' || loc === 'recommended') return '';
+  if (loc === 'fastest') return 'fastest';
+  return loc.toUpperCase();
+}
+
+function syncFirefoxCoreConfig(settings = {}, { resourcesDir = '' } = {}) {
+  const cfg = normalizeFirefoxVpnSettings(settings, DEFAULT_FIREFOX_VPN_SETTINGS);
+  const dataDir = getFirefoxDataDir(resourcesDir);
+  const cfgPath = path.join(dataDir, 'config.json');
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    let existing = {};
+    if (fs.existsSync(cfgPath)) {
+      try { existing = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) || {}; } catch { existing = {}; }
+    }
+    const next = {
+      ...existing,
+      version: Number(existing.version) >= 2 ? Number(existing.version) : 2,
+      proxy: {
+        ...(existing.proxy && typeof existing.proxy === 'object' ? existing.proxy : {}),
+        listen: `127.0.0.1:${cfg.proxyPort}`,
+        country: mapLocationToArmanCountry(cfg.preferredLocation),
+      },
+      dashboard: {
+        ...(existing.dashboard && typeof existing.dashboard === 'object' ? existing.dashboard : {}),
+        enabled: true,
+        listen: `127.0.0.1:${cfg.dashboardPort}`,
+      },
+      accounts: {
+        ...(existing.accounts && typeof existing.accounts === 'object' ? existing.accounts : {}),
+        switch_threshold_percent: cfg.rotateQuotaPercent,
+      },
+    };
+    const tmp = `${cfgPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(tmp, cfgPath);
+    return { ok: true, dataDir, configPath: cfgPath };
+  } catch (err) {
+    return { ok: false, dataDir, configPath: cfgPath, error: err.message };
+  }
 }
 
 function probeLocalPort(port, host = '127.0.0.1', timeoutMs = 450) {
@@ -448,81 +562,297 @@ function probeBinary(id, binBase, options = {}) {
   return { installed: exists, binaryPath: exists ? binPath : '', sizeBytes, version };
 }
 
-async function fetchJsonShort(url, { timeoutMs = 900 } = {}) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+async function armanCoreRequest(dashboardPort, method, apiPath, body = undefined, { resourcesDir = '', timeoutMs = 8000 } = {}) {
+  const port = SAFE_PORT(dashboardPort, 10820);
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const headers = {};
+  const token = readFirefoxLocalToken(resourcesDir);
+  if (token) headers['X-Local-Token'] = token;
+
+  const opts = {
+    method: upperMethod,
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  };
+  // arman-vpn-core's dashboard guard strictly requires Content-Type: application/json
+  // on EVERY non-GET/HEAD request (including DELETE /api/accounts/{id} and POST actions).
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+    headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body !== undefined ? body : {});
+  }
+
+  const url = `http://127.0.0.1:${port}${apiPath}`;
+  try {
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: res.ok,
+      reached: true,
+      status: res.status,
+      data,
+      error: res.ok ? '' : String((data && (data.error || data.message)) || `HTTP ${res.status}`),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reached: false,
+      status: 0,
+      data: null,
+      error: err && err.message ? err.message : 'هسته محلی Firefox VPN در دسترس نیست.',
+    };
+  }
+}
+
+async function fetchJsonShort(url, { timeoutMs = 900, resourcesDir = '' } = {}) {
+  const headers = {};
+  if (/^http:\/\/127\.0\.0\.1:/i.test(String(url || ''))) {
+    const tok = readFirefoxLocalToken(resourcesDir);
+    if (tok) headers['X-Local-Token'] = tok;
+  }
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();
 }
 
-async function probeFirefoxDashboard(dashboardPort) {
-  const base = `http://127.0.0.1:${dashboardPort}`;
-  const info = { reachable: false, accounts: [], hasAccount: null, currentLocation: '', connected: null };
-  for (const ep of ['/api/status', '/api/state']) {
-    try {
-      const data = await fetchJsonShort(`${base}${ep}`, { timeoutMs: 550 });
-      info.reachable = true;
-      if (data && typeof data === 'object') {
-        if (Array.isArray(data.accounts)) {
-          info.accounts = data.accounts.slice(0, 20);
-          info.hasAccount = data.accounts.length > 0;
-        } else if (typeof data.hasAccount === 'boolean') {
-          info.hasAccount = data.hasAccount;
-        } else if (typeof data.accountsCount === 'number') {
-          info.hasAccount = data.accountsCount > 0;
-        }
-        if (data.location || data.country || data.selectedLocation) {
-          info.currentLocation = String(data.location || data.country || data.selectedLocation);
-        }
-        if (typeof data.connected === 'boolean') info.connected = data.connected;
+function normalizeArmanAccount(raw, labels = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || raw.uid || raw.email || '').trim();
+  if (!id) return null;
+  const email = String(raw.email || '').trim();
+  const coreName = String(raw.name || raw.displayName || email || id).trim();
+  const customLabel = labels && typeof labels === 'object' ? String(labels[id] || '').trim() : '';
+  const usage = (raw.usage && typeof raw.usage === 'object') ? raw.usage : null;
+  const usedPctRaw = raw.used_percent !== undefined ? raw.used_percent : (raw.usedPercent !== undefined ? raw.usedPercent : raw.quotaPercent);
+  const usedPercent = Number.isFinite(Number(usedPctRaw)) ? Math.max(0, Math.min(100, Number(usedPctRaw))) : null;
+  return {
+    id,
+    name: customLabel || coreName,
+    coreName,
+    customLabel,
+    email,
+    position: Number.isFinite(Number(raw.position)) ? Number(raw.position) : 0,
+    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
+    active: Boolean(raw.active),
+    status: String(raw.status || (raw.enabled === false ? 'disabled' : 'ready')),
+    reason: String(raw.reason || ''),
+    reasonCode: String(raw.reason_code || raw.reasonCode || ''),
+    reasonDetail: String(raw.reason_detail || raw.reasonDetail || ''),
+    retryAt: raw.retry_at || raw.retryAt || '',
+    addedAt: raw.added_at || raw.addedAt || '',
+    hasPassword: Boolean(raw.has_password || raw.hasPassword),
+    deviceRegistered: Boolean(raw.device_registered || raw.deviceRegistered),
+    usage,
+    usedPercent,
+  };
+}
+
+function safeText(v, fallback = '') {
+  if (v === null || v === undefined) return fallback;
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return fallback;
+}
+
+function extractArmanState(rawState, rawData = {}) {
+  let state = 'stopped';
+  let stateDetail = '';
+  let stateRaw = null;
+  let powerOn = null;
+  let connected = null;
+
+  if (typeof rawState === 'string' && rawState.trim()) {
+    state = rawState.trim();
+  } else if (rawState && typeof rawState === 'object') {
+    stateRaw = rawState;
+    const candidate = safeText(rawState.status)
+      || safeText(rawState.state)
+      || safeText(rawState.phase)
+      || safeText(rawState.label)
+      || safeText(rawState.name)
+      || safeText(rawState.value)
+      || safeText(rawState.mode);
+    stateDetail = safeText(rawState.detail)
+      || safeText(rawState.message)
+      || safeText(rawState.reason)
+      || safeText(rawState.error);
+
+    if (typeof rawState.connected === 'boolean') connected = rawState.connected;
+    if (typeof rawState.on === 'boolean') powerOn = rawState.on;
+    else if (typeof rawState.power === 'boolean') powerOn = rawState.power;
+    else if (typeof rawState.enabled === 'boolean') powerOn = rawState.enabled;
+    else if (typeof rawState.running === 'boolean') powerOn = rawState.running;
+
+    if (candidate) {
+      state = candidate;
+    } else if (connected === true || rawState.ready === true) {
+      state = 'connected';
+    } else if (powerOn === true || rawState.active === true) {
+      state = 'running';
+    } else if (powerOn === false || connected === false) {
+      state = 'stopped';
+    }
+  }
+
+  if (typeof rawData.connected === 'boolean' && connected === null) connected = rawData.connected;
+  if (typeof rawData.power === 'boolean' && powerOn === null) powerOn = rawData.power;
+  if (typeof rawData.on === 'boolean' && powerOn === null) powerOn = rawData.on;
+
+  const lower = state.toLowerCase();
+  if (connected === null) {
+    if (['connected', 'ready', 'running', 'on'].includes(lower)) connected = true;
+    else if (['stopped', 'off', 'disconnected', 'idle'].includes(lower)) connected = false;
+  }
+  if (powerOn === null) {
+    if (['on', 'connected', 'ready', 'running', 'connecting', 'starting', 'sleeping'].includes(lower)) powerOn = true;
+    else if (['off', 'stopped', 'disconnected'].includes(lower)) powerOn = false;
+  }
+  if (rawData.exit && typeof rawData.exit === 'object' && (rawData.exit.ipv4 || rawData.exit.ipv6)) {
+    if (connected === null) connected = true;
+    if (powerOn === null) powerOn = true;
+  }
+  return { state, stateDetail, stateRaw, powerOn, connected };
+}
+
+async function probeFirefoxDashboard(dashboardPort, options = {}) {
+  const resourcesDir = (options && options.resourcesDir) || '';
+  const accountLabels = (options && options.accountLabels) || {};
+  const info = {
+    reachable: false,
+    authRequired: false,
+    hasLocalToken: Boolean(readFirefoxLocalToken(resourcesDir)),
+    state: 'stopped',
+    stateDetail: '',
+    stateRaw: null,
+    powerOn: null,
+    connected: null,
+    currentLocation: '',
+    currentLocationName: '',
+    activeAccount: null,
+    exit: null,
+    traffic: null,
+    version: '',
+    connectFailure: '',
+    switchThresholdPercent: 95,
+    accountsCountMap: null,
+    accounts: [],
+    hasAccount: null,
+    lastTest: null,
+    warp: null,
+  };
+
+  const statusRes = await armanCoreRequest(dashboardPort, 'GET', '/api/status', undefined, { resourcesDir, timeoutMs: 800 });
+  if (statusRes.reached) {
+    info.reachable = true;
+    if (statusRes.status === 401) {
+      info.authRequired = true;
+    } else if (statusRes.ok && statusRes.data && typeof statusRes.data === 'object') {
+      const d = statusRes.data;
+      const parsedState = extractArmanState(d.state, d);
+      info.state = parsedState.state;
+      info.stateDetail = parsedState.stateDetail;
+      info.stateRaw = parsedState.stateRaw;
+      info.powerOn = parsedState.powerOn;
+      info.connected = parsedState.connected;
+      if (d.selection !== undefined && d.selection !== null) {
+        const sel = typeof d.selection === 'object'
+          ? (safeText(d.selection.code) || safeText(d.selection.country) || safeText(d.selection.id))
+          : safeText(d.selection);
+        info.currentLocation = sel === '' ? 'auto' : sel.toLowerCase();
+      } else if (d.location || d.country) {
+        info.currentLocation = safeText(d.location || d.country).toLowerCase();
       }
-      break;
-    } catch {}
+      info.currentLocationName = safeText(d.selection_name) || (d.selection && typeof d.selection === 'object' ? safeText(d.selection.name) : '');
+      info.exit = d.exit || null;
+      info.traffic = d.traffic || null;
+      info.version = safeText(d.version);
+      info.connectFailure = typeof d.connect_failure === 'object' && d.connect_failure
+        ? (safeText(d.connect_failure.message) || safeText(d.connect_failure.error) || safeText(d.connect_failure.reason) || safeText(d.connect_failure.code))
+        : safeText(d.connect_failure);
+      info.lastTest = d.last_test || null;
+      info.warp = d.warp || null;
+      if (Number.isFinite(Number(d.switch_threshold_percent))) {
+        info.switchThresholdPercent = Number(d.switch_threshold_percent);
+      }
+      if (d.active_account && typeof d.active_account === 'object') {
+        info.activeAccount = normalizeArmanAccount(d.active_account, accountLabels);
+      }
+      if (d.accounts && typeof d.accounts === 'object' && !Array.isArray(d.accounts)) {
+        info.accountsCountMap = d.accounts;
+        const total = Number(d.accounts.total);
+        if (Number.isFinite(total)) info.hasAccount = total > 0;
+      } else if (Array.isArray(d.accounts)) {
+        info.accounts = d.accounts.slice(0, 30).map((a) => normalizeArmanAccount(a, accountLabels)).filter(Boolean);
+        info.hasAccount = info.accounts.length > 0;
+      }
+    }
   }
-  if (!info.accounts.length) {
-    try {
-      const acc = await fetchJsonShort(`${base}/api/accounts`, { timeoutMs: 500 });
-      const list = Array.isArray(acc) ? acc : (Array.isArray(acc && acc.accounts) ? acc.accounts : []);
+
+  if (!info.accounts.length && (!info.authRequired)) {
+    const accRes = await armanCoreRequest(dashboardPort, 'GET', '/api/accounts', undefined, { resourcesDir, timeoutMs: 800 });
+    if (accRes.reached) {
       info.reachable = true;
-      info.accounts = list.slice(0, 20);
-      info.hasAccount = list.length > 0;
-    } catch {}
+      if (accRes.status === 401) {
+        info.authRequired = true;
+      } else if (accRes.ok) {
+        const raw = accRes.data;
+        const list = Array.isArray(raw) ? raw : (Array.isArray(raw && raw.accounts) ? raw.accounts : []);
+        info.accounts = list.slice(0, 30).map((a) => normalizeArmanAccount(a, accountLabels)).filter(Boolean);
+        info.hasAccount = info.accounts.length > 0;
+        if (raw && Number.isFinite(Number(raw.switch_threshold_percent))) {
+          info.switchThresholdPercent = Number(raw.switch_threshold_percent);
+        }
+        if (!info.activeAccount) {
+          info.activeAccount = info.accounts.find((a) => a.active) || null;
+        }
+      }
+    }
   }
+
   return info;
 }
 
-async function fetchFirefoxLocations({ dashboardPort = 10820, tryRemote = true } = {}) {
-  const base = `http://127.0.0.1:${dashboardPort}`;
-  for (const ep of ['/api/servers', '/api/locations', '/api/countries']) {
-    try {
-      const raw = await fetchJsonShort(`${base}${ep}`, { timeoutMs: 650 });
-      const list = Array.isArray(raw) ? raw : (Array.isArray(raw && raw.servers) ? raw.servers : (Array.isArray(raw && raw.locations) ? raw.locations : (Array.isArray(raw && raw.countries) ? raw.countries : [])));
-      if (list.length) {
-        const mapped = [{ ...FIREFOX_VPN_LOCATIONS[0] }];
-        const seen = new Set(['auto']);
-        for (const item of list) {
-          const code = String(item.code || item.country_code || item.countryCode || item.id || '').trim().toLowerCase();
-          if (!code || seen.has(code)) continue;
-          seen.add(code);
-          const known = COUNTRY_FLAGS_MAP.get(code);
-          mapped.push({
-            code,
-            nameFa: known ? known.nameFa : String(item.name || item.country || code.toUpperCase()),
-            nameEn: String(item.name || item.country || (known ? known.nameEn : code.toUpperCase())),
-            flag: known ? known.flag : '🏳️',
-            latencyMs: Number.isFinite(Number(item.latencyMs || item.ping || item.delay)) ? Number(item.latencyMs || item.ping || item.delay) : null,
-          });
-        }
-        if (mapped.length > 1) return { ok: true, source: 'arman-local', locations: mapped };
+async function fetchFirefoxLocations({ dashboardPort = 10820, tryRemote = true, resourcesDir = '' } = {}) {
+  const coreRes = await armanCoreRequest(dashboardPort, 'GET', '/api/locations', undefined, { resourcesDir, timeoutMs: 1200 });
+  if (coreRes.ok && coreRes.data) {
+    const raw = coreRes.data;
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw.locations) ? raw.locations : (Array.isArray(raw.servers) ? raw.servers : []));
+    if (list.length) {
+      const mapped = [
+        { ...FIREFOX_VPN_LOCATIONS[0] },
+        { code: 'fastest', nameFa: 'سریع‌ترین کشور (کمترین پینگ)', nameEn: 'Fastest Location', flag: '⚡', latencyMs: null },
+      ];
+      const seen = new Set(['auto', 'fastest']);
+      for (const item of list) {
+        const code = String(item.code || item.country_code || item.countryCode || item.id || '').trim().toLowerCase();
+        if (!code || seen.has(code)) continue;
+        seen.add(code);
+        const known = COUNTRY_FLAGS_MAP.get(code);
+        const pingVal = item.ping_ms !== undefined ? item.ping_ms : (item.latencyMs !== undefined ? item.latencyMs : item.ping);
+        const latencyMs = (pingVal !== null && pingVal !== undefined && Number.isFinite(Number(pingVal)) && Number(pingVal) > 0) ? Number(pingVal) : null;
+        mapped.push({
+          code,
+          nameFa: known ? known.nameFa : String(item.name || item.country || code.toUpperCase()),
+          nameEn: String(item.name || item.country || (known ? known.nameEn : code.toUpperCase())),
+          city: String(item.city || ''),
+          flag: known ? known.flag : '🏳️',
+          recommended: Boolean(item.recommended),
+          latencyMs,
+          pingError: String(item.ping_error || ''),
+        });
       }
-    } catch {}
+      if (mapped.length > 2) return { ok: true, source: 'arman-local', locations: mapped, pingedAt: raw.pinged_at || '' };
+    }
   }
   if (tryRemote) {
     try {
       const remote = await fetchJsonShort('https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/vpn-serverlist/records', { timeoutMs: 3200 });
       const recs = Array.isArray(remote && remote.data) ? remote.data : [];
       if (recs.length) {
-        const mapped = [{ ...FIREFOX_VPN_LOCATIONS[0] }];
-        const seen = new Set(['auto']);
+        const mapped = [
+          { ...FIREFOX_VPN_LOCATIONS[0] },
+          { code: 'fastest', nameFa: 'سریع‌ترین کشور (کمترین پینگ)', nameEn: 'Fastest Location', flag: '⚡', latencyMs: null },
+        ];
+        const seen = new Set(['auto', 'fastest']);
         for (const r of recs) {
           const code = String(r.code || '').trim().toLowerCase();
           if (!code || seen.has(code)) continue;
@@ -536,53 +866,130 @@ async function fetchFirefoxLocations({ dashboardPort = 10820, tryRemote = true }
             citiesCount: Array.isArray(r.cities) ? r.cities.length : 0,
           });
         }
-        if (mapped.length > 1) return { ok: true, source: 'mozilla-live', locations: mapped };
+        if (mapped.length > 2) return { ok: true, source: 'mozilla-live', locations: mapped };
       }
     } catch {}
   }
-  return { ok: true, source: 'builtin-catalog', locations: FIREFOX_VPN_LOCATIONS };
+  return {
+    ok: true,
+    source: 'builtin-catalog',
+    locations: [
+      { ...FIREFOX_VPN_LOCATIONS[0] },
+      { code: 'fastest', nameFa: 'سریع‌ترین کشور (کمترین پینگ)', nameEn: 'Fastest Location', flag: '⚡', latencyMs: null },
+      ...FIREFOX_VPN_LOCATIONS.slice(1),
+    ],
+  };
 }
 
-async function selectFirefoxLocationOnCore(dashboardPort, locationCode) {
-  const base = `http://127.0.0.1:${dashboardPort}`;
-  const loc = String(locationCode || 'auto').trim().toLowerCase();
-  const attempts = [
-    { url: `${base}/api/connect`, body: { location: loc, country: loc, auto: loc === 'auto' } },
-    { url: `${base}/api/location`, body: { location: loc, country: loc } },
-    { url: `${base}/api/select`, body: { location: loc, country: loc } },
-  ];
-  for (const a of attempts) {
-    try {
-      const res = await fetch(a.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(a.body),
-        signal: AbortSignal.timeout(800),
-      });
-      if (res.ok) return { synced: true, endpoint: a.url };
-    } catch {}
+async function pingFirefoxLocationsOnCore(dashboardPort, codes = [], { resourcesDir = '', fresh = true } = {}) {
+  const cleanCodes = Array.isArray(codes)
+    ? codes.map((c) => String(c || '').trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c))
+    : [];
+  const res = await armanCoreRequest(
+    dashboardPort,
+    'POST',
+    '/api/locations/ping',
+    { codes: cleanCodes, fresh: Boolean(fresh), stream: false },
+    { resourcesDir, timeoutMs: 25000 }
+  );
+  if (!res.reached) {
+    return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
   }
-  return { synced: false, endpoint: '' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, ...(res.data || {}) };
+}
+
+async function selectFirefoxLocationOnCore(dashboardPort, locationCode, { resourcesDir = '' } = {}) {
+  const country = mapLocationToArmanCountry(locationCode);
+  const res = await armanCoreRequest(dashboardPort, 'POST', '/api/location', { country }, { resourcesDir, timeoutMs: 3000 });
+  if (res.ok) return { synced: true, endpoint: `http://127.0.0.1:${SAFE_PORT(dashboardPort, 10820)}/api/location`, country };
+  return { synced: false, endpoint: '', country, error: res.error, status: res.status, reached: res.reached };
+}
+
+async function setFirefoxPowerOnCore(dashboardPort, on, { resourcesDir = '' } = {}) {
+  const res = await armanCoreRequest(dashboardPort, 'POST', '/api/power', { on: Boolean(on) }, { resourcesDir, timeoutMs: 5000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, on: Boolean(on), data: res.data };
+}
+
+async function testFirefoxConnectionOnCore(dashboardPort, { resourcesDir = '' } = {}) {
+  const res = await armanCoreRequest(dashboardPort, 'POST', '/api/test', {}, { resourcesDir, timeoutMs: 22000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, result: res.data };
+}
+
+async function retryFirefoxConnectionOnCore(dashboardPort, { resourcesDir = '' } = {}) {
+  const res = await armanCoreRequest(dashboardPort, 'POST', '/api/retry', {}, { resourcesDir, timeoutMs: 5000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, data: res.data };
 }
 
 function upsertLocalSocksNode(store, { id, name, port, tag = '' }) {
+  const safeId = String(id || '').trim() || `local-socks-${SAFE_PORT(port, 1080)}`;
   const p = SAFE_PORT(port, 1080);
-  const node = buildNodeFromEditor({
-    id,
+  const built = buildNodeFromEditor({
     name,
     protocol: 'socks',
     host: '127.0.0.1',
     port: p,
-    tag: tag || id,
   });
+  const baseTags = Array.from(new Set([String(tag || safeId).trim(), 'configless'].filter(Boolean)));
+  let savedNode = null;
   store.update((st) => {
     st.nodes = Array.isArray(st.nodes) ? st.nodes : [];
-    const idx = st.nodes.findIndex((n) => n && n.id === id);
-    if (idx >= 0) st.nodes[idx] = { ...st.nodes[idx], ...node, updatedAt: Date.now() };
-    else st.nodes.unshift({ ...node, addedAt: Date.now() });
+    const now = Date.now();
+    // Match either by exact id OR heal legacy ID-less ghost nodes created before v3.7 fix
+    const isGhostMatch = (n) => n && !n.id && n.protocol === 'socks' && n.host === '127.0.0.1' && Number(n.port) === p
+      && ((safeId === 'configless-firefox-vpn' && /firefox\s*vpn/i.test(String(n.name || '')))
+        || (safeId === 'configless-aether' && /^aether\b/i.test(String(n.name || ''))));
+
+    const idx = st.nodes.findIndex((n) => n && n.id === safeId);
+    const ghostIdx = idx < 0 ? st.nodes.findIndex(isGhostMatch) : -1;
+    const targetIdx = idx >= 0 ? idx : ghostIdx;
+
+    if (targetIdx >= 0) {
+      const prev = st.nodes[targetIdx] || {};
+      const mergedTags = Array.from(new Set([...(Array.isArray(prev.tags) ? prev.tags : []), ...baseTags]));
+      savedNode = {
+        ...prev,
+        ...built,
+        id: safeId,
+        tags: mergedTags,
+        favorite: Boolean(prev.favorite),
+        pinned: Boolean(prev.pinned),
+        note: typeof prev.note === 'string' ? prev.note : '',
+        quarantine: Boolean(prev.quarantine),
+        subscriptionId: prev.subscriptionId || null,
+        spa: prev.spa === undefined ? null : prev.spa,
+        createdAt: prev.createdAt || now,
+        updatedAt: now,
+      };
+      st.nodes[targetIdx] = savedNode;
+    } else {
+      savedNode = {
+        ...built,
+        id: safeId,
+        tags: baseTags,
+        favorite: false,
+        pinned: false,
+        note: '',
+        quarantine: false,
+        subscriptionId: null,
+        spa: null,
+        createdAt: now,
+        addedAt: now,
+      };
+      st.nodes.unshift(savedNode);
+    }
+
+    // Remove any extra duplicate ID-less ghost nodes matching the same local service
+    st.nodes = st.nodes.filter((n) => !isGhostMatch(n));
   });
   store.save();
-  return node;
+  return savedNode;
 }
 
 class ConfiglessVpnManager {
@@ -676,13 +1083,15 @@ class ConfiglessVpnManager {
   startFirefox(settings = {}) {
     const bin = probeBinary('arman-vpn', 'arman-vpn-core', { resourcesDir: this.resourcesDir });
     if (!bin.installed) {
-      throw new Error('باینری Arman VPN (Firefox VPN) نصب نشده است؛ ابتدا از دکمه «دانلود و نصب» استفاده کنید.');
+      throw new Error('باینری Arman VPN (Firefox VPN) نصب نشده است؛ ابتدا از دکمه «نصب هسته» استفاده کنید.');
     }
     const cfg = normalizeFirefoxVpnSettings(settings, DEFAULT_FIREFOX_VPN_SETTINGS);
-    const args = buildFirefoxVpnArgs(cfg);
+    const syncInfo = syncFirefoxCoreConfig(cfg, { resourcesDir: this.resourcesDir });
+    const args = buildFirefoxVpnArgs(cfg, { dataDir: syncInfo.dataDir });
     return this._spawnManaged('firefox', 'Arman VPN Core (Firefox VPN)', bin.binaryPath, args, {
       proxyPort: cfg.proxyPort,
       dashboardPort: cfg.dashboardPort,
+      dataDir: syncInfo.dataDir,
     });
   }
 
@@ -722,8 +1131,28 @@ class ConfiglessVpnManager {
       probeLocalPort(firefoxCfg.dashboardPort),
     ]);
     const ffDashInfo = ffDashOpen
-      ? await probeFirefoxDashboard(firefoxCfg.dashboardPort)
-      : { reachable: false, accounts: [], hasAccount: null, currentLocation: '', connected: null };
+      ? await probeFirefoxDashboard(firefoxCfg.dashboardPort, { resourcesDir: this.resourcesDir, accountLabels: firefoxCfg.accountLabels })
+      : {
+        reachable: false,
+        authRequired: false,
+        hasLocalToken: Boolean(readFirefoxLocalToken(this.resourcesDir)),
+        state: 'stopped',
+        stateDetail: '',
+        stateRaw: null,
+        powerOn: false,
+        connected: null,
+        currentLocation: '',
+        currentLocationName: '',
+        activeAccount: null,
+        exit: null,
+        traffic: null,
+        version: '',
+        connectFailure: '',
+        switchThresholdPercent: firefoxCfg.rotateQuotaPercent,
+        accountsCountMap: null,
+        accounts: [],
+        hasAccount: null,
+      };
     return {
       ok: true,
       aether: {
@@ -755,105 +1184,142 @@ class ConfiglessVpnManager {
   }
 }
 
-async function addFirefoxAccountOnCore(dashboardPort, payload = {}) {
-  const base = `http://127.0.0.1:${SAFE_PORT(dashboardPort, 10820)}`;
-  const body = {};
+const SAFE_ACCOUNT_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
+const SAFE_SIGNIN_ID_RE = /^[a-f0-9]{16,64}$/i;
+const SESSION_TOKEN_HEX_RE = /^[0-9a-f]{64}$/;
+
+async function startFirefoxSignIn(dashboardPort, payload = {}, { resourcesDir = '' } = {}) {
+  const accountId = String(payload.accountId || payload.account_id || '').trim();
   const email = String(payload.email || '').trim().slice(0, 160);
   const password = String(payload.password || '').slice(0, 256);
-  const sessionToken = String(payload.sessionToken || payload.token || '').trim().slice(0, 4096);
-  const code = String(payload.code || payload.totp || '').trim().slice(0, 32);
-  const captchaToken = String(payload.captchaToken || '').trim().slice(0, 4096);
-  const displayName = String(payload.displayName || '').trim().slice(0, 64);
+  const sessionToken = String(payload.sessionToken || payload.session_token || payload.token || '').trim().toLowerCase();
 
-  if (sessionToken) {
-    body.token = sessionToken;
-    body.sessionToken = sessionToken;
-    if (displayName) body.name = displayName;
+  let apiPath = '/api/signin';
+  let body;
+  if (accountId) {
+    if (!SAFE_ACCOUNT_ID_RE.test(accountId)) throw new Error('شناسه اکانت نامعتبر است.');
+    body = { account_id: accountId };
+  } else if (sessionToken) {
+    if (!email) throw new Error('برای ورود با توکن نشست، ایمیل اکانت فایرفاکس نیز لازم است.');
+    if (!SESSION_TOKEN_HEX_RE.test(sessionToken)) {
+      throw new Error('توکن نشست فایرفاکس (Session Token) باید دقیقاً ۶۴ کاراکتر هگزادسیمال (0-9 و a-f) باشد.');
+    }
+    apiPath = '/api/signin/browser';
+    body = { email, session_token: sessionToken };
   } else if (email && password) {
-    body.email = email;
-    body.password = password;
-    if (code) { body.code = code; body.totp = code; }
-    if (captchaToken) { body.captcha = captchaToken; body.captchaToken = captchaToken; }
+    body = { email, password };
   } else {
-    throw new Error('ایمیل و رمز عبور اکانت فایرفاکس یا توکن نشست (Session Token) الزامی است.');
+    throw new Error('ایمیل و رمز عبور اکانت فایرفاکس (یا ایمیل + توکن نشست ۶۴ کاراکتری) الزامی است.');
   }
 
-  const attempts = sessionToken
-    ? [`${base}/api/accounts/import`, `${base}/api/accounts`, `${base}/api/login`]
-    : [`${base}/api/accounts/login`, `${base}/api/login`, `${base}/api/auth/login`, `${base}/api/accounts`];
-
-  let lastStatus = 0;
-  let lastData = null;
-  let reached = false;
-  for (const url of attempts) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(12000),
-      });
-      reached = true;
-      lastStatus = res.status;
-      lastData = await res.json().catch(() => ({}));
-      if (res.ok) {
-        return { ok: true, endpoint: url, data: lastData };
-      }
-      if (res.status === 401 || res.status === 403 || res.status === 422 || res.status === 400) {
-        const msg = String((lastData && (lastData.error || lastData.message)) || '');
-        const needsTwoFactor = Boolean(lastData && (lastData.needsTwoFactor || lastData.totpRequired || /2fa|totp|verification code|کد تایید/i.test(msg)));
-        const needsCaptcha = Boolean(lastData && (lastData.needsCaptcha || lastData.captchaRequired || /captcha|کپچا/i.test(msg)));
-        if (needsTwoFactor || needsCaptcha || msg) {
-          return {
-            ok: false,
-            status: res.status,
-            error: msg || `خطای احراز هویت از هسته محلی (HTTP ${res.status})`,
-            needsTwoFactor,
-            needsCaptcha,
-            captchaSiteKey: (lastData && lastData.captchaSiteKey) || '',
-          };
-        }
-      }
-    } catch {}
-  }
-
-  if (!reached) {
+  const res = await armanCoreRequest(dashboardPort, 'POST', apiPath, body, { resourcesDir, timeoutMs: 12000 });
+  if (!res.reached) {
     return {
       ok: false,
       coreOffline: true,
-      error: 'هسته محلی Firefox VPN در حال اجرا نیست. ابتدا از همین مودال دکمه «نصب / راه‌اندازی هسته» را بزنید.',
+      error: 'هسته محلی Firefox VPN در حال اجرا نیست. ابتدا از بالای همین مودال روی «راه‌اندازی هسته» بزنید.',
     };
   }
-  return {
-    ok: false,
-    status: lastStatus || 502,
-    error: String((lastData && (lastData.error || lastData.message)) || 'افزودن اکانت از طریق هسته محلی انجام نشد.'),
-  };
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status || 400,
+      error: res.error || 'شروع ورود با هسته محلی انجام نشد.',
+    };
+  }
+  return { ok: true, session: res.data };
 }
 
-async function removeFirefoxAccountOnCore(dashboardPort, accountId) {
+async function pollFirefoxSignIn(dashboardPort, sessionId, { resourcesDir = '' } = {}) {
+  const id = String(sessionId || '').trim();
+  if (!SAFE_SIGNIN_ID_RE.test(id)) throw new Error('شناسه نشست ورود نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'GET', `/api/signin/${encodeURIComponent(id)}`, undefined, { resourcesDir, timeoutMs: 6000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, session: res.data };
+}
+
+async function answerFirefoxSignIn(dashboardPort, sessionId, value, { resourcesDir = '' } = {}) {
+  const id = String(sessionId || '').trim();
+  if (!SAFE_SIGNIN_ID_RE.test(id)) throw new Error('شناسه نشست ورود نامعتبر است.');
+  const val = String(value || '').trim().slice(0, 512);
+  if (!val) throw new Error('کد یا پاسخ تایید نباید خالی باشد.');
+  const res = await armanCoreRequest(dashboardPort, 'POST', `/api/signin/${encodeURIComponent(id)}`, { value: val }, { resourcesDir, timeoutMs: 8000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, session: res.data };
+}
+
+async function cancelFirefoxSignIn(dashboardPort, sessionId, { resourcesDir = '' } = {}) {
+  const id = String(sessionId || '').trim();
+  if (!SAFE_SIGNIN_ID_RE.test(id)) throw new Error('شناسه نشست ورود نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'DELETE', `/api/signin/${encodeURIComponent(id)}`, {}, { resourcesDir, timeoutMs: 5000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی در حال اجرا نیست.' };
+  return { ok: res.ok, status: res.status, error: res.error };
+}
+
+// Backwards-compatible wrapper that uses arman-vpn-core's real /api/signin endpoints.
+async function addFirefoxAccountOnCore(dashboardPort, payload = {}, options = {}) {
+  const out = await startFirefoxSignIn(dashboardPort, payload, options);
+  if (!out.ok) return out;
+  return { ok: true, endpoint: '/api/signin', session: out.session, data: out.session };
+}
+
+async function activateFirefoxAccount(dashboardPort, accountId, { resourcesDir = '', powerOn = true } = {}) {
   const id = String(accountId || '').trim();
-  if (!id || !/^[A-Za-z0-9._:@-]{1,128}$/.test(id)) {
+  if (!SAFE_ACCOUNT_ID_RE.test(id)) throw new Error('شناسه اکانت نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'POST', `/api/accounts/${encodeURIComponent(id)}/activate`, {}, { resourcesDir, timeoutMs: 8000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  let powered = false;
+  if (powerOn) {
+    const p = await setFirefoxPowerOnCore(dashboardPort, true, { resourcesDir });
+    powered = p.ok;
+  }
+  return { ok: true, id, powered, data: res.data };
+}
+
+async function setFirefoxAccountEnabled(dashboardPort, accountId, enabled, { resourcesDir = '' } = {}) {
+  const id = String(accountId || '').trim();
+  if (!SAFE_ACCOUNT_ID_RE.test(id)) throw new Error('شناسه اکانت نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'POST', `/api/accounts/${encodeURIComponent(id)}/enabled`, { enabled: Boolean(enabled) }, { resourcesDir, timeoutMs: 6000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, id, enabled: Boolean(enabled), data: res.data };
+}
+
+async function refreshFirefoxAccount(dashboardPort, accountId, { resourcesDir = '' } = {}) {
+  const id = String(accountId || '').trim();
+  if (!SAFE_ACCOUNT_ID_RE.test(id)) throw new Error('شناسه اکانت نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'POST', `/api/accounts/${encodeURIComponent(id)}/refresh`, {}, { resourcesDir, timeoutMs: 15000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, id, data: res.data };
+}
+
+async function reorderFirefoxAccounts(dashboardPort, ids, { resourcesDir = '' } = {}) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error('لیست ترتیب اکانت‌ها نامعتبر است.');
+  const clean = ids.map((x) => String(x || '').trim()).filter((x) => SAFE_ACCOUNT_ID_RE.test(x));
+  if (clean.length !== ids.length) throw new Error('شناسه یکی از اکانت‌ها نامعتبر است.');
+  const res = await armanCoreRequest(dashboardPort, 'POST', '/api/accounts/order', { ids: clean }, { resourcesDir, timeoutMs: 6000 });
+  if (!res.reached) return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
+  if (!res.ok) return { ok: false, status: res.status, error: res.error };
+  return { ok: true, ids: clean, data: res.data };
+}
+
+async function removeFirefoxAccountOnCore(dashboardPort, accountId, { resourcesDir = '' } = {}) {
+  const id = String(accountId || '').trim();
+  if (!SAFE_ACCOUNT_ID_RE.test(id)) {
     throw new Error('شناسه اکانت نامعتبر است.');
   }
-  const base = `http://127.0.0.1:${SAFE_PORT(dashboardPort, 10820)}`;
-  const attempts = [
-    { url: `${base}/api/accounts/${encodeURIComponent(id)}`, method: 'DELETE' },
-    { url: `${base}/api/accounts/delete`, method: 'POST', body: { id } },
-    { url: `${base}/api/accounts/remove`, method: 'POST', body: { id } },
-  ];
-  for (const a of attempts) {
-    try {
-      const res = await fetch(a.url, {
-        method: a.method,
-        headers: a.body ? { 'Content-Type': 'application/json' } : undefined,
-        body: a.body ? JSON.stringify(a.body) : undefined,
-        signal: AbortSignal.timeout(4000),
-      });
-      if (res.ok) return { ok: true, id };
-    } catch {}
+  const res = await armanCoreRequest(dashboardPort, 'DELETE', `/api/accounts/${encodeURIComponent(id)}`, {}, { resourcesDir, timeoutMs: 8000 });
+  if (!res.reached) {
+    return { ok: false, coreOffline: true, error: 'هسته محلی Firefox VPN در حال اجرا نیست.' };
   }
-  return { ok: false, error: 'حذف اکانت از هسته محلی انجام نشد (ممکن است هسته در حال اجرا نباشد).' };
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: res.error || 'حذف اکانت از هسته محلی انجام نشد.' };
+  }
+  return { ok: true, id };
 }
 
 function splitRiseupCertAndKey(rawBundle) {
@@ -992,12 +1458,31 @@ module.exports = {
   normalizeFirefoxVpnSettings,
   buildAetherArgs,
   buildFirefoxVpnArgs,
+  resolveFirefoxDataDirs,
+  readFirefoxLocalToken,
+  getFirefoxDataDir,
+  mapLocationToArmanCountry,
+  syncFirefoxCoreConfig,
+  armanCoreRequest,
+  normalizeArmanAccount,
   probeLocalPort,
   probeBinary,
   probeFirefoxDashboard,
   fetchFirefoxLocations,
+  pingFirefoxLocationsOnCore,
   selectFirefoxLocationOnCore,
+  setFirefoxPowerOnCore,
+  testFirefoxConnectionOnCore,
+  retryFirefoxConnectionOnCore,
+  startFirefoxSignIn,
+  pollFirefoxSignIn,
+  answerFirefoxSignIn,
+  cancelFirefoxSignIn,
   addFirefoxAccountOnCore,
+  activateFirefoxAccount,
+  setFirefoxAccountEnabled,
+  refreshFirefoxAccount,
+  reorderFirefoxAccounts,
   removeFirefoxAccountOnCore,
   splitRiseupCertAndKey,
   buildRiseupOvpnProfiles,
