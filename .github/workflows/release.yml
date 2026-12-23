@@ -46,42 +46,44 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      matrix: ${{ steps.ver.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve version & tag
+      - name: Resolve version, tag & desktop matrix
         id: ver
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          INCLUDE_MACOS: ${{ github.event.inputs.include_macos }}
         run: |
-          PKG_VER=$(node -p "require('./package.json').version")
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
-            TAG="${{ github.event.inputs.release_tag }}"
-          else
-            TAG="v${PKG_VER}"
-          fi
-          echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          node -e '
+            const fs = require("fs");
+            const pkg = require("./package.json");
+            const ref = process.env.GITHUB_REF || "";
+            const refName = process.env.GITHUB_REF_NAME || "";
+            const inputTag = (process.env.INPUT_TAG || "").trim();
+            const includeMac = process.env.INCLUDE_MACOS === "true";
+            const tag = ref.startsWith("refs/tags/v") ? refName : (inputTag || ("v" + pkg.version));
+            const include = [
+              { os: "windows-latest", platform: "win32", arch: "x64" },
+              { os: "ubuntu-latest", platform: "linux", arch: "x64" },
+            ];
+            if (includeMac) {
+              include.push({ os: "macos-latest", platform: "darwin", arch: "arm64" });
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `version=${pkg.version}\n`);
+            fs.appendFileSync(out, `tag=${tag}\n`);
+            fs.appendFileSync(out, `matrix=${JSON.stringify({ include })}\n`);
+          '
 
   build-desktop:
     needs: meta
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win32
-            arch: x64
-          - os: ubuntu-latest
-            platform: linux
-            arch: x64
-          - os: macos-latest
-            platform: darwin
-            arch: arm64
-
-    if: ${{ matrix.platform != 'darwin' || github.event.inputs.include_macos == 'true' }}
+      matrix: ${{ fromJSON(needs.meta.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -126,7 +128,7 @@ jobs:
 
   build-android:
     needs: meta
-    if: ${{ github.event_name == 'push' || github.event.inputs.include_android != 'false' }}
+    if: github.event_name == 'push' || github.event.inputs.include_android != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -206,12 +208,7 @@ jobs:
 
   publish:
     needs: [meta, build-desktop, build-android]
-    if: >-
-      ${{
-        always()
-        && (needs.build-desktop.result == 'success' || needs.build-android.result == 'success')
-        && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true')
-      }}
+    if: always() && (needs.build-desktop.result == 'success' || needs.build-android.result == 'success') && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true')
     runs-on: ubuntu-latest
 
     steps:
