@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Network
 import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
@@ -44,6 +45,7 @@ import java.util.Locale
 class SayebanVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
     private var bridge: LibboxBridge? = null
     private var watchdogJob: Job? = null
@@ -53,6 +55,8 @@ class SayebanVpnService : VpnService() {
     private var sessionStartTx: Long = -1L
     private var sessionNodeName: String = ""
     private var quotaWarned = false
+    @Volatile
+    private var lastUnderlyingNetwork: Network? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -103,7 +107,13 @@ class SayebanVpnService : VpnService() {
                 context = applicationContext,
                 onProtectFd = { fd -> protect(fd) },
                 onOpenTun = { mtu, ipv4, ipv6, dns -> establishTun(mtu, ipv4, ipv6, dns) },
-                onLog = { line -> appendLog(line) }
+                onLog = { line -> appendLog(line) },
+                onUnderlyingNetworkChanged = { net ->
+                    lastUnderlyingNetwork = net
+                    if (tunInterface != null) {
+                        runCatching { setUnderlyingNetworks(if (net != null) arrayOf(net) else null) }
+                    }
+                }
             )
             bridge = libbox
 
@@ -159,7 +169,7 @@ class SayebanVpnService : VpnService() {
                 SayebanWidgetProvider.updateAll(applicationContext)
                 // Run background real-delay & exit IP probe so Home shows real connectivity immediately
                 launch {
-                    delay(900L)
+                    delay(1500L)
                     probeExitAndDelay(settings, node.id, node.name, now, ver)
                 }
                 startWatchdog(node.id, settings)
@@ -378,6 +388,9 @@ class SayebanVpnService : VpnService() {
 
         val pfd = builder.establish() ?: error("Failed to establish Android VPN TUN interface (permission denied or blocked by another VPN)")
         tunInterface = pfd
+        lastUnderlyingNetwork?.let { net ->
+            runCatching { setUnderlyingNetworks(arrayOf(net)) }
+        }
         return pfd.fd
     }
 
@@ -411,6 +424,7 @@ class SayebanVpnService : VpnService() {
         bridge = null
         runCatching { tunInterface?.close() }
         tunInterface = null
+        lastUnderlyingNetwork = null
         if (!preserveError) {
             appendLog("INFO: Disconnected")
             SyncAndStats.addNotification(
