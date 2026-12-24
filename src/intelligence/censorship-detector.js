@@ -194,11 +194,30 @@ function classifyRestrictions(fingerprint = {}) {
     });
   }
 
+  const presentProbes = [dns, tcpCf, tcpG, udp, tlsCf, tlsYt, sameIpSni, quic, mtu].filter(Boolean);
+  const sampleCount = presentProbes.length;
+  const minSamplesReached = sampleCount >= 2;
+  const evidenceAgainst = [];
+  if (tcpOkCount >= 1) evidenceAgainst.push('حداقل یک مقصد مستقل TCP/443 در دسترس است.');
+  if (dns && dns.system && dns.system.ok && !(dns.signals && dns.signals.possibleSinkhole)) {
+    evidenceAgainst.push('پاسخ DNS سیستم نشانه واضح sinkhole ندارد.');
+  }
+  if (quic && quic.verdict === 'quic_ok') {
+    evidenceAgainst.push('پروب UDP/443 (QUIC) بدون مسدودیت پاسخ داد.');
+  }
+  if (sameIpSni && !sameIpSni.sameIpMismatch && sameIpSni.ok) {
+    evidenceAgainst.push('تست هم‌IP برای SNI تفاوتی نشان نداد.');
+  }
+
   if (!findings.length) {
     return {
       classification: 'clean_or_inconclusive',
-      confidence: 0.65,
+      confidence: minSamplesReached ? 0.65 : 0.42,
+      sampleCount,
+      minSamplesReached,
       evidence: ['در تست‌های فعلی نشانه قوی از اختلال یا فیلترینگ دیده نشد.'],
+      evidenceFor: [],
+      evidenceAgainst,
       recommendedStrategies: ['proxy', 'dpi_unblocker', 'warp', 'direct'],
       findings: [],
       timestamp: Date.now(),
@@ -207,10 +226,19 @@ function classifyRestrictions(fingerprint = {}) {
 
   findings.sort((a, b) => b.confidence - a.confidence);
   const top = findings[0];
+  const calibratedConfidence = minSamplesReached
+    ? top.confidence
+    : Math.min(top.confidence, 0.55);
+
   return {
     classification: top.classification,
-    confidence: top.confidence,
+    confidence: Number(calibratedConfidence.toFixed(2)),
+    rawConfidence: top.confidence,
+    sampleCount,
+    minSamplesReached,
     evidence: top.evidence,
+    evidenceFor: top.evidence.slice(),
+    evidenceAgainst,
     recommendedStrategies: top.recommendedStrategies,
     findings,
     timestamp: Date.now(),

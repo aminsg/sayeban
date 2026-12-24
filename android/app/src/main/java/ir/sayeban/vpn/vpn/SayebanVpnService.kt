@@ -22,6 +22,7 @@ import ir.sayeban.vpn.tools.SyncAndStats
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.TunnelPhase
 import ir.sayeban.vpn.model.TunnelState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -44,11 +46,13 @@ class SayebanVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tunInterface: ParcelFileDescriptor? = null
     private var bridge: LibboxBridge? = null
+    private var watchdogJob: Job? = null
     private var currentSettings: SayebanSettings = SayebanSettings()
     private var sessionStartMs: Long = 0L
     private var sessionStartRx: Long = -1L
     private var sessionStartTx: Long = -1L
     private var sessionNodeName: String = ""
+    private var quotaWarned = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -152,11 +156,13 @@ class SayebanVpnService : VpnService() {
                     engineVersion = ver,
                     message = if (settings.language == "fa") "تونل رمزنگاری‌شده فعال است" else "Encrypted tunnel active"
                 )
+                SayebanWidgetProvider.updateAll(applicationContext)
                 // Run background real-delay & exit IP probe so Home shows real connectivity immediately
                 launch {
                     delay(900L)
                     probeExitAndDelay(settings, node.id, node.name, now, ver)
                 }
+                startWatchdog(node.id, settings)
             } else {
                 val err = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "Unknown error"
                 appendLog("ERROR: Failed to start tunnel: $err")
@@ -222,6 +228,104 @@ class SayebanVpnService : VpnService() {
                 exitIp = exitIp.ifBlank { _state.value.exitIp },
                 realDelayMs = delayMs ?: _state.value.realDelayMs
             )
+            SayebanWidgetProvider.updateAll(applicationContext)
+        }
+    }
+
+    private fun startWatchdog(activeNodeId: String, settings: SayebanSettings) {
+        watchdogJob?.cancel()
+        quotaWarned = false
+        watchdogJob = scope.launch {
+            var consecutiveFailures = 0
+            while (isActive && _state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == activeNodeId) {
+                delay(25_000L)
+                if (_state.value.phase != TunnelPhase.CONNECTED) break
+
+                // 1. Check daily / monthly data quota
+                val uid = Process.myUid()
+                val curRx = TrafficStats.getUidRxBytes(uid)
+                val curTx = TrafficStats.getUidTxBytes(uid)
+                val liveDelta = (if (sessionStartRx >= 0 && curRx >= sessionStartRx) curRx - sessionStartRx else 0L) +
+                    (if (sessionStartTx >= 0 && curTx >= sessionStartTx) curTx - sessionStartTx else 0L)
+                val app = application as SayebanApp
+                val liveSettings = app.store.settings.value
+                val dailyLimit = liveSettings.dailyQuotaMb.toLong() * 1024L * 1024L
+                val monthlyLimit = liveSettings.monthlyQuotaMb.toLong() * 1024L * 1024L
+                val todayBytes = SyncAndStats.todayTotalBytes(applicationContext) + liveDelta
+                val monthBytes = SyncAndStats.monthTotalBytes(applicationContext) + liveDelta
+
+                val overDaily = dailyLimit > 0L && todayBytes >= dailyLimit
+                val overMonthly = monthlyLimit > 0L && monthBytes >= monthlyLimit
+                if ((overDaily || overMonthly) && !quotaWarned) {
+                    quotaWarned = true
+                    val label = if (overDaily) {
+                        if (liveSettings.language == "fa") "سقف مصرف روزانه" else "Daily data quota"
+                    } else {
+                        if (liveSettings.language == "fa") "سقف مصرف ماهانه" else "Monthly data quota"
+                    }
+                    appendLog("WARN: $label reached")
+                    SyncAndStats.addNotification(
+                        applicationContext,
+                        label,
+                        if (liveSettings.quotaAutoDisconnect) {
+                            if (liveSettings.language == "fa") "اتصال به صورت خودکار قطع شد" else "Auto-disconnecting tunnel"
+                        } else {
+                            if (liveSettings.language == "fa") "از حد مجاز عبور کردید" else "Quota limit exceeded"
+                        },
+                        "warn"
+                    )
+                    if (liveSettings.quotaAutoDisconnect) {
+                        stopTunnel(preserveError = false)
+                        break
+                    }
+                }
+
+                // 2. Auto-failover HTTP 204 health check
+                if (!liveSettings.autoFailoverEnabled || !liveSettings.localProxyEnabled) continue
+                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", liveSettings.mixedPort.coerceIn(1024, 65535)))
+                val t0 = System.nanoTime()
+                val ms = runCatching {
+                    val conn = (URL("https://cp.cloudflare.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                        connectTimeout = 5_000
+                        readTimeout = 5_000
+                        instanceFollowRedirects = false
+                    }
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    if (code in 200..204) ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1) else null
+                }.getOrNull()
+
+                if (ms != null) {
+                    consecutiveFailures = 0
+                    if (_state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == activeNodeId) {
+                        _state.value = _state.value.copy(realDelayMs = ms)
+                        SayebanWidgetProvider.updateAll(applicationContext)
+                    }
+                } else {
+                    consecutiveFailures++
+                    appendLog("WARN: Watchdog probe failed ($consecutiveFailures/2)")
+                    if (consecutiveFailures >= 2) {
+                        val candidates = app.store.nodes.value.filter { it.id != activeNodeId }
+                        val fallback = candidates
+                            .filter { it.pingMs != null && it.pingMs > 0 }
+                            .minByOrNull { it.pingMs ?: Int.MAX_VALUE }
+                            ?: candidates.firstOrNull()
+                        if (fallback != null) {
+                            appendLog("INFO: Auto-Failover switching to ${fallback.name}")
+                            SyncAndStats.addNotification(
+                                applicationContext,
+                                if (liveSettings.language == "fa") "جابه‌جایی خودکار سرور" else "Auto-Failover",
+                                "${sessionNodeName} -> ${fallback.name}",
+                                "warn"
+                            )
+                            app.store.updateSettings { it.copy(selectedNodeId = fallback.id) }
+                            flushSessionUsage()
+                            startTunnel(fallback, app.store.settings.value)
+                            break
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -300,6 +404,8 @@ class SayebanVpnService : VpnService() {
     }
 
     private fun stopTunnel(preserveError: Boolean = false) {
+        watchdogJob?.cancel()
+        watchdogJob = null
         flushSessionUsage()
         runCatching { bridge?.stop() }
         bridge = null
@@ -315,6 +421,7 @@ class SayebanVpnService : VpnService() {
             )
             emitState(TunnelPhase.DISCONNECTED)
         }
+        SayebanWidgetProvider.updateAll(applicationContext)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }

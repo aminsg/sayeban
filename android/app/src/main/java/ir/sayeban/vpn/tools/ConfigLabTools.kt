@@ -310,7 +310,11 @@ object ConfigLabTools {
                     val o = arr.optJSONObject(i) ?: continue
                     val uri = o.optString("uri")
                     if (uri.isNotBlank()) {
-                        UriParser.parseBatch(uri).firstOrNull()?.let { out.add(it); continue }
+                        val parsed = UriParser.parseBatch(uri).firstOrNull()
+                        if (parsed != null) {
+                            out.add(parsed)
+                            continue
+                        }
                     }
                     val proto = ProtocolType.fromScheme(o.optString("protocol")) ?: continue
                     val srv = o.optString("server")

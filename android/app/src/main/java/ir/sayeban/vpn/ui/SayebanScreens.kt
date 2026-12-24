@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Science
@@ -60,8 +62,10 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -153,6 +157,7 @@ fun HomeScreen(
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val style = LocalSayebanStyle.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(tunnel.phase, tunnel.connectedSinceMs) {
         while (tunnel.phase == TunnelPhase.CONNECTED && tunnel.connectedSinceMs > 0L) {
@@ -463,11 +468,13 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onGoNodes),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            shape = RoundedCornerShape(style.cornerRadius),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)),
+            border = if (style.borderWidth > 0.dp) {
+                BorderStroke(style.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha))
+            } else null
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(style.cardPadding)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -679,13 +686,16 @@ private fun StatCard(
     accent: Color,
     onClick: () -> Unit
 ) {
+    val style = LocalSayebanStyle.current
     Card(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f))
+        shape = RoundedCornerShape(style.cornerRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)),
+        border = if (style.borderWidth > 0.dp) {
+            BorderStroke(style.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha))
+        } else null
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = style.cardPadding, vertical = 12.dp)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodySmall,
@@ -780,9 +790,13 @@ fun NodesScreen(
     onPingAll: () -> Unit,
     onImportText: (String) -> Unit,
     onExportNodeJson: (NodeItem) -> String,
+    onShowQr: (title: String, payload: String) -> Unit = { _, _ -> },
+    onScanQr: () -> Unit = {},
+    onTrimTop: (Int) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val style = LocalSayebanStyle.current
     var query by remember { mutableStateOf("") }
     var protoFilter by remember { mutableStateOf<ProtocolType?>(null) }
     var sortByPing by remember { mutableStateOf(true) }
@@ -835,9 +849,12 @@ fun NodesScreen(
                 } else null,
                 shape = RoundedCornerShape(12.dp)
             )
+            IconButton(onClick = onScanQr) {
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = if (fa) "اسکن QR" else "Scan QR", tint = MaterialTheme.colorScheme.primary)
+            }
             Button(
                 onClick = { showAddDialog = true },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(style.cornerRadius),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -891,6 +908,15 @@ fun NodesScreen(
                     )
                 }
             )
+            if (nodes.size > 15) {
+                OutlinedButton(
+                    onClick = { onTrimTop(10) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(if (fa) "نگهداری ۱۰ برتر" else "Keep Top 10", fontSize = 12.sp)
+                }
+            }
             if (deadCount > 0) {
                 OutlinedButton(
                     onClick = onRemoveDead,
@@ -964,20 +990,22 @@ fun NodesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(node.id) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(style.cornerRadius),
                         colors = CardDefaults.cardColors(
                             containerColor = if (selected) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)
                             }
                         ),
-                        border = BorderStroke(
-                            if (selected) 1.5.dp else 1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                        )
+                        border = if (selected || style.borderWidth > 0.dp) {
+                            BorderStroke(
+                                if (selected) 1.5.dp else style.borderWidth,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)
+                            )
+                        } else null
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = style.cardPadding, vertical = 12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1020,6 +1048,17 @@ fun NodesScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (node.rawUri.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { onShowQr(node.name, node.rawUri) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.QrCode2,
+                                                contentDescription = null,
+                                                tint = TealAccent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                         IconButton(
                                             onClick = {
                                                 clipboard.setText(AnnotatedString(node.rawUri))
@@ -1315,9 +1354,11 @@ fun SubscriptionsScreen(
     onRefresh: (SubscriptionItem) -> Unit,
     onRefreshAll: () -> Unit,
     onDelete: (String) -> Unit,
+    onShowQr: (title: String, payload: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val style = LocalSayebanStyle.current
     var showAdd by remember { mutableStateOf(false) }
     var editingSub by remember { mutableStateOf<SubscriptionItem?>(null) }
 
@@ -1389,11 +1430,13 @@ fun SubscriptionsScreen(
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        shape = RoundedCornerShape(style.cornerRadius),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)),
+                        border = if (style.borderWidth > 0.dp) {
+                            BorderStroke(style.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha))
+                        } else null
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(style.cardPadding)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(sub.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1405,6 +1448,12 @@ fun SubscriptionsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                IconButton(
+                                    onClick = { onShowQr(sub.name, sub.url) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = TealAccent, modifier = Modifier.size(17.dp))
                                 }
                                 IconButton(
                                     onClick = {
@@ -1693,6 +1742,18 @@ fun SettingsScreen(
     onExportJson: () -> String?,
     onExportBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
+    onAutoFailover: (Boolean) -> Unit = {},
+    onSubAutoRefreshHours: (Int) -> Unit = {},
+    onDailyQuotaMb: (Int) -> Unit = {},
+    onMonthlyQuotaMb: (Int) -> Unit = {},
+    onQuotaAutoDisconnect: (Boolean) -> Unit = {},
+    onSaveOperatorProfile: () -> Unit = {},
+    onApplyOperatorProfile: (String) -> Unit = {},
+    onDeleteOperatorProfile: (String) -> Unit = {},
+    onOpenVpnSettings: () -> Unit = {},
+    onExportBackupFile: () -> Unit = {},
+    onImportBackupFile: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -1983,6 +2044,90 @@ fun SettingsScreen(
                 checked = settings.autoConnectOnBoot,
                 onCheckedChange = onAutoBoot
             )
+            ToggleRow(
+                label = if (fa) "جابه‌جایی خودکار سرور (Auto-Failover)" else "Auto-Failover Watchdog",
+                checked = settings.autoFailoverEnabled,
+                onCheckedChange = onAutoFailover
+            )
+            OutlinedButton(onClick = onOpenVpnSettings, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (fa) "تنظیمات Always-on VPN / Kill Switch اندروید" else "Open Always-on VPN / Kill Switch")
+            }
+        }
+
+        // Automation, Quotas & Operator Profiles
+        SettingsSection(if (fa) "بروزرسانی خودکار، سقف مصرف و پروفایل اپراتور" else "Auto-Refresh, Quota & Operator Profiles") {
+            Text(if (fa) "بروزرسانی خودکار اشتراک‌ها:" else "Subscription Auto-Refresh:", style = MaterialTheme.typography.bodySmall)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to (if (fa) "خاموش" else "Off"), 6 to "6h", 12 to "12h", 24 to "24h").forEach { (h, lbl) ->
+                    FilterChip(
+                        selected = settings.subAutoRefreshHours == h,
+                        onClick = { onSubAutoRefreshHours(h) },
+                        label = { Text(lbl, fontSize = 11.sp) }
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            var dailyStr by remember(settings.dailyQuotaMb) { mutableStateOf(if (settings.dailyQuotaMb > 0) settings.dailyQuotaMb.toString() else "") }
+            var monthlyStr by remember(settings.monthlyQuotaMb) { mutableStateOf(if (settings.monthlyQuotaMb > 0) settings.monthlyQuotaMb.toString() else "") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = dailyStr,
+                    onValueChange = {
+                        dailyStr = it.filter(Char::isDigit)
+                        onDailyQuotaMb(dailyStr.toIntOrNull() ?: 0)
+                    },
+                    label = { Text(if (fa) "سقف روزانه (MB)" else "Daily MB") },
+                    placeholder = { Text("0") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = monthlyStr,
+                    onValueChange = {
+                        monthlyStr = it.filter(Char::isDigit)
+                        onMonthlyQuotaMb(monthlyStr.toIntOrNull() ?: 0)
+                    },
+                    label = { Text(if (fa) "سقف ماهانه (MB)" else "Monthly MB") },
+                    placeholder = { Text("0") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            ToggleRow(
+                label = if (fa) "قطع خودکار VPN پس از رسیدن به سقف مصرف" else "Auto-disconnect when quota reached",
+                checked = settings.quotaAutoDisconnect,
+                onCheckedChange = onQuotaAutoDisconnect
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Button(onClick = onSaveOperatorProfile, modifier = Modifier.fillMaxWidth()) {
+                Text(if (fa) "ذخیره تنظیمات فعلی برای شبکه/اپراتور کنونی" else "Save Profile for Current Network")
+            }
+            if (settings.operatorProfiles.isNotEmpty()) {
+                settings.operatorProfiles.forEach { p ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(p.label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(
+                                "Frag=${if (p.fragmentEnabled) "ON" else "OFF"} · ${routingShortLabel(p.routingMode, fa)}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onApplyOperatorProfile(p.key) }) {
+                            Text(if (fa) "اعمال" else "Apply", fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { onDeleteOperatorProfile(p.key) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = RedErr, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
         }
 
         // Split Tunneling
@@ -2023,8 +2168,23 @@ fun SettingsScreen(
             }
         }
 
-        // Backup & Restore + Engine
-        SettingsSection(if (fa) "پشتیبان‌گیری و هسته" else "Backup & Core") {
+        // Backup & Restore + Engine + Updates
+        SettingsSection(if (fa) "پشتیبان‌گیری، هسته و به‌روزرسانی" else "Backup, Core & Updates") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onExportBackupFile, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (fa) "ذخیره فایل" else "Save File", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onImportBackupFile, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (fa) "باز کردن فایل" else "Open File", fontSize = 12.sp)
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2037,9 +2197,9 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(if (fa) "پشتیبان" else "Export", fontSize = 12.sp)
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (fa) "کپی JSON" else "Copy JSON", fontSize = 11.sp)
                 }
                 OutlinedButton(
                     onClick = {
@@ -2052,10 +2212,15 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(if (fa) "بازیابی" else "Restore", fontSize = 12.sp)
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (fa) "بازیابی متن" else "Paste JSON", fontSize = 11.sp)
                 }
+            }
+            Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (fa) "بررسی نسخه جدید از GitHub" else "Check for Updates (GitHub)")
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Row(

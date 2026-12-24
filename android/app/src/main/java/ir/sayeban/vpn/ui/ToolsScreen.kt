@@ -76,6 +76,9 @@ import ir.sayeban.vpn.tools.FirefoxCoreStatus
 import ir.sayeban.vpn.tools.FirefoxLocation
 import ir.sayeban.vpn.tools.HarvestResult
 import ir.sayeban.vpn.tools.RiseupResult
+import ir.sayeban.vpn.tools.CloudPanelDeployRequest
+import ir.sayeban.vpn.tools.SayebanCloudPanel
+import ir.sayeban.vpn.tools.SayebanCloudPanelBundle
 import ir.sayeban.vpn.tools.ServerlessBundle
 import ir.sayeban.vpn.tools.SidecarStatus
 import ir.sayeban.vpn.tools.SidecarTools
@@ -89,6 +92,8 @@ import ir.sayeban.vpn.ui.theme.LocalSayebanStyle
 import ir.sayeban.vpn.ui.theme.RedErr
 import ir.sayeban.vpn.ui.theme.TealAccent
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 
 @Composable
@@ -116,6 +121,10 @@ fun ToolsScreen(
     onScanCfIps: (port: Int, custom: String) -> Unit,
     onImportWgText: (String) -> Unit,
     onGenerateServerless: (provider: String, host: String, uuid: String, cleanIp: String, wsPath: String, addNode: Boolean) -> Unit,
+    cloudPanelBundle: SayebanCloudPanelBundle? = null,
+    onGenerateCloudPanel: ((workerName: String, workerHost: String, cleanIps: String, proxyIp: String, themeId: String, vless: Boolean, trojan: Boolean, cover: Boolean, ports: List<Int>, importNodes: Boolean) -> Unit)? = null,
+    onVerifyCloudPanel: ((accountId: String, apiToken: String) -> Unit)? = null,
+    onDeployCloudPanel: ((CloudPanelDeployRequest) -> Unit)? = null,
     onProbeDpi: (host: String, port: Int, sni: String) -> Unit,
     onEnableFragment: () -> Unit,
     onRefreshSidecars: (torPort: Int, dnsttPort: Int, slipPort: Int, naivePort: Int, aetherPort: Int, ffProxyPort: Int) -> Unit,
@@ -136,6 +145,9 @@ fun ToolsScreen(
     onDownloadCore: (String) -> Unit,
     onStartCore: (id: String, psiphonCountry: String) -> Unit,
     onStopCore: (String) -> Unit,
+    coreDownloadProgress: Pair<Float, String>? = null,
+    onProbePsiphon: (Int) -> Unit = {},
+    onOpenPsiphonApp: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     var subTab by remember { mutableIntStateOf(0) }
@@ -217,11 +229,14 @@ fun ToolsScreen(
                     fa = fa,
                     busyKey = busyKey,
                     coreStatuses = coreStatuses,
+                    coreDownloadProgress = coreDownloadProgress,
                     onRefresh = onRefreshCores,
                     onDownload = onDownloadCore,
                     onPickBinary = onPickBinary,
                     onStart = onStartCore,
                     onStop = onStopCore,
+                    onProbePsiphon = onProbePsiphon,
+                    onOpenPsiphonApp = onOpenPsiphonApp,
                     onAddBridge = onAddLocalSocks
                 )
                 4 -> FirefoxVpnTab(
@@ -242,7 +257,11 @@ fun ToolsScreen(
                     busyKey = busyKey,
                     dpiReport = dpiReport,
                     serverlessBundle = serverlessBundle,
+                    cloudPanelBundle = cloudPanelBundle,
                     onGenerateServerless = onGenerateServerless,
+                    onGenerateCloudPanel = onGenerateCloudPanel,
+                    onVerifyCloudPanel = onVerifyCloudPanel,
+                    onDeployCloudPanel = onDeployCloudPanel,
                     onProbeDpi = onProbeDpi,
                     onEnableFragment = onEnableFragment,
                     onNotify = onNotify
@@ -798,13 +817,32 @@ private fun FirefoxVpnTab(
                 Text(if (fa) "ایمپورت هسته" else "Core Bin", fontSize = 12.sp)
             }
         }
-        OutlinedButton(
-            onClick = { onAddLocalSocks("Firefox VPN · Auto", proxyPort.toIntOrNull() ?: 10810) },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (fa) "افزودن به سرورها (127.0.0.1:${proxyPort.ifBlank { "10810" }})" else "Add SOCKS5 Node (:${proxyPort.ifBlank { "10810" }})")
+        val isolatedUri = "socks5://127.0.0.1:${proxyPort.ifBlank { "10810" }}"
+        val clipboard = LocalClipboardManager.current
+        Text(
+            text = if (fa) "پورت مجزا: $isolatedUri (بدون تغییر در پروکسی فعال اصلی)" else "Isolated port: $isolatedUri (does not switch active proxy)",
+            style = MaterialTheme.typography.bodySmall,
+            color = CyanAccent
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(isolatedUri))
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (fa) "کپی پورت مجزا" else "Copy Isolated", fontSize = 11.sp)
+            }
+            OutlinedButton(
+                onClick = { onAddLocalSocks("Firefox VPN · Auto", proxyPort.toIntOrNull() ?: 10810) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (fa) "افزودن به سرورها" else "Add Node", fontSize = 11.sp)
+            }
         }
         if (status.reachable) {
             Text(
@@ -869,17 +907,29 @@ private fun AdvancedToolsTab(
     busyKey: String?,
     dpiReport: DpiProfileReport?,
     serverlessBundle: ServerlessBundle?,
+    cloudPanelBundle: SayebanCloudPanelBundle?,
     onGenerateServerless: (String, String, String, String, String, Boolean) -> Unit,
+    onGenerateCloudPanel: ((String, String, String, String, String, Boolean, Boolean, Boolean, List<Int>, Boolean) -> Unit)?,
+    onVerifyCloudPanel: ((String, String) -> Unit)?,
+    onDeployCloudPanel: ((CloudPanelDeployRequest) -> Unit)?,
     onProbeDpi: (String, Int, String) -> Unit,
     onEnableFragment: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    // Serverless state
     var provider by remember { mutableStateOf("cloudflare") }
+    var workerName by remember { mutableStateOf("sayeban-cloud-edge") }
     var workerHost by remember { mutableStateOf("") }
     var cleanIp by remember { mutableStateOf("") }
+    var proxyIp by remember { mutableStateOf("") }
     var wsPath by remember { mutableStateOf("") }
+    var selectedTheme by remember { mutableStateOf("midnight-teal") }
+    var enableVless by remember { mutableStateOf(true) }
+    var enableTrojan by remember { mutableStateOf(true) }
+    var enableCover by remember { mutableStateOf(true) }
+    var enableKv by remember { mutableStateOf(true) }
+    var cfAccountId by remember { mutableStateOf("") }
+    var cfApiToken by remember { mutableStateOf("") }
 
     // DPI state
     var dpiHost by remember { mutableStateOf("1.1.1.1") }
@@ -891,39 +941,138 @@ private fun AdvancedToolsTab(
     var stegoPass by remember { mutableStateOf("") }
     var stegoOutput by remember { mutableStateOf("") }
 
-    ToolCard(if (fa) "ساخت سرور رایگان (Cloudflare / Deno / HuggingFace)" else "Free Serverless Node Builder") {
+    ToolCard(if (fa) "پنل ابری اختصاصی سایه‌بان (Cloudflare Worker)" else "Sayeban Cloud Panel (Cloudflare)") {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("cloudflare" to "CF Worker", "deno" to "Deno", "huggingface" to "HF Space").forEach { (id, lbl) ->
+            listOf("cloudflare" to (if (fa) "سایه‌بان CF" else "Sayeban CF"), "deno" to "Deno", "huggingface" to "HF Space").forEach { (id, lbl) ->
                 FilterChip(selected = provider == id, onClick = { provider = id }, label = { Text(lbl, fontSize = 11.sp) })
             }
         }
-        OutlinedTextField(workerHost, { workerHost = it }, label = { Text(if (fa) "دامنه Worker / Space" else "Worker / Space Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(cleanIp, { cleanIp = it }, label = { Text("Clean IP") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(wsPath, { wsPath = it }, label = { Text("WS Path") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        Button(
-            onClick = { onGenerateServerless(provider, workerHost, "", cleanIp, wsPath, workerHost.isNotBlank()) },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (fa) "تولید اسکریپت و افزودن سرور" else "Generate Script & Add Node")
-        }
-        if (serverlessBundle != null) {
-            (if (fa) serverlessBundle.stepsFa else serverlessBundle.stepsEn).forEach {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (provider == "cloudflare") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(workerName, { workerName = it.lowercase() }, label = { Text(if (fa) "نام Worker" else "Worker Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(workerHost, { workerHost = it }, label = { Text(if (fa) "دامنه اختصاصی" else "Custom Domain") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(cleanIp, { cleanIp = it }, label = { Text(if (fa) "IPهای تمیز" else "Clean IPs") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(proxyIp, { proxyIp = it }, label = { Text("ProxyIP") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SayebanCloudPanel.THEME_PALETTES.keys.forEach { tid ->
+                    FilterChip(selected = selectedTheme == tid, onClick = { selectedTheme = tid }, label = { Text(tid, fontSize = 10.sp) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FilterChip(selected = enableVless, onClick = { enableVless = !enableVless }, label = { Text("VLESS-WS", fontSize = 10.sp) })
+                FilterChip(selected = enableTrojan, onClick = { enableTrojan = !enableTrojan }, label = { Text("Trojan-WS", fontSize = 10.sp) })
+                FilterChip(selected = enableCover, onClick = { enableCover = !enableCover }, label = { Text(if (fa) "صفحه استتار" else "Cover", fontSize = 10.sp) })
+                FilterChip(selected = enableKv, onClick = { enableKv = !enableKv }, label = { Text("KV", fontSize = 10.sp) })
+            }
+            OutlinedTextField(cfAccountId, { cfAccountId = it.trim() }, label = { Text("Cloudflare Account ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(cfApiToken, { cfApiToken = it.trim() }, label = { Text("Cloudflare API Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { onVerifyCloudPanel?.invoke(cfAccountId, cfApiToken) },
+                    enabled = busyKey == null && cfAccountId.isNotBlank() && cfApiToken.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (fa) "تایید توکن" else "Verify", fontSize = 11.sp) }
+                Button(
+                    onClick = {
+                        onDeployCloudPanel?.invoke(
+                            CloudPanelDeployRequest(
+                                accountId = cfAccountId,
+                                apiToken = cfApiToken,
+                                workerName = workerName,
+                                workerHost = workerHost,
+                                cleanIps = cleanIp.split(',', '\n', ' ').map { it.trim() }.filter { it.isNotEmpty() },
+                                proxyIp = proxyIp,
+                                themeId = selectedTheme,
+                                enableVless = enableVless,
+                                enableTrojan = enableTrojan,
+                                enableCoverPage = enableCover,
+                                enableKv = enableKv,
+                                defaultLang = if (fa) "fa" else "en"
+                            )
+                        )
+                    },
+                    enabled = busyKey == null && cfAccountId.isNotBlank() && cfApiToken.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (busyKey == "cloud-deploy") CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text(if (fa) "استقرار تک‌کلیک" else "1-Click Deploy", fontSize = 11.sp)
+                }
             }
             OutlinedButton(
                 onClick = {
-                    clipboard.setText(AnnotatedString(serverlessBundle.script))
-                    onNotify(if (fa) "کد اسکریپت کپی شد" else "Script copied")
+                    onGenerateCloudPanel?.invoke(
+                        workerName, workerHost, cleanIp, proxyIp, selectedTheme,
+                        enableVless, enableTrojan, enableCover, listOf(443, 2053, 8443), true
+                    )
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (fa) "کپی کد Deploy" else "Copy Deploy Script")
+                Text(if (fa) "تولید اسکریپت آفلاین سایه‌بان" else "Generate Script Offline")
+            }
+            if (cloudPanelBundle != null) {
+                if (cloudPanelBundle.deployed) {
+                    Text(
+                        if (fa) "مستقر شد! پنل: ${cloudPanelBundle.panelUrl}" else "Deployed! Panel: ${cloudPanelBundle.panelUrl}",
+                        color = GreenOk,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (cloudPanelBundle.error.isNotBlank()) {
+                    Text(cloudPanelBundle.error, color = AmberWarn, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(cloudPanelBundle.script))
+                            onNotify(if (fa) "اسکریپت پنل کپی شد" else "Panel script copied")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (fa) "کپی اسکریپت" else "Copy JS", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(cloudPanelBundle.subscriptionUrl))
+                            onNotify(if (fa) "لینک اشتراک کپی شد" else "Sub URL copied")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (fa) "کپی اشتراک" else "Copy Sub", fontSize = 11.sp) }
+                }
+            }
+        } else {
+            OutlinedTextField(workerHost, { workerHost = it }, label = { Text(if (fa) "دامنه Space" else "Space Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(cleanIp, { cleanIp = it }, label = { Text("Clean IP") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(wsPath, { wsPath = it }, label = { Text("WS Path") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Button(
+                onClick = { onGenerateServerless(provider, workerHost, "", cleanIp, wsPath, workerHost.isNotBlank()) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (fa) "تولید اسکریپت و افزودن سرور" else "Generate Script & Add Node")
+            }
+            if (serverlessBundle != null) {
+                (if (fa) serverlessBundle.stepsFa else serverlessBundle.stepsEn).forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(serverlessBundle.script))
+                        onNotify(if (fa) "کد اسکریپت کپی شد" else "Script copied")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (fa) "کپی کد Deploy" else "Copy Deploy Script")
+                }
             }
         }
     }
@@ -1007,11 +1156,14 @@ private fun ExtraCoresTab(
     fa: Boolean,
     busyKey: String?,
     coreStatuses: List<CoreBinaryStatus>,
+    coreDownloadProgress: Pair<Float, String>? = null,
     onRefresh: () -> Unit,
     onDownload: (String) -> Unit,
     onPickBinary: (String) -> Unit,
     onStart: (String, String) -> Unit,
     onStop: (String) -> Unit,
+    onProbePsiphon: (Int) -> Unit = {},
+    onOpenPsiphonApp: () -> Unit = {},
     onAddBridge: (String, Int) -> Unit
 ) {
     var psiphonCountry by remember { mutableStateOf("AUTO") }
@@ -1052,6 +1204,29 @@ private fun ExtraCoresTab(
                     text = if (st.running || st.portOpen) (if (fa) "فعال :${spec.defaultPort}" else "Active :${spec.defaultPort}") else (if (fa) "متوقف" else "Stopped"),
                     color = if (st.running || st.portOpen) TealAccent else AmberWarn
                 )
+            }
+            if (st.installed && st.sha256.isNotBlank()) {
+                Text(
+                    "SHA-256: ${st.sha256.take(12)}…",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (dlBusy && coreDownloadProgress != null) {
+                val (pct, label) = coreDownloadProgress
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    LinearProgressIndicator(
+                        progress = { pct.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "${(pct.coerceIn(0f, 1f) * 100).toInt()}% · $label",
+                        fontSize = 10.sp,
+                        color = CyanAccent,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
             if (spec.id == "psiphon") {
                 Row(
@@ -1108,6 +1283,29 @@ private fun ExtraCoresTab(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(3.dp))
                     Text(if (fa) "افزودن" else "Add", fontSize = 11.sp)
+                }
+            }
+            if (spec.id == "psiphon") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { onProbePsiphon(spec.defaultPort) },
+                        enabled = busyKey == null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(if (fa) "تست تونل" else "Test Tunnel", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPsiphonApp,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(if (fa) "اپ رسمی سایفون" else "Official App", fontSize = 11.sp)
+                    }
                 }
             }
         }

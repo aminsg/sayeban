@@ -568,4 +568,125 @@ object AceAndDiagnostics {
             .distinct()
             .take(maxCount)
     }
+
+    // --- v3.10.0 ACE v2: Quality Score (0-100), Usage Profile Scoring & Predictive Failover ---
+
+    data class PredictiveFailoverReport(
+        val riskScore: Int,
+        val level: String, // low, elevated, critical
+        val shouldPrepareFallback: Boolean,
+        val shouldSwitch: Boolean,
+        val reasonsFa: List<String>,
+        val reasonsEn: List<String>
+    )
+
+    fun computeNodeQualityScore(
+        node: NodeItem,
+        jitterMs: Int? = null,
+        lossPct: Double? = null,
+        stability: Double? = null
+    ): Int? {
+        val ping = node.pingMs ?: return null
+        if (ping <= 0) return null
+        val latNorm = (1.0 - (ping.coerceAtMost(1800) / 1800.0)).coerceIn(0.0, 1.0)
+        var sum = latNorm * 0.50
+        var w = 0.50
+        if (jitterMs != null && jitterMs >= 0) {
+            sum += (1.0 - (jitterMs.coerceAtMost(300) / 300.0)).coerceIn(0.0, 1.0) * 0.20
+            w += 0.20
+        }
+        if (lossPct != null && lossPct >= 0.0) {
+            sum += (1.0 - (lossPct.coerceAtMost(50.0) / 50.0)).coerceIn(0.0, 1.0) * 0.20
+            w += 0.20
+        }
+        if (stability != null) {
+            sum += stability.coerceIn(0.0, 1.0) * 0.10
+            w += 0.10
+        }
+        return ((sum / w) * 100.0).toInt().coerceIn(0, 100)
+    }
+
+    fun predictFailoverRisk(
+        currentLatencyMs: Int?,
+        baselineLatencyMs: Int?,
+        jitterMs: Int? = null,
+        lossPct: Double? = null,
+        tlsFailStreak: Int = 0
+    ): PredictiveFailoverReport {
+        var risk = 0
+        val fa = mutableListOf<String>()
+        val en = mutableListOf<String>()
+        if (currentLatencyMs != null && currentLatencyMs > 0) {
+            if (baselineLatencyMs != null && baselineLatencyMs > 0 && currentLatencyMs > (baselineLatencyMs * 1.65) && (currentLatencyMs - baselineLatencyMs) > 90) {
+                risk += 24
+                fa.add("رشد ناگهانی تأخیر از ${baselineLatencyMs}ms به ${currentLatencyMs}ms")
+                en.add("Latency spiked from ${baselineLatencyMs}ms to ${currentLatencyMs}ms")
+            } else if (currentLatencyMs > 900) {
+                risk += 16
+                fa.add("تأخیر بالا (${currentLatencyMs}ms)")
+                en.add("Elevated latency (${currentLatencyMs}ms)")
+            }
+        }
+        if (jitterMs != null && jitterMs >= 140) {
+            risk += 22
+            fa.add("نوسان شدید Jitter (${jitterMs}ms)")
+            en.add("Severe jitter (${jitterMs}ms)")
+        } else if (jitterMs != null && jitterMs >= 60) {
+            risk += 10
+            fa.add("افزایش Jitter (${jitterMs}ms)")
+            en.add("Rising jitter (${jitterMs}ms)")
+        }
+        if (lossPct != null && lossPct >= 20.0) {
+            risk += 30
+            fa.add("Packet Loss بالا (${lossPct.toInt()}%)")
+            en.add("High packet loss (${lossPct.toInt()}%)")
+        } else if (lossPct != null && lossPct >= 5.0) {
+            risk += 14
+            fa.add("شروع Packet Loss (${lossPct.toInt()}%)")
+            en.add("Packet loss detected (${lossPct.toInt()}%)")
+        }
+        if (tlsFailStreak >= 2) {
+            risk += 32
+            fa.add("$tlsFailStreak شکست متوالی TLS")
+            en.add("$tlsFailStreak consecutive TLS failures")
+        } else if (tlsFailStreak == 1) {
+            risk += 12
+            fa.add("یک شکست TLS اخیر")
+            en.add("Recent TLS failure")
+        }
+        val score = risk.coerceIn(0, 100)
+        val level = when {
+            score >= 65 -> "critical"
+            score >= 35 -> "elevated"
+            else -> "low"
+        }
+        return PredictiveFailoverReport(
+            riskScore = score,
+            level = level,
+            shouldPrepareFallback = score >= 35,
+            shouldSwitch = score >= 65,
+            reasonsFa = fa,
+            reasonsEn = en
+        )
+    }
+
+    fun scoreForUsageProfile(
+        latencyMs: Int,
+        jitterMs: Int = 0,
+        usageProfile: String = "balanced",
+        batteryAware: Boolean = true,
+        isHeavyProtocol: Boolean = false
+    ): Double {
+        val latNorm = (1.0 - (latencyMs.coerceIn(1, 2500) / 2500.0)).coerceIn(0.0, 1.0)
+        val jitNorm = (1.0 - (jitterMs.coerceIn(0, 350) / 350.0)).coerceIn(0.0, 1.0)
+        val raw = when (usageProfile) {
+            "gaming" -> latNorm * 0.62 + jitNorm * 0.38
+            "voip" -> latNorm * 0.48 + jitNorm * 0.52
+            "browsing" -> latNorm * 0.78 + jitNorm * 0.22
+            "ai_dev" -> latNorm * 0.65 + jitNorm * 0.35
+            else -> latNorm * 0.72 + jitNorm * 0.28
+        }
+        val powerPenalty = if (batteryAware && isHeavyProtocol) 0.06 else 0.0
+        return (raw - powerPenalty).coerceIn(0.0, 1.0)
+    }
 }

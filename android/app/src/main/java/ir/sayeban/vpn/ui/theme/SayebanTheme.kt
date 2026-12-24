@@ -74,7 +74,15 @@ val SAYEBAN_THEME_PRESETS: List<SayebanThemePreset> = listOf(
     SayebanThemePreset("sakura-mist", "ساکورا پاستلی", "Sakura Mist", Color(0xFFFFF5F8), Color(0xFFFFFFFF), Color(0xFFFCE7F3), Color(0xFFDB2777), Color(0xFFF472B6), true, "glass", "soft", "spacious"),
     SayebanThemePreset("blueprint-cad", "بلوپرینت معماری", "Blueprint CAD", Color(0xFF0C3B73), Color(0xFF0B3261), Color(0xFF0E417E), Color(0xFFFDE047), Color(0xFF93C5FD), false, "bordered", "sharp", "compact"),
     SayebanThemePreset("clay-neumorph", "کِلی نیومورف", "Clay Neumorph", Color(0xFFE2E8F0), Color(0xFFEBF0F6), Color(0xFFDCE4EE), Color(0xFF4F46E5), Color(0xFF7C3AED), true, "solid", "soft", "spacious"),
-    SayebanThemePreset("stealth-oled", "مخفی OLED", "Stealth OLED", Color(0xFF000000), Color(0xFF09090B), Color(0xFF141417), Color(0xFFE5E5E5), Color(0xFFA1A1AA), false, "flat", "balanced", "compact")
+    SayebanThemePreset("stealth-oled", "مخفی OLED", "Stealth OLED", Color(0xFF000000), Color(0xFF09090B), Color(0xFF141417), Color(0xFFE5E5E5), Color(0xFFA1A1AA), false, "flat", "balanced", "compact"),
+    SayebanThemePreset("crimson-ops", "عملیات زرشکی", "Crimson Ops", Color(0xFF100407), Color(0xFF1A080D), Color(0xFF220B10), Color(0xFFF43F5E), Color(0xFFFB7185), false, "bordered", "sharp", "compact"),
+    SayebanThemePreset("aurora-jade", "شفق یشمی", "Aurora Jade", Color(0xFF03110D), Color(0xFF072019), Color(0xFF0B2921), Color(0xFF34D399), Color(0xFF2DD4BF), false, "glass", "soft", "spacious"),
+    SayebanThemePreset("desert-mirage", "سراب کویر", "Desert Mirage", Color(0xFF120905), Color(0xFF1E1009), Color(0xFF2C170D), Color(0xFFF97316), Color(0xFFFBBF24), false, "solid", "balanced", "normal"),
+    SayebanThemePreset("arctic-frost", "یخچال قطبی", "Arctic Frost", Color(0xFFEEF6FF), Color(0xFFFFFFFF), Color(0xFFE0F2FE), Color(0xFF0284C7), Color(0xFF0EA5E9), true, "glass", "soft", "normal"),
+    SayebanThemePreset("vapor-sunset", "غروب ویپور", "Vapor Sunset", Color(0xFF13081F), Color(0xFF1F0E31), Color(0xFF2B1342), Color(0xFFFB7185), Color(0xFFC084FC), false, "glass", "balanced", "normal"),
+    SayebanThemePreset("graphite-pro", "گرافیت پرو", "Graphite Pro", Color(0xFF111317), Color(0xFF1A1D24), Color(0xFF222630), Color(0xFF60A5FA), Color(0xFF38BDF8), false, "solid", "balanced", "normal"),
+    SayebanThemePreset("forest-sage", "جنگل مریم‌گلی", "Forest Sage", Color(0xFFF2F7F3), Color(0xFFFBFDFB), Color(0xFFE1EDE3), Color(0xFF15803D), Color(0xFF0D9488), true, "flat", "soft", "spacious"),
+    SayebanThemePreset("cobalt-neon", "کبالت نئون", "Cobalt Neon", Color(0xFF03091A), Color(0xFF071638), Color(0xFF0D204F), Color(0xFF38BDF8), Color(0xFF22D3EE), false, "bordered", "sharp", "compact")
 )
 
 val ACCENT_SWATCHES = listOf(

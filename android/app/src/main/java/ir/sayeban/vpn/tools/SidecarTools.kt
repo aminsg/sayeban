@@ -167,6 +167,7 @@ object SidecarTools {
                 }
                 runningProcs.remove(id, proc)
             }.apply { isDaemon = true; start() }
+            Unit
         }
     }
 
@@ -212,6 +213,7 @@ object SidecarTools {
                     }
                     runningProcs.remove("tor", proc)
                 }.apply { isDaemon = true; start() }
+                Unit
             }
         } else {
             Result.failure(IllegalStateException("باینری Tor نصب نیست. می‌توانید Orbot را نصب و روی پورت 9050 استفاده کنید یا باینری Tor اندروید را ایمپورت کنید."))
@@ -231,6 +233,7 @@ object SidecarTools {
                     error(resp.trim().ifBlank { "Tor ControlPort rejected NEWNYM" })
                 }
             }
+            Unit
         }
     }
 
@@ -354,7 +357,7 @@ object SidecarTools {
                     .openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5_000
                     readTimeout = 6_000
-                    setRequestProperty("User-Agent", "Sayeban-Android/3.8.0")
+                    setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
                 }
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -441,6 +444,7 @@ object SidecarTools {
         runCatching {
             val (code, body) = armanRequest(dashboardPort, "POST", "/api/power", JSONObject().put("on", on), token)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
+            Unit
         }
     }
 
@@ -453,6 +457,7 @@ object SidecarTools {
             }
             val (code, body) = armanRequest(dashboardPort, "POST", "/api/location", JSONObject().put("country", country), token)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
+            Unit
         }
     }
 
@@ -460,6 +465,7 @@ object SidecarTools {
         runCatching {
             val (code, body) = armanRequest(dashboardPort, "DELETE", "/api/accounts/${Uri.encode(accountId)}", JSONObject(), token)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
+            Unit
         }
     }
 

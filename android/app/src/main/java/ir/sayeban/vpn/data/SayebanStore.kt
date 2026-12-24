@@ -3,6 +3,7 @@ package ir.sayeban.vpn.data
 import android.content.Context
 import ir.sayeban.vpn.model.EngineCore
 import ir.sayeban.vpn.model.NodeItem
+import ir.sayeban.vpn.model.OperatorProfile
 import ir.sayeban.vpn.model.ProtocolType
 import ir.sayeban.vpn.model.RoutingMode
 import ir.sayeban.vpn.model.SayebanSettings
@@ -132,6 +133,25 @@ class SayebanStore(private val context: Context) {
                 .thenBy { it.name.lowercase() }
         )
         save()
+    }
+
+    @Synchronized
+    fun trimTopNodes(keepCount: Int): Int {
+        val safeKeep = keepCount.coerceAtLeast(1)
+        val sorted = _nodes.value.sortedWith(
+            compareBy<NodeItem> { it.pingMs == null || it.pingMs <= 0 }
+                .thenBy { it.pingMs ?: Int.MAX_VALUE }
+                .thenBy { it.name.lowercase() }
+        )
+        if (sorted.size <= safeKeep) return 0
+        val kept = sorted.take(safeKeep)
+        val removed = sorted.size - kept.size
+        _nodes.value = kept
+        if (_settings.value.selectedNodeId != null && kept.none { it.id == _settings.value.selectedNodeId }) {
+            _settings.value = _settings.value.copy(selectedNodeId = kept.firstOrNull()?.id)
+        }
+        save()
+        return removed
     }
 
     @Synchronized
@@ -315,6 +335,26 @@ class SayebanStore(private val context: Context) {
         put("localProxyEnabled", s.localProxyEnabled)
         put("fragmentEnabled", s.fragmentEnabled)
         put("autoConnectOnBoot", s.autoConnectOnBoot)
+        put("autoFailoverEnabled", s.autoFailoverEnabled)
+        put("subAutoRefreshHours", s.subAutoRefreshHours)
+        put("dailyQuotaMb", s.dailyQuotaMb)
+        put("monthlyQuotaMb", s.monthlyQuotaMb)
+        put("quotaAutoDisconnect", s.quotaAutoDisconnect)
+        put("githubRepo", s.githubRepo)
+        put("usageProfile", s.usageProfile)
+        put("batteryAwareAutoPilot", s.batteryAwareAutoPilot)
+        put("operatorProfiles", JSONArray().apply {
+            s.operatorProfiles.forEach { p ->
+                put(JSONObject().apply {
+                    put("key", p.key)
+                    put("label", p.label)
+                    put("nodeId", p.nodeId)
+                    put("fragmentEnabled", p.fragmentEnabled)
+                    put("dnsServer", p.dnsServer)
+                    put("routingMode", p.routingMode.name)
+                })
+            }
+        })
         put("customDirectDomains", s.customDirectDomains)
         put("customProxyDomains", s.customProxyDomains)
         put("customBlockDomains", s.customBlockDomains)
@@ -327,6 +367,25 @@ class SayebanStore(private val context: Context) {
         val apps = buildSet {
             val arr = o.optJSONArray("splitTunnelApps") ?: JSONArray()
             for (i in 0 until arr.length()) add(arr.optString(i))
+        }
+        val profiles = buildList {
+            val arr = o.optJSONArray("operatorProfiles") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val po = arr.optJSONObject(i) ?: continue
+                val key = po.optString("key")
+                if (key.isBlank()) continue
+                add(
+                    OperatorProfile(
+                        key = key,
+                        label = po.optString("label", key),
+                        nodeId = po.optString("nodeId"),
+                        fragmentEnabled = po.optBoolean("fragmentEnabled", false),
+                        dnsServer = po.optString("dnsServer"),
+                        routingMode = runCatching { RoutingMode.valueOf(po.optString("routingMode")) }
+                            .getOrDefault(RoutingMode.BYPASS_LAN_AND_IR)
+                    )
+                )
+            }
         }
         val sd = o.optJSONObject("splitDns")
         val dark = o.optBoolean("darkTheme", true)
@@ -357,6 +416,15 @@ class SayebanStore(private val context: Context) {
             localProxyEnabled = o.optBoolean("localProxyEnabled", true),
             fragmentEnabled = o.optBoolean("fragmentEnabled", false),
             autoConnectOnBoot = o.optBoolean("autoConnectOnBoot", false),
+            autoFailoverEnabled = o.optBoolean("autoFailoverEnabled", true),
+            subAutoRefreshHours = o.optInt("subAutoRefreshHours", 0).coerceIn(0, 72),
+            dailyQuotaMb = o.optInt("dailyQuotaMb", 0).coerceAtLeast(0),
+            monthlyQuotaMb = o.optInt("monthlyQuotaMb", 0).coerceAtLeast(0),
+            quotaAutoDisconnect = o.optBoolean("quotaAutoDisconnect", false),
+            githubRepo = o.optString("githubRepo", "aminsg/sayeban").ifBlank { "aminsg/sayeban" },
+            usageProfile = o.optString("usageProfile", "balanced").ifBlank { "balanced" },
+            batteryAwareAutoPilot = o.optBoolean("batteryAwareAutoPilot", true),
+            operatorProfiles = profiles,
             customDirectDomains = o.optString("customDirectDomains", ""),
             customProxyDomains = o.optString("customProxyDomains", ""),
             customBlockDomains = o.optString("customBlockDomains", ""),

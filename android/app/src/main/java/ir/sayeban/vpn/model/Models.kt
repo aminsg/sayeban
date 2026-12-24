@@ -128,6 +128,15 @@ data class SubscriptionItem(
     val lastError: String = ""
 )
 
+data class OperatorProfile(
+    val key: String, // wifi, irancell, mci, rightel, shatel, mokhaberat
+    val label: String,
+    val nodeId: String = "",
+    val fragmentEnabled: Boolean = false,
+    val dnsServer: String = "",
+    val routingMode: RoutingMode = RoutingMode.BYPASS_LAN_AND_IR
+)
+
 data class SayebanSettings(
     val language: String = "fa",
     val darkTheme: Boolean = true,
@@ -150,6 +159,18 @@ data class SayebanSettings(
     val localProxyEnabled: Boolean = true,
     val fragmentEnabled: Boolean = false,
     val autoConnectOnBoot: Boolean = false,
+    // Reliability, automation & quotas (v3.9.0)
+    val autoFailoverEnabled: Boolean = true,
+    val subAutoRefreshHours: Int = 0, // 0=Off, 6, 12, 24
+    val dailyQuotaMb: Int = 0,        // 0=Unlimited
+    val monthlyQuotaMb: Int = 0,      // 0=Unlimited
+    val quotaAutoDisconnect: Boolean = false,
+    val githubRepo: String = "aminsg/sayeban",
+    val operatorProfiles: List<OperatorProfile> = emptyList(),
+    // ACE v2 Usage Profile & Battery-Aware AutoPilot (v3.10.0)
+    val usageProfile: String = "balanced",
+    val batteryAwareAutoPilot: Boolean = true,
+    // Custom rules & split tunneling
     val customDirectDomains: String = "",
     val customProxyDomains: String = "",
     val customBlockDomains: String = "",

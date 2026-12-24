@@ -9,13 +9,57 @@ const { redactSecrets } = require('../security/secret-vault');
  * Handles duplicate prevention, bounded log buffering, crash detection,
  * controlled restart backoff, timeouts, and graceful shutdown.
  */
+function computeBackoffMs(attempt, baseMs = 800, maxMs = 15000, jitterRatio = 0.2) {
+  const safeAttempt = Math.max(1, Number(attempt) || 1);
+  const exp = Math.min(maxMs, baseMs * (2 ** (safeAttempt - 1)));
+  const jitter = exp * jitterRatio * (Math.random() * 2 - 1);
+  return Math.max(100, Math.round(exp + jitter));
+}
+
 class ProcessSupervisor extends EventEmitter {
-  constructor({ maxLogsPerProc = 200, maxRestartAttempts = 3 } = {}) {
+  constructor({ maxLogsPerProc = 200, maxRestartAttempts = 3, crashWindowMs = 60000 } = {}) {
     super();
     this.maxLogsPerProc = maxLogsPerProc;
     this.maxRestartAttempts = maxRestartAttempts;
+    this.crashWindowMs = crashWindowMs;
     this.procs = new Map();
+    this.healthChecks = new Map();
     this.shuttingDown = false;
+  }
+
+  registerHealthCheck(id, checkFn) {
+    if (typeof checkFn === 'function') this.healthChecks.set(id, checkFn);
+    else this.healthChecks.delete(id);
+  }
+
+  async checkHealth(id) {
+    const rec = this.procs.get(id);
+    if (!rec) return { id, status: 'missing', healthy: false, reason: 'not_registered' };
+    const pidAlive = Boolean(rec.child && rec.child.exitCode === null);
+    const fn = this.healthChecks.get(id);
+    if (!fn) {
+      rec.healthStatus = pidAlive ? 'unknown' : 'unhealthy';
+      rec.lastHealthCheckAt = Date.now();
+      return { id, status: rec.healthStatus, healthy: pidAlive, pidAlive, source: 'pid_only' };
+    }
+    try {
+      const res = await fn(rec);
+      const healthy = typeof res === 'boolean' ? res : Boolean(res && res.ok);
+      rec.healthStatus = healthy ? 'healthy' : 'unhealthy';
+      rec.lastHealthCheckAt = Date.now();
+      return {
+        id,
+        status: rec.healthStatus,
+        healthy,
+        pidAlive,
+        source: 'probe',
+        detail: typeof res === 'object' && res ? (res.detail || null) : null,
+      };
+    } catch (err) {
+      rec.healthStatus = 'unhealthy';
+      rec.lastHealthCheckAt = Date.now();
+      return { id, status: 'unhealthy', healthy: false, pidAlive, source: 'probe', detail: err.message };
+    }
   }
 
   get(id) {
@@ -28,11 +72,27 @@ class ProcessSupervisor extends EventEmitter {
       pid: rec.child ? rec.child.pid : (rec.lastPid || null),
       status: rec.status,
       startedAt: rec.startedAt,
+      uptimeMs: rec.status === 'running' ? Math.max(0, Date.now() - (rec.startedAt || Date.now())) : 0,
       exitCode: rec.exitCode,
       exitSignal: rec.exitSignal || null,
       restarts: rec.restarts,
+      crashCount: Array.isArray(rec.crashTimestamps) ? rec.crashTimestamps.length : 0,
+      circuitOpen: Boolean(rec.circuitOpen),
+      healthStatus: rec.healthStatus || 'unknown',
+      lastHealthCheckAt: rec.lastHealthCheckAt || null,
       lastError: rec.lastError,
       logs: rec.logs.slice(-40),
+    };
+  }
+
+  getStats() {
+    const list = this.list();
+    return {
+      total: list.length,
+      running: list.filter((p) => p.status === 'running').length,
+      crashed: list.filter((p) => p.status === 'crashed').length,
+      circuitOpenCount: list.filter((p) => p.circuitOpen).length,
+      unhealthyCount: list.filter((p) => p.healthStatus === 'unhealthy').length,
     };
   }
 
@@ -85,6 +145,10 @@ class ProcessSupervisor extends EventEmitter {
       exitCode: null,
       exitSignal: null,
       restarts: 0,
+      crashTimestamps: [],
+      circuitOpen: false,
+      healthStatus: 'unknown',
+      lastHealthCheckAt: null,
       lastError: null,
       logs: [],
       stopping: false,
@@ -96,6 +160,9 @@ class ProcessSupervisor extends EventEmitter {
       onError: typeof opts.onError === 'function' ? opts.onError : null,
       stopTimeoutMs: Number.isFinite(opts.stopTimeoutMs) ? opts.stopTimeoutMs : 2200,
     };
+    if (typeof opts.healthCheck === 'function') {
+      this.registerHealthCheck(id, opts.healthCheck);
+    }
     this.procs.set(id, rec);
 
     const launch = () => new Promise((resolve, reject) => {
@@ -160,19 +227,27 @@ class ProcessSupervisor extends EventEmitter {
           return;
         }
         rec.status = code === 0 ? 'stopped' : 'crashed';
-        if (code !== 0 && !rec.lastError) {
-          rec.lastError = `Process exited with code ${code}`;
+        const now = Date.now();
+        if (code !== 0) {
+          rec.crashTimestamps = [...rec.crashTimestamps.filter((ts) => now - ts <= this.crashWindowMs), now];
+          if (!rec.lastError) {
+            rec.lastError = `Process exited with code ${code}`;
+          }
+          if (rec.crashTimestamps.length >= this.maxRestartAttempts) {
+            rec.circuitOpen = true;
+            this.emit('circuit_open', { id: rec.id, crashCount: rec.crashTimestamps.length, timestamp: now });
+          }
         }
-        this.emit('crash', { id: rec.id, engineId: rec.engineId, code, signal: signal || null, lastError: rec.lastError, timestamp: Date.now() });
+        this.emit('crash', { id: rec.id, engineId: rec.engineId, code, signal: signal || null, lastError: rec.lastError, circuitOpen: rec.circuitOpen, timestamp: now });
         this.emit('state', this.get(id));
         if (rec.onExit) {
           try { rec.onExit(code, signal, rec); } catch {}
         }
-        if (rec.autoRestart && rec.restarts < this.maxRestartAttempts && !this.shuttingDown) {
+        if (rec.autoRestart && !rec.circuitOpen && rec.restarts < this.maxRestartAttempts && !this.shuttingDown) {
           rec.restarts += 1;
-          const backoff = Math.min(8000, 800 * (2 ** (rec.restarts - 1)));
+          const backoff = computeBackoffMs(rec.restarts);
           setTimeout(() => {
-            if (!rec.stopping && !this.shuttingDown) {
+            if (!rec.stopping && !this.shuttingDown && !rec.circuitOpen) {
               launch().catch(() => {});
             }
           }, backoff);
@@ -287,4 +362,4 @@ class ProcessSupervisor extends EventEmitter {
   }
 }
 
-module.exports = { ProcessSupervisor };
+module.exports = { ProcessSupervisor, computeBackoffMs };

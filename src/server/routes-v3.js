@@ -12,6 +12,7 @@ const {
 const { analyzeWithNetworkDoctor } = require('../intelligence/network-doctor');
 const { runPrivacySecurityAudit } = require('../security/privacy-audit');
 const path = require('path');
+const net = require('net');
 const { randomId } = require('../store');
 const { buildConfig, normalizeDomain } = require('../config');
 const { buildXrayConfig } = require('../xray-config');
@@ -43,6 +44,14 @@ const {
   openSayebanPack,
 } = require('../v33-suite');
 const { analyzeConfigCompatibility, annotateNodeCoreMeta } = require('../intelligence/core-compatibility');
+const { USAGE_PROFILES } = require('../intelligence/learning-engine');
+const { evaluatePredictiveFailover } = require('../intelligence/ace-engine');
+const {
+  computeNodeQualityScore,
+  buildSmartServerGroups,
+  diffSubscriptionNodes,
+  buildPrivacyAuditSummary,
+} = require('../intelligence/quality-intelligence');
 const {
   SLIPNET_PROTOCOLS,
   scanDnsResolvers,
@@ -101,6 +110,38 @@ const {
   upsertLocalSocksNode,
   ConfiglessVpnManager,
 } = require('../configless-vpns');
+const {
+  CLOUDFLARE_TLS_PORTS,
+  THEME_ACCENTS,
+  generateSayebanCloudPanelBundle,
+  verifyCloudflareCredentials,
+  deployWorkerToCloudflare,
+} = require('../sayeban-cloud-panel');
+
+function probeSocks5Port(port, hostAddr = '127.0.0.1', timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const sock = net.connect({ host: hostAddr, port: Number(port) });
+    let done = false;
+    let socks5Ready = false;
+    const finish = (ok, err = '') => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch {}
+      resolve({ ok, socks5Ready, latencyMs: Date.now() - t0, error: err || undefined });
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => {
+      try { sock.write(Buffer.from([0x05, 0x01, 0x00])); } catch { finish(true); }
+    });
+    sock.once('data', (chunk) => {
+      socks5Ready = Boolean(chunk && chunk.length >= 2 && chunk[0] === 0x05);
+      finish(true);
+    });
+    sock.once('timeout', () => finish(false, 'timeout'));
+    sock.once('error', (e) => finish(false, e.message || 'unreachable'));
+  });
+}
 
 /**
  * Modular HTTP route handler for Sayeban 3.0 features & Settings Reset.
@@ -1516,8 +1557,17 @@ function createV3Router({
       const target = rest[1] || '';
       const action = rest[2] || '';
       if (target === 'status' && method === 'GET') {
-        const status = await localConfigless.getStatus((store.get() && store.get().settings) || {});
-        return sendJson(res, 200, status);
+        const st = store.get() || {};
+        const status = await localConfigless.getStatus(st.settings || {});
+        const mainMixedPort = Number((engine && engine.mixedPort) || ((st.settings || {}).mixedPort) || 10808);
+        const ffPort = Number((status.firefoxVpn && status.firefoxVpn.settings && status.firefoxVpn.settings.proxyPort) || 10810);
+        const portConflict = ffPort === mainMixedPort;
+        return sendJson(res, 200, {
+          ...status,
+          mainMixedPort,
+          portConflict,
+          isolatedProxyUrl: `socks5://127.0.0.1:${ffPort}`,
+        });
       }
       if (target === 'aether' && method === 'POST') {
         try {
@@ -1648,9 +1698,35 @@ function createV3Router({
             const out = await pingFirefoxLocationsOnCore(cfg.dashboardPort || 10820, body.codes || [], { ...ffOpts, fresh: body.fresh !== false });
             return sendJson(res, out.ok ? 200 : (out.coreOffline ? 409 : (out.status || 400)), out);
           }
+          if (action === 'test-isolated') {
+            const cfg = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const mainMixedPort = Number((engine && engine.mixedPort) || ((store.get().settings || {}).mixedPort) || 10808);
+            const port = Number(body.port || cfg.proxyPort || 10810);
+            const probe = await probeSocks5Port(port, '127.0.0.1', 3000);
+            return sendJson(res, 200, {
+              ...probe,
+              host: '127.0.0.1',
+              port,
+              proxyUrl: `socks5://127.0.0.1:${port}`,
+              mainMixedPort,
+              portConflict: port === mainMixedPort,
+            });
+          }
           if (action === 'connect') {
-            const cur = ((store.get().settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
-            const merged = normalizeFirefoxVpnSettings({ preferredLocation: body.location || body.preferredLocation || cur.preferredLocation || 'auto' }, cur);
+            const st = store.get() || {};
+            const mainMixedPort = Number((engine && engine.mixedPort) || ((st.settings || {}).mixedPort) || 10808);
+            const cur = ((st.settings || {}).firefoxVpn) || DEFAULT_FIREFOX_VPN_SETTINGS;
+            const isolated = body.isolated !== false;
+            let targetProxyPort = Number(body.proxyPort || cur.proxyPort || 10810);
+            let portBumped = false;
+            if (isolated && targetProxyPort === mainMixedPort) {
+              targetProxyPort = targetProxyPort + 9 <= 65535 ? targetProxyPort + 9 : 10819;
+              portBumped = true;
+            }
+            const merged = normalizeFirefoxVpnSettings({
+              preferredLocation: body.location || body.preferredLocation || cur.preferredLocation || 'auto',
+              proxyPort: targetProxyPort,
+            }, cur);
             store.update((s) => { s.settings.firefoxVpn = merged; });
             store.save();
             syncFirefoxCoreConfig(merged, ffOpts);
@@ -1671,15 +1747,24 @@ function createV3Router({
               : (merged.preferredLocation && merged.preferredLocation !== 'auto'
                 ? ` · ${locObj ? locObj.nameEn : merged.preferredLocation.toUpperCase()}`
                 : ' · Auto');
-            const node = upsertLocalSocksNode(store, {
-              id: 'configless-firefox-vpn',
-              name: `Firefox VPN${locLabel}`,
-              port: merged.proxyPort,
-              tag: 'firefox-vpn',
-            });
+            let node = null;
+            if (body.addNode === true || body.isolated !== true) {
+              node = upsertLocalSocksNode(store, {
+                id: 'configless-firefox-vpn',
+                name: `Firefox VPN${locLabel}`,
+                port: merged.proxyPort,
+                tag: 'firefox-vpn',
+              });
+            }
             broadcastState();
             return sendJson(res, 200, {
               ok: true,
+              isolated,
+              portBumped,
+              proxyPort: merged.proxyPort,
+              mainMixedPort,
+              portConflict: merged.proxyPort === mainMixedPort,
+              isolatedProxyUrl: `socks5://127.0.0.1:${merged.proxyPort}`,
               location: merged.preferredLocation,
               coreSynced: coreSynced.synced,
               started,
@@ -1814,8 +1899,169 @@ function createV3Router({
       }
     }
 
+    // ---------- v3.10 ACE Intelligence v2, Quality Score, Smart Groups, Subscription Diff & Privacy Audit ----------
+    if (sub === 'usage-profiles' && method === 'GET') {
+      const current = (ace && ace.usageProfile) || ((store.get().settings || {}).aceUsageProfile) || 'balanced';
+      return sendJson(res, 200, { ok: true, current, profiles: Object.values(USAGE_PROFILES) });
+    }
+    if (sub === 'ace-profile' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const profileId = String(body.profile || 'balanced').trim().toLowerCase();
+      if (!USAGE_PROFILES[profileId]) return httpError(res, 400, 'پروفایل استفاده نامعتبر است.');
+      const next = ace && typeof ace.setUsageProfile === 'function' ? ace.setUsageProfile(profileId) : profileId;
+      store.update((s) => {
+        if (!s.settings) s.settings = {};
+        s.settings.aceUsageProfile = next;
+        if (typeof body.allowHierarchicalPriors === 'boolean') {
+          s.settings.aceAllowHierarchicalPriors = body.allowHierarchicalPriors;
+        }
+      });
+      store.save();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, profile: next, meta: USAGE_PROFILES[next] });
+    }
+    if (sub === 'predict-failover' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const samples = Array.isArray(body.samples) ? body.samples : [];
+      const report = ace && typeof ace.predictFailover === 'function'
+        ? ace.predictFailover(samples)
+        : evaluatePredictiveFailover(samples);
+      return sendJson(res, 200, { ok: true, ...report });
+    }
+    if (sub === 'smart-groups' && method === 'GET') {
+      const st = store.get();
+      const groups = buildSmartServerGroups(st.nodes || [], bodyOrEmpty(st.telemetryById));
+      const scores = {};
+      for (const n of (st.nodes || [])) {
+        if (n && n.id) scores[n.id] = computeNodeQualityScore(n, (st.telemetryById && st.telemetryById[n.id]) || {});
+      }
+      return sendJson(res, 200, { ok: true, groups, scores });
+    }
+    if (sub === 'subscription-diff' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const diff = diffSubscriptionNodes(body.prevNodes || [], body.nextNodes || []);
+      return sendJson(res, 200, { ok: true, ...diff });
+    }
+    if (sub === 'privacy-audit' && method === 'GET') {
+      const st = store.get();
+      const learningStats = (st.settings && st.settings.aceLearningStats) || {};
+      const counts = {
+        fingerprints: Object.keys(learningStats).filter((k) => !/^(isp|asn|type):/.test(k) && k !== 'global').length,
+        learningContexts: Object.keys(learningStats).length,
+        blackBoxEvents: blackBox && Array.isArray(blackBox.events) ? blackBox.events.length : 0,
+        trafficFlows: engine && Array.isArray(engine.history) ? engine.history.length : 0,
+        syncProfiles: 0,
+      };
+      return sendJson(res, 200, { ok: true, ...buildPrivacyAuditSummary(st.settings || {}, counts) });
+    }
+
+    // ---------- v4.0 Sayeban Cloud Panel (1-Click Cloudflare Worker Serverless Suite) ----------
+    if (resource === 'v3' && rest[0] === 'cloud-panel') {
+      const action = rest[1] || '';
+      if (action === 'meta' && method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          brand: 'Sayeban Cloud Panel',
+          ports: CLOUDFLARE_TLS_PORTS,
+          themes: Object.keys(THEME_ACCENTS),
+        });
+      }
+      if (action === 'generate' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const bundle = generateSayebanCloudPanelBundle(body || {});
+          let importedNodes = [];
+          if (body && body.importNode) {
+            store.update((s) => {
+              if (!Array.isArray(s.nodes)) s.nodes = [];
+              if (bundle.node) {
+                s.nodes.unshift(bundle.node);
+                importedNodes.push(bundle.node.id);
+              }
+              if (bundle.trojanNode) {
+                s.nodes.unshift(bundle.trojanNode);
+                importedNodes.push(bundle.trojanNode.id);
+              }
+            });
+            store.save();
+            broadcastState();
+          }
+          return sendJson(res, 200, { ok: true, ...bundle, importedNodes, state: body && body.importNode ? publicState() : undefined });
+        } catch (err) {
+          return httpError(res, 400, err.message || 'تولید پنل ابری سایه‌بان ناموفق بود.');
+        }
+      }
+      if (action === 'verify' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const out = await verifyCloudflareCredentials({
+            accountId: body.accountId,
+            apiToken: body.apiToken,
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return httpError(res, 400, err.message || 'تایید دسترسی کلودفلیر ناموفق بود.');
+        }
+      }
+      if (action === 'deploy' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const out = await deployWorkerToCloudflare({
+            accountId: body.accountId,
+            apiToken: body.apiToken,
+            workerName: body.workerName || 'sayeban-cloud-edge',
+            enableKv: body.enableKv !== false,
+            enableWorkersDev: body.enableWorkersDev !== false,
+            bundleOpts: {
+              workerHost: body.workerHost || '',
+              uuid: body.uuid || '',
+              trojanPassword: body.trojanPassword || '',
+              adminToken: body.adminToken || '',
+              panelPath: body.panelPath || '',
+              wsPath: body.wsPath || '',
+              trojanPath: body.trojanPath || '',
+              subPath: body.subPath || '',
+              cleanIps: body.cleanIps || (body.cleanIp ? [body.cleanIp] : []),
+              proxyIp: body.proxyIp || body.relayHost || '',
+              themeId: body.themeId || 'midnight-teal',
+              enableVless: body.enableVless !== false,
+              enableTrojan: body.enableTrojan !== false,
+              enableCoverPage: body.enableCoverPage !== false,
+              defaultLang: body.defaultLang || 'fa',
+              ports: Array.isArray(body.ports) ? body.ports : [443],
+              fragmentHint: body.fragmentHint !== false,
+              panelTitle: body.panelTitle || 'Sayeban Cloud Panel',
+            },
+          });
+          let importedNodes = [];
+          if (body && body.importNode !== false) {
+            store.update((s) => {
+              if (!Array.isArray(s.nodes)) s.nodes = [];
+              if (out.node) {
+                s.nodes.unshift(out.node);
+                importedNodes.push(out.node.id);
+              }
+              if (out.trojanNode) {
+                s.nodes.unshift(out.trojanNode);
+                importedNodes.push(out.trojanNode.id);
+              }
+            });
+            store.save();
+            broadcastState();
+          }
+          return sendJson(res, 200, { ...out, importedNodes, state: publicState() });
+        } catch (err) {
+          return httpError(res, 400, err.message || 'استقرار روی کلودفلیر ناموفق بود.');
+        }
+      }
+    }
+
     return httpError(res, 404, 'مسیر v3 یافت نشد.');
   };
+}
+
+function bodyOrEmpty(obj) {
+  return obj && typeof obj === 'object' ? obj : {};
 }
 
 module.exports = { createV3Router };

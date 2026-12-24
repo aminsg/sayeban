@@ -265,6 +265,14 @@
     { id: 'blueprint-cad', labelFa: 'بلوپرینت معماری', labelEn: 'Blueprint CAD', bg: '#0c3b73', side: '#092c56', card: '#0e417e', accent: '#fde047', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'minimal', radius: 'sharp', tagFa: 'نقشه فنی خط‌چین', tagEn: 'Drafting Sheet' },
     { id: 'clay-neumorph', labelFa: 'کِلی نیومورف', labelEn: 'Clay Neumorph', bg: '#e2e8f0', side: '#dfe6ef', card: '#e6ecf3', accent: '#4f46e5', light: true, surface: 'solid', density: 'spacious', bgFx: 'none', sidebar: 'floating', radius: 'soft', tagFa: 'برجسته سه‌بعدی نرم', tagEn: 'Soft 3D Pillowed' },
     { id: 'stealth-oled', labelFa: 'مخفی OLED', labelEn: 'Stealth OLED', bg: '#000000', side: '#000000', card: '#0f0f0f', accent: '#e5e5e5', light: false, surface: 'flat', density: 'compact', bgFx: 'none', sidebar: 'minimal', radius: 'balanced', tagFa: 'سیاه مطلق کم‌مصرف', tagEn: 'Pure Pitch Black' },
+    { id: 'crimson-ops', labelFa: 'عملیات زرشکی', labelEn: 'Crimson Ops', bg: '#100407', side: '#14060a', card: '#220b10', accent: '#f43f5e', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'dock', radius: 'sharp', tagFa: 'تاکتیکی قرمز تیره', tagEn: 'Tactical Crimson' },
+    { id: 'aurora-jade', labelFa: 'شفق یشمی', labelEn: 'Aurora Jade', bg: '#03110d', side: '#051812', card: '#0b2921', accent: '#34d399', light: false, surface: 'glass', density: 'spacious', bgFx: 'aurora', sidebar: 'floating', radius: 'soft', tagFa: 'سبز یشمی درخشان', tagEn: 'Lush Emerald Glow' },
+    { id: 'desert-mirage', labelFa: 'سراب کویر', labelEn: 'Desert Mirage', bg: '#120905', side: '#180c07', card: '#2c170d', accent: '#f97316', light: false, surface: 'solid', density: 'normal', bgFx: 'subtle', sidebar: 'dock', radius: 'balanced', tagFa: 'مسی و کهربایی گرم', tagEn: 'Warm Terracotta' },
+    { id: 'arctic-frost', labelFa: 'یخچال قطبی', labelEn: 'Arctic Frost', bg: '#eef6ff', side: '#f8fbff', card: '#ffffff', accent: '#0284c7', light: true, surface: 'glass', density: 'normal', bgFx: 'subtle', sidebar: 'floating', radius: 'soft', tagFa: 'روشن یخی شفاف', tagEn: 'Crisp Ice Light' },
+    { id: 'vapor-sunset', labelFa: 'غروب ویپور', labelEn: 'Vapor Sunset', bg: '#13081f', side: '#190b28', card: '#2b1342', accent: '#fb7185', light: false, surface: 'glass', density: 'normal', bgFx: 'aurora', sidebar: 'floating', radius: 'balanced', tagFa: 'بنفش و مرجانی', tagEn: 'Plum & Coral Dusk' },
+    { id: 'graphite-pro', labelFa: 'گرافیت پرو', labelEn: 'Graphite Pro', bg: '#111317', side: '#15181e', card: '#1f232c', accent: '#60a5fa', light: false, surface: 'solid', density: 'normal', bgFx: 'none', sidebar: 'dock', radius: 'balanced', tagFa: 'استودیویی مات', tagEn: 'Matte Studio Slate' },
+    { id: 'forest-sage', labelFa: 'جنگل مریم‌گلی', labelEn: 'Forest Sage', bg: '#f2f7f3', side: '#e7f0e8', card: '#fbfdfb', accent: '#15803d', light: true, surface: 'flat', density: 'spacious', bgFx: 'none', sidebar: 'dock', radius: 'soft', tagFa: 'روشن گیاهی آرام', tagEn: 'Botanical Light' },
+    { id: 'cobalt-neon', labelFa: 'کبالت نئون', labelEn: 'Cobalt Neon', bg: '#03091a', side: '#05102b', card: '#0d204f', accent: '#38bdf8', light: false, surface: 'bordered', density: 'compact', bgFx: 'grid', sidebar: 'floating', radius: 'sharp', tagFa: 'آبی الکتریک پرانرژی', tagEn: 'Electric Cobalt' },
   ];
 
   function themeLabel(pr) {
@@ -4891,56 +4899,54 @@
             </div>
           ` : ''}
           <div id="ext-worker-section" style="padding-top:12px;border-top:1px solid var(--border-soft)">
-            <div class="ext-subtab-header">
-              <strong style="display:block;font-size:13px">${esc(t(cloudProv === 'deno' ? 'ext.workerTitleDeno' : cloudProv === 'huggingface' ? 'ext.workerTitleHf' : 'ext.workerTitle'))}</strong>
-              ${cloudProv === 'cloudflare' ? `<span class="ext-obf-badge">${esc(lang === 'en' ? 'Obfuscated · 0-RTT ?ed=2048 · Fallback Relay' : 'مبهم‌سازی‌شده · 0-RTT ?ed=2048 · رله کمکی')}</span>` : ''}
-            </div>
-            <p class="caption" style="margin:0 0 10px">${esc(t(cloudProv === 'deno' ? 'ext.workerSubDeno' : cloudProv === 'huggingface' ? 'ext.workerSubHf' : 'ext.workerSub'))}</p>
-            <div class="ed-grid">
-              <label class="field">
-                <span>${esc(t('ext.cloudProvider'))}</span>
-                <select class="input" id="worker-provider">
-                  <option value="cloudflare" ${cloudProv === 'cloudflare' ? 'selected' : ''}>${esc(t('ext.cloudProviderCf'))}</option>
-                  <option value="deno" ${cloudProv === 'deno' ? 'selected' : ''}>${esc(t('ext.cloudProviderDeno'))}</option>
-                  <option value="huggingface" ${cloudProv === 'huggingface' ? 'selected' : ''}>${esc(t('ext.cloudProviderHf'))}</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>${esc(t(cloudProv === 'deno' ? 'ext.workerHostDeno' : cloudProv === 'huggingface' ? 'ext.workerHostHf' : 'ext.workerHost'))}</span>
-                <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'edge.yourdomain.com'}" value="${esc((wb && wb.workerHost) || '')}">
-              </label>
-              <label class="field ${cloudProv === 'cloudflare' ? '' : 'ed-span2'}">
-                <span>${esc(t('ext.workerCleanIp'))}</span>
-                <input class="input ltr" id="worker-clean-in" placeholder="104.16.132.229" value="${esc((wb && wb.cleanIp) || '')}">
-              </label>
-              ${cloudProv === 'cloudflare' ? `
-              <label class="field">
-                <span>${esc(lang === 'en' ? 'Fallback Relay / ProxyIP (optional)' : 'رله کمکی / ProxyIP (اختیاری)')}</span>
-                <input class="input ltr" id="worker-relay-in" placeholder="cdn.xn--b6gac.eu.org" value="${esc((wb && wb.relayHost) || '')}">
-              </label>` : ''}
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-              <button type="button" class="btn primary small" id="worker-gen-btn">${ICONS.plus} ${esc(t('ext.workerGenBtn'))}</button>
-              ${wb && wb.workerScript ? `<button type="button" class="btn ghost small" id="worker-copy-js">${ICONS.copy} ${esc(t('ext.workerCopyScript'))}</button>` : ''}
-              ${wb && wb.shareLink ? `<button type="button" class="btn ghost small" id="worker-copy-link">${ICONS.copy} VLESS Link</button>` : ''}
-            </div>
-            ${(() => {
-              const stepKey = cloudProv === 'deno' ? 'ext.denoGuideSteps' : cloudProv === 'huggingface' ? 'ext.hfGuideSteps' : 'ext.cfGuideSteps';
-              const guideTitleKey = cloudProv === 'deno' ? 'ext.denoGuideTitle' : cloudProv === 'huggingface' ? 'ext.hfGuideTitle' : 'ext.cfGuideTitle';
-              const stepsList = (wb && wb.provider === cloudProv && (lang === 'en' ? wb.stepsEn : wb.stepsFa)) || t(stepKey);
-              if (!Array.isArray(stepsList) || !stepsList.length) return '';
-              return `
-                <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border-soft);border-radius:10px;background:var(--card-inner-bg)">
-                  <strong style="display:block;font-size:12px;margin-bottom:6px;color:var(--teal)">${esc(t(guideTitleKey))}</strong>
-                  <div style="display:flex;flex-direction:column;gap:4px">
-                    ${stepsList.map((line) => `<div class="caption" style="margin:0">${esc(line)}</div>`).join('')}
-                  </div>
+            ${(cloudProv === 'cloudflare' && window.SayebanCloudUI)
+              ? window.SayebanCloudUI.renderCloudflarePanelHtml(wb && wb.brand === 'Sayeban Cloud Panel' ? wb : null, state.scpForm || {})
+              : `
+                <div class="ext-subtab-header">
+                  <strong style="display:block;font-size:13px">${esc(t(cloudProv === 'deno' ? 'ext.workerTitleDeno' : cloudProv === 'huggingface' ? 'ext.workerTitleHf' : 'ext.workerTitle'))}</strong>
                 </div>
-              `;
-            })()}
-            ${wb && wb.workerScript ? `
-              <textarea class="input ltr" id="worker-js-out" rows="5" readonly style="margin-top:8px;font-size:11px">${esc(wb.workerScript)}</textarea>
-            ` : ''}
+                <p class="caption" style="margin:0 0 10px">${esc(t(cloudProv === 'deno' ? 'ext.workerSubDeno' : cloudProv === 'huggingface' ? 'ext.workerSubHf' : 'ext.workerSub'))}</p>
+                <div class="ed-grid">
+                  <label class="field">
+                    <span>${esc(t('ext.cloudProvider'))}</span>
+                    <select class="input" id="worker-provider">
+                      <option value="cloudflare" ${cloudProv === 'cloudflare' ? 'selected' : ''}>${esc(t('cloudPanel.providerCf') !== 'cloudPanel.providerCf' ? t('cloudPanel.providerCf') : 'Sayeban Cloud Panel (Cloudflare)')}</option>
+                      <option value="deno" ${cloudProv === 'deno' ? 'selected' : ''}>${esc(t('ext.cloudProviderDeno'))}</option>
+                      <option value="huggingface" ${cloudProv === 'huggingface' ? 'selected' : ''}>${esc(t('ext.cloudProviderHf'))}</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>${esc(t(cloudProv === 'deno' ? 'ext.workerHostDeno' : cloudProv === 'huggingface' ? 'ext.workerHostHf' : 'ext.workerHost'))}</span>
+                    <input class="input ltr" id="worker-host-in" placeholder="${cloudProv === 'deno' ? 'my-sayeban.deno.dev' : cloudProv === 'huggingface' ? 'user-sayeban.hf.space' : 'edge.yourdomain.com'}" value="${esc((wb && wb.workerHost) || '')}">
+                  </label>
+                  <label class="field ed-span2">
+                    <span>${esc(t('ext.workerCleanIp'))}</span>
+                    <input class="input ltr" id="worker-clean-in" placeholder="104.16.132.229" value="${esc((wb && wb.cleanIp) || '')}">
+                  </label>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+                  <button type="button" class="btn primary small" id="worker-gen-btn">${ICONS.plus} ${esc(t('ext.workerGenBtn'))}</button>
+                  ${wb && wb.workerScript ? `<button type="button" class="btn ghost small" id="worker-copy-js">${ICONS.copy} ${esc(t('ext.workerCopyScript'))}</button>` : ''}
+                  ${wb && wb.shareLink ? `<button type="button" class="btn ghost small" id="worker-copy-link">${ICONS.copy} VLESS Link</button>` : ''}
+                </div>
+                ${(() => {
+                  const stepKey = cloudProv === 'deno' ? 'ext.denoGuideSteps' : cloudProv === 'huggingface' ? 'ext.hfGuideSteps' : 'ext.cfGuideSteps';
+                  const guideTitleKey = cloudProv === 'deno' ? 'ext.denoGuideTitle' : cloudProv === 'huggingface' ? 'ext.hfGuideTitle' : 'ext.cfGuideTitle';
+                  const stepsList = (wb && wb.provider === cloudProv && (lang === 'en' ? wb.stepsEn : wb.stepsFa)) || t(stepKey);
+                  if (!Array.isArray(stepsList) || !stepsList.length) return '';
+                  return `
+                    <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border-soft);border-radius:10px;background:var(--card-inner-bg)">
+                      <strong style="display:block;font-size:12px;margin-bottom:6px;color:var(--teal)">${esc(t(guideTitleKey))}</strong>
+                      <div style="display:flex;flex-direction:column;gap:4px">
+                        ${stepsList.map((line) => `<div class="caption" style="margin:0">${esc(line)}</div>`).join('')}
+                      </div>
+                    </div>
+                  `;
+                })()}
+                ${wb && wb.workerScript ? `
+                  <textarea class="input ltr" id="worker-js-out" rows="5" readonly style="margin-top:8px;font-size:11px">${esc(wb.workerScript)}</textarea>
+                ` : ''}
+              `}
           </div>
         </section>
 
@@ -5837,31 +5843,61 @@
         renderExtensions();
       } catch (err) { toast(err.message, 'err'); }
     });
-    $('#worker-provider', root)?.addEventListener('change', (e) => {
-      state.cloudProvider = e.target.value;
-      renderExtensions();
-    });
-    $('#worker-gen-btn', root)?.addEventListener('click', async () => {
-      const provider = $('#worker-provider', root)?.value || state.cloudProvider || 'cloudflare';
-      const workerHost = ($('#worker-host-in', root)?.value || '').trim();
-      const cleanIp = ($('#worker-clean-in', root)?.value || '').trim();
-      const relayHost = ($('#worker-relay-in', root)?.value || '').trim();
-      try {
-        const res = await api('POST', '/api/free/worker-bundle', {
-          provider,
-          workerHost,
-          cleanIp,
-          relayHost,
-          importNode: Boolean(workerHost),
-        });
-        state.workerBundle = res;
-        state.cloudProvider = provider;
-        toast(res.importedNode ? t('common.success') : t('ext.workerCopyScript'), 'ok');
+    if (cloudProv === 'cloudflare' && window.SayebanCloudUI && $('#ext-worker-section', root)) {
+      window.SayebanCloudUI.bindEvents($('#ext-worker-section', root), {
+        api,
+        toast,
+        onProviderChange: (prov) => {
+          state.cloudProvider = prov;
+          renderExtensions();
+        },
+        onBundle: (res, form) => {
+          state.workerBundle = res;
+          state.scpForm = {
+            workerName: form.workerName,
+            workerHost: form.workerHost,
+            themeId: form.themeId,
+            cleanIps: (form.cleanIps || []).join(', '),
+            proxyIp: form.proxyIp,
+            ports: form.ports,
+            enableVless: form.enableVless,
+            enableTrojan: form.enableTrojan,
+            enableCoverPage: form.enableCoverPage,
+            fragmentHint: form.fragmentHint,
+            enableKv: form.enableKv,
+            importNode: form.importNode,
+          };
+          if (res.state) state.S = res.state;
+          renderExtensions();
+        },
+      });
+    } else {
+      $('#worker-provider', root)?.addEventListener('change', (e) => {
+        state.cloudProvider = e.target.value;
         renderExtensions();
-      } catch (err) { toast(err.message, 'err'); }
-    });
-    $('#worker-copy-js', root)?.addEventListener('click', () => copyText($('#worker-js-out', root)?.value || ''));
-    $('#worker-copy-link', root)?.addEventListener('click', () => copyText((state.workerBundle && state.workerBundle.shareLink) || ''));
+      });
+      $('#worker-gen-btn', root)?.addEventListener('click', async () => {
+        const provider = $('#worker-provider', root)?.value || state.cloudProvider || 'cloudflare';
+        const workerHost = ($('#worker-host-in', root)?.value || '').trim();
+        const cleanIp = ($('#worker-clean-in', root)?.value || '').trim();
+        const relayHost = ($('#worker-relay-in', root)?.value || '').trim();
+        try {
+          const res = await api('POST', '/api/free/worker-bundle', {
+            provider,
+            workerHost,
+            cleanIp,
+            relayHost,
+            importNode: Boolean(workerHost),
+          });
+          state.workerBundle = res;
+          state.cloudProvider = provider;
+          toast(res.importedNode ? t('common.success') : t('ext.workerCopyScript'), 'ok');
+          renderExtensions();
+        } catch (err) { toast(err.message, 'err'); }
+      });
+      $('#worker-copy-js', root)?.addEventListener('click', () => copyText($('#worker-js-out', root)?.value || ''));
+      $('#worker-copy-link', root)?.addEventListener('click', () => copyText((state.workerBundle && state.workerBundle.shareLink) || ''));
+    }
 
     $$('[data-tor-preset]', root).forEach((b) => {
       b.addEventListener('click', async () => {
@@ -6756,6 +6792,7 @@
     $$('[data-theme-preset]', root).forEach((b) => {
       b.addEventListener('click', () => {
         const pr = THEME_PRESETS.find((x) => x.id === b.dataset.themePreset) || THEME_PRESETS[0];
+        const keptSkin = curTheme.skin || document.documentElement.getAttribute('data-skin') || 'classic';
         applyThemePrefs({
           preset: pr.id,
           accent: pr.accent,
@@ -6765,6 +6802,7 @@
           density: pr.density || 'normal',
           bgFx: pr.bgFx || 'subtle',
           sidebar: pr.sidebar || 'dock',
+          skin: keptSkin,
         }, true);
         renderSettings();
       });
@@ -6885,7 +6923,8 @@
     $$('[data-ct-apply]', root).forEach((b) => b.addEventListener('click', () => {
       const ct = (S.customThemes || []).find((x) => x.id === b.dataset.ctApply);
       if (!ct) return;
-      applyThemePrefs({ ...ct, preset: `custom:${ct.id}` }, true);
+      const keptSkin = ct.skin || curTheme.skin || document.documentElement.getAttribute('data-skin') || 'classic';
+      applyThemePrefs({ ...ct, skin: keptSkin, preset: `custom:${ct.id}` }, true);
       renderSettings();
     }));
     $$('[data-ct-del]', root).forEach((b) => b.addEventListener('click', async () => {
@@ -7716,7 +7755,8 @@
       const nextId = cur === 'daylight-crisp' ? lastDark : 'daylight-crisp';
       const presetObj = THEME_PRESETS.find((x) => x.id === nextId) || THEME_PRESETS[0];
       const base = getSavedThemePrefs() || (state.S && state.S.settings && state.S.settings.theme) || {};
-      applyThemePrefs({ ...base, preset: presetObj.id, accent: presetObj.accent }, true);
+      const keptSkin = base.skin || document.documentElement.getAttribute('data-skin') || 'classic';
+      applyThemePrefs({ ...base, skin: keptSkin, preset: presetObj.id, accent: presetObj.accent }, true);
       if (state.view === 'settings') renderSettings();
     });
     $('#skin-quick-btn')?.addEventListener('click', () => {
@@ -8462,6 +8502,7 @@
       density: pick(densities),
       sidebar: pick(sidebars),
       fontScale: (getSavedThemePrefs() || {}).fontScale || 'normal',
+      skin: (getSavedThemePrefs() || {}).skin || document.documentElement.getAttribute('data-skin') || 'classic',
     };
     applyThemePrefs(prefs, true);
     const name = `${base.labelEn.split(' ')[0]}-${hue}`;

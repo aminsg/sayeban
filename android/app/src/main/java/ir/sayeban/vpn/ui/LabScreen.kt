@@ -79,6 +79,18 @@ import ir.sayeban.vpn.ui.theme.GreenOk
 import ir.sayeban.vpn.ui.theme.LocalSayebanStyle
 import ir.sayeban.vpn.ui.theme.RedErr
 import ir.sayeban.vpn.ui.theme.TealAccent
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Healing
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Send
+import ir.sayeban.vpn.tools.CanaryRadarReport
+import ir.sayeban.vpn.tools.CdnFrontScanItem
+import ir.sayeban.vpn.tools.DesktopScanners
+import ir.sayeban.vpn.tools.DnsResolverScanItem
+import ir.sayeban.vpn.tools.RealitySniScanItem
+import ir.sayeban.vpn.tools.RescueTestReport
+import ir.sayeban.vpn.tools.TlsSanReport
 import java.util.Locale
 
 @Composable
@@ -114,13 +126,32 @@ fun LabScreen(
     onClearUsage: () -> Unit,
     onExportNpvtAll: () -> String,
     onExportNpvsAll: (password: String) -> Result<String>,
+    dnsScanResults: List<DnsResolverScanItem> = emptyList(),
+    realitySniResults: List<RealitySniScanItem> = emptyList(),
+    tlsSanReport: TlsSanReport? = null,
+    cdnFrontResults: List<CdnFrontScanItem> = emptyList(),
+    canaryReport: CanaryRadarReport? = null,
+    rescueReport: RescueTestReport? = null,
+    telegramFoundUris: List<String> = emptyList(),
+    onScanDns: (testDomain: String) -> Unit = {},
+    onScanRealitySni: (targetHost: String, port: Int) -> Unit = { _, _ -> },
+    onApplySni: (String) -> Unit = {},
+    onInspectTlsSan: (host: String, port: Int) -> Unit = { _, _ -> },
+    onScanCdnFront: (hostHeader: String) -> Unit = {},
+    onRunCanary: () -> Unit = {},
+    onSendSpa: (host: String, port: Int, secret: String, tag: String) -> Unit = { _, _, _, _ -> },
+    onRunRescue: () -> Unit = {},
+    onImportSlipNet: (String) -> Unit = {},
+    onFetchTelegram: (botToken: String) -> Unit = {},
+    onExportNpvsFile: (content: String) -> Unit = {},
+    onImportNpvsFile: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     var subTab by remember { mutableIntStateOf(0) }
     val subTabs = if (fa) {
-        listOf("ACE / تست", "چندموتوره", "Napsternet / VPS", "همگام‌سازی / مصرف")
+        listOf("ACE / تست", "اسکنرها", "چندموتوره", "Napsternet / VPS", "همگام‌سازی / مصرف")
     } else {
-        listOf("ACE / Probe", "Multi-Core", "Napsternet / VPS", "Sync / Usage")
+        listOf("ACE / Probe", "Scanners", "Multi-Core", "Napsternet / VPS", "Sync / Usage")
     }
     val style = LocalSayebanStyle.current
 
@@ -167,7 +198,29 @@ fun LabScreen(
                     onAutoFixRules = onAutoFixRules,
                     onNotify = onNotify
                 )
-                1 -> MultiCoreExportTab(
+                1 -> ScannersTab(
+                    fa = fa,
+                    busyKey = busyKey,
+                    dnsScanResults = dnsScanResults,
+                    realitySniResults = realitySniResults,
+                    tlsSanReport = tlsSanReport,
+                    cdnFrontResults = cdnFrontResults,
+                    canaryReport = canaryReport,
+                    rescueReport = rescueReport,
+                    telegramFoundUris = telegramFoundUris,
+                    onScanDns = onScanDns,
+                    onScanRealitySni = onScanRealitySni,
+                    onApplySni = onApplySni,
+                    onInspectTlsSan = onInspectTlsSan,
+                    onScanCdnFront = onScanCdnFront,
+                    onRunCanary = onRunCanary,
+                    onSendSpa = onSendSpa,
+                    onRunRescue = onRunRescue,
+                    onImportSlipNet = onImportSlipNet,
+                    onFetchTelegram = onFetchTelegram,
+                    onNotify = onNotify
+                )
+                2 -> MultiCoreExportTab(
                     fa = fa,
                     settings = settings,
                     selectedNode = selectedNode,
@@ -175,11 +228,13 @@ fun LabScreen(
                     onExportSingBoxJson = onExportSingBoxJson,
                     onNotify = onNotify
                 )
-                2 -> NapsternetAndVpsTab(
+                3 -> NapsternetAndVpsTab(
                     fa = fa,
                     onImportNapsternet = onImportNapsternet,
                     onExportNpvtAll = onExportNpvtAll,
                     onExportNpvsAll = onExportNpvsAll,
+                    onExportNpvsFile = onExportNpvsFile,
+                    onImportNpvsFile = onImportNpvsFile,
                     onNotify = onNotify
                 )
                 else -> SyncAndUsageTab(
@@ -492,6 +547,8 @@ private fun NapsternetAndVpsTab(
     onImportNapsternet: (String, String) -> Unit,
     onExportNpvtAll: () -> String,
     onExportNpvsAll: (String) -> Result<String>,
+    onExportNpvsFile: (String) -> Unit = {},
+    onImportNpvsFile: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -553,6 +610,24 @@ private fun NapsternetAndVpsTab(
                 Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(".npvs", fontSize = 11.sp)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onImportNpvsFile, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (fa) "باز کردن فایل" else "Open File", fontSize = 11.sp)
+            }
+            OutlinedButton(onClick = {
+                val content = npvOutput.ifBlank { onExportNpvsAll(npvPass).getOrElse { onNotify(it.message ?: "Error"); "" } }
+                if (content.isNotBlank()) {
+                    npvOutput = content
+                    onExportNpvsFile(content)
+                }
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (fa) "ذخیره فایل .npvs" else "Save .npvs", fontSize = 11.sp)
             }
         }
         if (npvOutput.isNotBlank()) {
@@ -794,3 +869,292 @@ private fun formatUsageDuration(totalSec: Long): String {
     return if (h > 0) String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
     else String.format(Locale.US, "%02d:%02d", m, s)
 }
+
+@Composable
+private fun ScannersTab(
+    fa: Boolean,
+    busyKey: String?,
+    dnsScanResults: List<DnsResolverScanItem>,
+    realitySniResults: List<RealitySniScanItem>,
+    tlsSanReport: TlsSanReport?,
+    cdnFrontResults: List<CdnFrontScanItem>,
+    canaryReport: CanaryRadarReport?,
+    rescueReport: RescueTestReport?,
+    telegramFoundUris: List<String>,
+    onScanDns: (String) -> Unit,
+    onScanRealitySni: (String, Int) -> Unit,
+    onApplySni: (String) -> Unit,
+    onInspectTlsSan: (String, Int) -> Unit,
+    onScanCdnFront: (String) -> Unit,
+    onRunCanary: () -> Unit,
+    onSendSpa: (String, Int, String, String) -> Unit,
+    onRunRescue: () -> Unit,
+    onImportSlipNet: (String) -> Unit,
+    onFetchTelegram: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var dnsDomain by remember { mutableStateOf("youtube.com") }
+    var sniHost by remember { mutableStateOf("") }
+    var sniPort by remember { mutableStateOf("443") }
+    var sanHost by remember { mutableStateOf("www.microsoft.com") }
+    var sanPort by remember { mutableStateOf("443") }
+    var frontHost by remember { mutableStateOf("www.cloudflare.com") }
+    var spaHost by remember { mutableStateOf("") }
+    var spaPort by remember { mutableStateOf("62201") }
+    var spaSecret by remember { mutableStateOf("") }
+    var spaTag by remember { mutableStateOf("OPEN") }
+    var slipUri by remember { mutableStateOf("") }
+    var slipDomain by remember { mutableStateOf("") }
+    var slipResolver by remember { mutableStateOf("1.1.1.1:53") }
+    var tgToken by remember { mutableStateOf("") }
+
+    // 1. Rescue Test
+    LabCard(if (fa) "تست نجات جامع شبکه (Rescue Test)" else "Comprehensive Rescue Test") {
+        Button(onClick = onRunRescue, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "rescue") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            else Icon(Icons.Rounded.Healing, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "شروع عیب‌یابی خودکار" else "Run Rescue Diagnosis")
+        }
+        if (rescueReport != null) {
+            rescueReport.steps.forEach { s ->
+                Text("• $s", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+            Text(
+                if (fa) rescueReport.recommendedActionFa else rescueReport.recommendedActionEn,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (!rescueReport.dnsPoisoned && rescueReport.directIpOk && !rescueReport.sniBlocked) GreenOk else AmberWarn
+            )
+        }
+    }
+
+    // 2. Canary Radar
+    LabCard(if (fa) "رادار قناری (تشخیص تغییر فیلترینگ)" else "Canary Radar (Censorship Shift Detector)") {
+        OutlinedButton(onClick = onRunCanary, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "canary") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "اجرای اسکن قناری" else "Run Canary Check")
+        }
+        if (canaryReport != null) {
+            Text(if (fa) canaryReport.summaryFa else canaryReport.summaryEn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                LabPill("TCP:443", if (canaryReport.tcp443Ok) GreenOk else RedErr)
+                LabPill("UDP/53", if (canaryReport.quicUdpOk) GreenOk else RedErr)
+                LabPill("DoH", if (canaryReport.dohOk) GreenOk else RedErr)
+                LabPill("TLS SNI", if (canaryReport.tlsSniOk) GreenOk else RedErr)
+            }
+            canaryReport.shiftedItems.forEach { sh ->
+                Text("⚠ $sh", fontSize = 11.sp, color = AmberWarn, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+
+    // 3. UDP DNS Resolver Scanner
+    LabCard(if (fa) "اسکنر Resolverهای DNS (تشخیص مسمومیت)" else "DNS Resolver Scanner (Poisoning Check)") {
+        OutlinedTextField(dnsDomain, { dnsDomain = it }, label = { Text(if (fa) "دامنه تست" else "Probe Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = { onScanDns(dnsDomain) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "dns_scan") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "اسکن DNSها" else "Scan Resolvers")
+        }
+        dnsScanResults.forEach { item ->
+            val col = when {
+                item.poisoned -> RedErr
+                item.ok -> GreenOk
+                else -> AmberWarn
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        clipboard.setText(AnnotatedString(item.resolver))
+                        onNotify(if (fa) "کپی شد: ${item.resolver}" else "Copied ${item.resolver}")
+                    }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("${item.label} (${item.resolver})", fontSize = 11.sp)
+                Text(
+                    when {
+                        item.poisoned -> "Poison (${item.resolvedIp})"
+                        item.ok -> "${item.latencyMs ?: "-"}ms · ${item.resolvedIp}"
+                        else -> "Fail"
+                    },
+                    color = col,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+
+    // 4. Reality SNI Scanner
+    LabCard(if (fa) "اسکنر SNI مناسب Reality (ALPN h2)" else "Reality SNI Scanner (ALPN h2)") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(sniHost, { sniHost = it }, label = { Text(if (fa) "IP/هاست (اختیاری)" else "Target Host (opt)") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(sniPort, { sniPort = it.filter(Char::isDigit) }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(80.dp))
+        }
+        OutlinedButton(onClick = { onScanRealitySni(sniHost, sniPort.toIntOrNull() ?: 443) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "sni_scan") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "اسکن کاندیداهای SNI" else "Scan SNI Candidates")
+        }
+        realitySniResults.forEach { item ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.sni, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (item.ok) "${item.alpn} · ${item.tlsVersion} · ${item.latencyMs ?: "-"}ms" else item.error,
+                        fontSize = 10.sp,
+                        color = if (item.ok) GreenOk else RedErr,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (item.ok) {
+                    OutlinedButton(onClick = { onApplySni(item.sni) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text(if (fa) "اعمال" else "Apply", fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. TLS Cert SAN Inspector
+    LabCard(if (fa) "بررسی گواهی TLS و دامنه‌های همسایه (SAN)" else "TLS Cert SAN / Neighbor SNI Inspector") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(sanHost, { sanHost = it }, label = { Text("Host") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(sanPort, { sanPort = it.filter(Char::isDigit) }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(80.dp))
+        }
+        OutlinedButton(onClick = { onInspectTlsSan(sanHost, sanPort.toIntOrNull() ?: 443) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "tls_san") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "استخراج SANها" else "Inspect SANs")
+        }
+        if (tlsSanReport != null) {
+            if (!tlsSanReport.ok) {
+                Text(tlsSanReport.error, color = RedErr, fontSize = 11.sp)
+            } else {
+                Text("ALPN: ${tlsSanReport.alpn.ifBlank { "—" }} · ${tlsSanReport.sans.size} SANs", fontSize = 11.sp, color = GreenOk, fontWeight = FontWeight.Medium)
+                Text(
+                    tlsSanReport.sans.take(24).joinToString(", "),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    // 6. CDN Domain Fronting Edge Scanner
+    LabCard(if (fa) "اسکنر لبه CDN (Domain Fronting)" else "CDN Fronting Edge Scanner") {
+        OutlinedTextField(frontHost, { frontHost = it }, label = { Text("Host Header") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = { onScanCdnFront(frontHost) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "cdn_front") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "اسکن Edgeهای CDN" else "Scan CDN Edges")
+        }
+        cdnFrontResults.forEach { item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        clipboard.setText(AnnotatedString(item.edgeHost))
+                        onNotify(if (fa) "کپی شد: ${item.edgeHost}" else "Copied ${item.edgeHost}")
+                    }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("${item.provider} (${item.edgeHost})", fontSize = 11.sp)
+                Text(
+                    if (item.ok) "${item.latencyMs ?: "-"}ms · HTTP ${item.httpCode}" else "Fail",
+                    color = if (item.ok) GreenOk else RedErr,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+
+    // 7. SPA Knock Sender
+    LabCard(if (fa) "ارسال بسته SPA Knock (HMAC-SHA256)" else "SPA Knock Sender (HMAC-SHA256)") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(spaHost, { spaHost = it }, label = { Text("Host / IP") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(spaPort, { spaPort = it.filter(Char::isDigit) }, label = { Text("UDP Port") }, singleLine = true, modifier = Modifier.width(96.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(spaSecret, { spaSecret = it }, label = { Text(if (fa) "کلید مخفی" else "Secret") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(spaTag, { spaTag = it }, label = { Text("Tag") }, singleLine = true, modifier = Modifier.width(96.dp))
+        }
+        Button(onClick = { onSendSpa(spaHost, spaPort.toIntOrNull() ?: 62201, spaSecret, spaTag) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "ارسال پکت SPA" else "Send SPA Packet")
+        }
+    }
+
+    // 8. SlipNet URI Import / Export
+    LabCard(if (fa) "ورود و ساخت لینک SlipNet (slipnet://)" else "SlipNet URI Import / Export (slipnet://)") {
+        OutlinedTextField(slipUri, { slipUri = it }, label = { Text("slipnet://...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = {
+                val c = clipboard.getText()?.text.orEmpty()
+                if (c.isNotBlank()) slipUri = c
+            }, modifier = Modifier.weight(1f)) {
+                Text(if (fa) "چسباندن" else "Paste", fontSize = 11.sp)
+            }
+            Button(onClick = { onImportSlipNet(slipUri) }, modifier = Modifier.weight(1f)) {
+                Text(if (fa) "ایمپورت" else "Import", fontSize = 11.sp)
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(slipDomain, { slipDomain = it }, label = { Text("Domain") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(slipResolver, { slipResolver = it }, label = { Text("Resolver") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        OutlinedButton(onClick = {
+            if (slipDomain.isBlank()) {
+                onNotify(if (fa) "دامنه را وارد کنید" else "Enter a domain")
+            } else {
+                val out = DesktopScanners.exportSlipNetUri(slipDomain, slipResolver)
+                slipUri = out
+                clipboard.setText(AnnotatedString(out))
+                onNotify(if (fa) "لینک SlipNet کپی شد" else "SlipNet URI copied")
+            }
+        }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "ساخت و کپی slipnet://" else "Build & Copy slipnet://")
+        }
+    }
+
+    // 9. Telegram Bot Drop Fetcher
+    LabCard(if (fa) "دریافت کانفیگ از ربات تلگرام (Bot Drops)" else "Telegram Bot Drop Fetcher") {
+        OutlinedTextField(tgToken, { tgToken = it }, label = { Text("Bot Token (123456:ABC...)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button(onClick = { onFetchTelegram(tgToken) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
+            if (busyKey == "tg_drop") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            else Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (fa) "دریافت آخرین کانفیگ‌ها" else "Fetch Latest Drops")
+        }
+        if (telegramFoundUris.isNotEmpty()) {
+            Text(
+                if (fa) "${telegramFoundUris.size} لینک پیدا و بررسی شد." else "${telegramFoundUris.size} URIs found.",
+                fontSize = 11.sp,
+                color = GreenOk
+            )
+        }
+    }
+}
+

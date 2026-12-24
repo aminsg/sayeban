@@ -11,10 +11,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
@@ -37,7 +42,8 @@ data class CoreBinaryStatus(
     val sizeBytes: Long,
     val running: Boolean,
     val portOpen: Boolean,
-    val version: String
+    val version: String,
+    val sha256: String = ""
 )
 
 object ExtraCoresManager {
@@ -159,6 +165,7 @@ object ExtraCoresManager {
 
     suspend fun refreshStatuses(context: Context): List<CoreBinaryStatus> = withContext(Dispatchers.IO) {
         val meta = loadVersions(context)
+        val hashes = loadHashes(context)
         CATALOG.map { spec ->
             val f = File(binDir(context), spec.binName)
             val installed = f.exists() && f.isFile && f.length() > 1024L
@@ -169,15 +176,33 @@ object ExtraCoresManager {
                 sizeBytes = if (installed) f.length() else 0L,
                 running = isRunning(spec.id),
                 portOpen = open,
-                version = meta.optString(spec.id)
+                version = meta.optString(spec.id),
+                sha256 = hashes.optString(spec.id)
             )
+        }
+    }
+
+    suspend fun probePsiphonLocalTunnel(socksPort: Int = 10824): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort.coerceIn(1024, 65535)))
+            val t0 = System.nanoTime()
+            val conn = (URL("https://cp.cloudflare.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = 7_000
+                readTimeout = 7_000
+                instanceFollowRedirects = false
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code !in 200..204) error("HTTP $code")
+            ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
         }
     }
 
     suspend fun downloadLatestForAndroid(
         context: Context,
         id: String,
-        onStatus: (String) -> Unit = {}
+        onStatus: (String) -> Unit = {},
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val spec = CATALOG.firstOrNull { it.id == id }
@@ -186,6 +211,7 @@ object ExtraCoresManager {
             val tokens = abiTokens(abi)
 
             onStatus("بررسی آخرین نسخه ${spec.id} برای $abi...")
+            onProgress(0.05f, "بررسی نسخه...")
             // Special check: Psiphon publishes raw binaries under master branch, not GitHub releases
             if (id == "psiphon") {
                 val rawUrl = when {
@@ -193,13 +219,17 @@ object ExtraCoresManager {
                     abi.contains("armeabi", true) -> "https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/android/psiphon-tunnel-core-armeabi-v7a"
                     else -> "https://github.com/Psiphon-Labs/psiphon-tunnel-core-binaries/raw/master/android/psiphon-tunnel-core-x86_64"
                 }
-                val bytes = downloadBytes(rawUrl)
-                    ?: error("دانلود مستقیم Psiphon برای $abi در دسترس نیست. فایل APK یا باینری را از ${spec.releaseUrl} بگیرید و دستی ایمپورت کنید.")
+                val bytes = downloadBytesStream(rawUrl) { pct, label ->
+                    onProgress(pct, label)
+                } ?: error("دانلود مستقیم Psiphon برای $abi در دسترس نیست. فایل باینری را از ${spec.releaseUrl} بگیرید و دستی ایمپورت کنید.")
+                val sha = sha256Hex(bytes)
                 val dest = binaryFile(context, id)
                 dest.writeBytes(bytes)
                 dest.setExecutable(true, true)
                 saveVersion(context, id, "master ($abi)")
-                SayebanVpnService.appendLog("INFO: Downloaded Psiphon binary (${bytes.size} bytes)")
+                saveHash(context, id, sha)
+                onProgress(1f, "نصب شد")
+                SayebanVpnService.appendLog("INFO: Downloaded Psiphon binary (${bytes.size} bytes, sha256=${sha.take(12)}...)")
                 return@runCatching "master ($abi)"
             }
 
@@ -215,7 +245,7 @@ object ExtraCoresManager {
             var bestScore = -1
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name").lowercase()
+                val name = a.optString("name").lowercase(Locale.US)
                 val url = a.optString("browser_download_url")
                 if (url.isBlank()) continue
                 if (name.endsWith(".sha256") || name.endsWith(".sig") || name.endsWith(".dgst") || name.endsWith(".apk")) continue
@@ -235,8 +265,32 @@ object ExtraCoresManager {
                 error("پکیج آماده اندروید ($abi) در آخرین ریلیز ${spec.githubRepo} منتشر نشده است. می‌توانید باینری اندرویدی را از منبع معتبر دانلود و با دکمه ایمپورت اضافه کنید.")
             }
 
+            // Look for matching .sha256 / .dgst sidecar published in release assets
+            var expectedSha = ""
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                if (name.equals("$matchedName.sha256", true) || name.equals("$matchedName.dgst", true)) {
+                    val sidecarUrl = a.optString("browser_download_url")
+                    if (sidecarUrl.isNotBlank()) {
+                        val txt = httpGetText(sidecarUrl).orEmpty()
+                        expectedSha = Regex("[a-fA-F0-9]{64}").find(txt)?.value?.lowercase(Locale.US).orEmpty()
+                    }
+                    break
+                }
+            }
+
             onStatus("در حال دانلود $matchedName...")
-            val bytes = downloadBytes(matchedUrl) ?: error("خطا در دانلود $matchedName")
+            val bytes = downloadBytesStream(matchedUrl) { pct, label ->
+                onProgress(pct, "$matchedName · $label")
+            } ?: error("خطا در دانلود $matchedName")
+
+            val actualArchiveSha = sha256Hex(bytes)
+            if (expectedSha.isNotBlank() && !actualArchiveSha.equals(expectedSha, true)) {
+                error("عدم تطابق SHA-256 فایل دانلودشده! نصب متوقف شد.")
+            }
+
+            onProgress(0.95f, "در حال استخراج...")
             val dest = binaryFile(context, id)
 
             val extracted = when {
@@ -256,9 +310,13 @@ object ExtraCoresManager {
                 error("استخراج باینری ${spec.binName} از آرشیو $matchedName موفق نبود")
             }
             dest.setExecutable(true, true)
+            val binSha = sha256File(dest)
             saveVersion(context, id, tag)
-            SayebanVpnService.appendLog("INFO: Installed $id $tag ($abi, ${dest.length()} bytes)")
-            tag
+            saveHash(context, id, binSha)
+            onProgress(1f, "نصب کامل شد")
+            val verifyTag = if (expectedSha.isNotBlank()) "SHA-256 تایید شد" else "sha256=${binSha.take(12)}..."
+            SayebanVpnService.appendLog("INFO: Installed $id $tag ($abi, ${dest.length()} bytes, $verifyTag)")
+            if (expectedSha.isNotBlank()) "$tag · SHA-256 ✓" else tag
         }
     }
 
@@ -391,7 +449,7 @@ object ExtraCoresManager {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 9_000
             readTimeout = 12_000
-            setRequestProperty("User-Agent", "Sayeban-Android/3.8.0")
+            setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
             setRequestProperty("Accept", "application/vnd.github+json")
         }
         try {
@@ -402,22 +460,64 @@ object ExtraCoresManager {
         }
     }.getOrNull()
 
-    private fun downloadBytes(url: String): ByteArray? = runCatching {
+    private fun downloadBytesStream(
+        url: String,
+        onProgress: (Float, String) -> Unit
+    ): ByteArray? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
-            readTimeout = 45_000
+            readTimeout = 60_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Sayeban-Android/3.8.0")
+            setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
         }
         try {
-            if (conn.responseCode in 200..299) conn.inputStream.readBytes()
-            else null
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val total = conn.contentLengthLong
+            val bos = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var downloaded = 0L
+            var lastEmit = 0L
+            conn.inputStream.use { input ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    bos.write(buf, 0, read)
+                    downloaded += read
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit > 180L) {
+                        lastEmit = now
+                        val mb = String.format(Locale.US, "%.1f MB", downloaded / 1_048_576.0)
+                        val pct = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 0.94f) else 0.4f
+                        onProgress(pct, if (total > 0L) "${(pct * 100).toInt()}% ($mb)" else mb)
+                    }
+                }
+            }
+            bos.toByteArray()
         } finally {
             conn.disconnect()
         }
     }.getOrNull()
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(bytes).joinToString("") { String.format(Locale.US, "%02x", it) }
+    }
+
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+    }
+
     private fun versionsFile(context: Context) = File(context.filesDir, "cores_versions.json")
+    private fun hashesFile(context: Context) = File(context.filesDir, "cores_sha256.json")
 
     private fun loadVersions(context: Context): JSONObject {
         val f = versionsFile(context)
@@ -430,6 +530,20 @@ object ExtraCoresManager {
             val obj = loadVersions(context)
             obj.put(id, version)
             versionsFile(context).writeText(obj.toString())
+        }
+    }
+
+    private fun loadHashes(context: Context): JSONObject {
+        val f = hashesFile(context)
+        if (!f.exists()) return JSONObject()
+        return runCatching { JSONObject(f.readText()) }.getOrDefault(JSONObject())
+    }
+
+    private fun saveHash(context: Context, id: String, hash: String) {
+        runCatching {
+            val obj = loadHashes(context)
+            obj.put(id, hash)
+            hashesFile(context).writeText(obj.toString())
         }
     }
 }

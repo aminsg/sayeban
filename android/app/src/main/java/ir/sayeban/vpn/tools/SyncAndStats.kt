@@ -110,6 +110,21 @@ object SyncAndStats {
         saveUsage(context, emptyList())
     }
 
+    fun todayTotalBytes(context: Context): Long {
+        ensureLoaded(context)
+        val today = dayFmt.format(Date())
+        val stat = _usageStats.value.firstOrNull { it.dayKey == today } ?: return 0L
+        return stat.rxBytes + stat.txBytes
+    }
+
+    fun monthTotalBytes(context: Context): Long {
+        ensureLoaded(context)
+        val monthPrefix = dayFmt.format(Date()).take(7) // yyyy-MM
+        return _usageStats.value
+            .filter { it.dayKey.startsWith(monthPrefix) }
+            .sumOf { it.rxBytes + it.txBytes }
+    }
+
     // --- E2E Encrypted Cloud Sync (PBKDF2WithHmacSHA256 + AES/GCM/NoPadding) ---
 
     fun encryptEnvelope(plainJson: String, passphrase: String): Result<String> = runCatching {
@@ -242,7 +257,7 @@ object SyncAndStats {
                 setRequestProperty("Authorization", "Bearer $cleanToken")
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "Sayeban-Android/3.8.0")
+                setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
             }
             try {
                 conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
@@ -273,7 +288,7 @@ object SyncAndStats {
                 readTimeout = 15_000
                 setRequestProperty("Authorization", "Bearer $cleanToken")
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Sayeban-Android/3.8.0")
+                setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
             }
             try {
                 val code = conn.responseCode

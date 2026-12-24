@@ -98,9 +98,15 @@ function extractArchive(archivePath, destDir) {
   if (archivePath.endsWith('.zip')) {
     if (process.platform === 'win32') {
       const q = (p) => p.replace(/'/g, "''");
-      const r = spawnSync('powershell.exe', ['-NoProfile', '-Command',
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
         `Expand-Archive -LiteralPath '${q(archivePath)}' -DestinationPath '${q(destDir)}' -Force`], { stdio: 'pipe' });
-      if (r.status !== 0) throw new Error(`Extract failed: ${(r.stderr || '').toString()}`);
+      if (r.status !== 0) {
+        // Fallback to built-in bsdtar (tar.exe) on Windows 10/11 when PowerShell Expand-Archive fails
+        const rTar = spawnSync('tar.exe', ['-xf', archivePath, '-C', destDir], { stdio: 'pipe' });
+        if (rTar.status !== 0) {
+          throw new Error(`Extract failed: ${(r.stderr || '').toString()} | ${(rTar.stderr || '').toString()}`);
+        }
+      }
     } else {
       const r = spawnSync('unzip', ['-o', '-q', archivePath, '-d', destDir], { stdio: 'pipe' });
       if (r.status !== 0) throw new Error(`Extract failed: ${(r.stderr || '').toString() || 'unzip not found'}`);
@@ -382,9 +388,9 @@ const SIDECAR_INSTALLERS = {
   },
 };
 
-function selectReleaseAsset(assets = [], patterns = []) {
+function selectReleaseAsset(assets = [], patterns = [], excludePattern = null) {
   for (const pat of patterns) {
-    const found = (assets || []).find((a) => a && a.name && pat.test(a.name));
+    const found = (assets || []).find((a) => a && a.name && pat.test(a.name) && (!excludePattern || !excludePattern.test(a.name)));
     if (found) return found;
   }
   return null;
@@ -545,10 +551,11 @@ function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.
     const patterns = isWin
       ? [
           isArm64 ? /arman-vpn-core.*win(dows)?.*(arm64|aarch64).*\.zip$/i : /arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.zip$/i,
-          isArm64 ? /arman-vpn-core.*win(dows)?.*(arm64|aarch64).*\.exe$/i : /arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.exe$/i,
+          isArm64 ? /arman-vpn.*portable.*(arm64|aarch64).*\.zip$/i : /arman-vpn.*portable.*(x64|amd64|x86_64|win).*\.zip$/i,
           isArm64 ? /arman-vpn.*win(dows)?.*(arm64|aarch64).*\.zip$/i : /arman-vpn.*win(dows)?.*(x64|amd64|x86_64).*\.zip$/i,
-          /arman-vpn.*portable.*(x64|amd64|win).*\.zip$/i,
           /arman-vpn.*win(dows)?.*\.zip$/i,
+          isArm64 ? /arman-vpn-core.*win(dows)?.*(arm64|aarch64).*\.exe$/i : /arman-vpn-core.*win(dows)?.*(amd64|x64|x86_64).*\.exe$/i,
+          /arman-vpn-core.*\.exe$/i,
         ]
       : isMac
         ? [
@@ -563,7 +570,8 @@ function buildSidecarDownloadSpec(kind, plat = process.platform, arch = process.
       binName: `arman-vpn-core${ext}`,
       releaseApi: 'https://api.github.com/repos/armanlife/arman-vpn-client/releases/latest',
       assetPatterns: patterns,
-      isArchive: true,
+      excludePattern: /(setup|installer|uninstall|\.msi$|\.blockmap$|\.sha256)/i,
+      isArchive: false,
       installHint: 'https://github.com/armanlife/arman-vpn-client/releases/latest',
     };
   }
@@ -598,7 +606,7 @@ async function installSidecar(kind, {
       const apiBuf = await fetcher(spec.releaseApi, { proxyPort, timeout: 15000 });
       const data = JSON.parse(apiBuf.toString('utf8'));
       if (data && data.tag_name) version = String(data.tag_name).replace(/^v/, '');
-      const asset = selectReleaseAsset(data.assets || [], spec.assetPatterns || []);
+      const asset = selectReleaseAsset(data.assets || [], spec.assetPatterns || [], spec.excludePattern || null);
       if (asset && asset.browser_download_url) {
         urls.unshift(asset.browser_download_url);
         chosenAssetName = asset.name;
@@ -619,11 +627,19 @@ async function installSidecar(kind, {
     onProgress: (got, total) => total && onStatus(`دانلود ${meta.label}: ${Math.round((got / total) * 100)}%`),
   });
 
+  if (kind === 'arman-vpn' && /(setup|installer|uninstall)/i.test(chosenAssetName)) {
+    throw new Error(`فایل پیدا شده (${chosenAssetName}) نصاب سیستمی است و نسخه Portable نیست. لطفاً فایل Portable (.zip) را از ${spec.installHint} دانلود و در resources/bin/${platformKey()}/ قرار دهید.`);
+  }
+
   const destDir = path.join(resourcesDir(), 'bin', platformKey());
   fs.mkdirSync(destDir, { recursive: true });
   const targetExe = path.join(destDir, spec.binName);
 
-  const looksArchive = spec.isArchive || /\.(zip|tar\.gz|tgz)$/i.test(chosenAssetName) || /\.(zip|tar\.gz|tgz)$/i.test(downloadedUrl || '');
+  // Detect real archive format by magic bytes first, then by filename/extension
+  const isZipMagic = buffer && buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && (buffer[2] === 0x03 || buffer[2] === 0x05);
+  const isGzMagic = buffer && buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b;
+  const isPeMagic = buffer && buffer.length >= 2 && buffer[0] === 0x4d && buffer[1] === 0x5a;
+  const looksArchive = isZipMagic || isGzMagic || (!isPeMagic && (spec.isArchive || /\.(zip|tar\.gz|tgz)$/i.test(chosenAssetName) || /\.(zip|tar\.gz|tgz)$/i.test(downloadedUrl || '')));
   if (!looksArchive) {
     try { if (fs.existsSync(targetExe)) fs.unlinkSync(targetExe); } catch {}
     fs.writeFileSync(targetExe, buffer);
@@ -636,7 +652,9 @@ async function installSidecar(kind, {
 
   const tmpRoot = tmpWorkDir(`sayeban-${kind}-`);
   try {
-    const extArchive = /\.zip$/i.test(chosenAssetName) || /\.zip$/i.test(downloadedUrl || '') ? '.zip' : (/\.tar\.xz$/i.test(chosenAssetName) ? '.tar.xz' : '.tar.gz');
+    const extArchive = (isZipMagic || /\.zip$/i.test(chosenAssetName) || /\.zip$/i.test(downloadedUrl || ''))
+      ? '.zip'
+      : (/\.tar\.xz$/i.test(chosenAssetName) ? '.tar.xz' : '.tar.gz');
     const archivePath = path.join(tmpRoot, `${kind}${extArchive}`);
     fs.writeFileSync(archivePath, buffer);
     const extractDir = path.join(tmpRoot, 'extracted');
@@ -659,7 +677,7 @@ async function installSidecar(kind, {
             if (e.isDirectory()) {
               const inner = walkMatch(full);
               if (inner) return inner;
-            } else if (/arman.*vpn/i.test(e.name) && !/\.(sh|txt|md|json|yaml|yml|dll|so|dylib|png|svg|ico|pdb)$/i.test(e.name)) {
+            } else if (/arman.*vpn/i.test(e.name) && !/(setup|installer|uninstall)/i.test(e.name) && !/\.(sh|txt|md|json|yaml|yml|dll|so|dylib|png|svg|ico|pdb)$/i.test(e.name)) {
               return full;
             }
           }
@@ -864,6 +882,7 @@ module.exports = {
   buildMihomoDownloadSpec,
   installTor,
   buildSidecarDownloadSpec,
+  selectReleaseAsset,
   installSidecar,
   httpGetBuffer,
 };

@@ -510,7 +510,7 @@ object FreeConfigHarvester {
                     connectTimeout = 9_000
                     readTimeout = 12_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 Sayeban-Android/3.8.0")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 Sayeban-Android/4.0.0")
                     setRequestProperty("Accept", "text/plain, application/json, */*;q=0.8")
                 }
                 if (conn.responseCode in 200..299) {

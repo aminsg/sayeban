@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-3.8.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-4.0.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
-![Themes](https://img.shields.io/badge/themes-20%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-177%20passing-10b981?style=flat-square&labelColor=0f172a)
+![Themes](https://img.shields.io/badge/themes-28%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-188%20passed%20%7C%202%20skipped-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -24,7 +24,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 ## Table of Contents
 
 - [Overview](#overview)
-- [What's New in v3.8](#whats-new-in-v38)
+- [What's New in v4.0](#whats-new-in-v40)
 - [ACE — Adaptive Connectivity Engine](#ace--adaptive-connectivity-engine)
 - [Multi-Core Engine Matrix](#multi-core-engine-matrix)
 - [Connection & Routing Modes](#connection--routing-modes)
@@ -57,6 +57,24 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 - **Safe local operation** — Built-in SSRF/DNS-rebinding guards, Origin checks on mutating routes, Tor cookie authentication, AES-256-GCM encrypted vault, and redacted diagnostic exports.
 
 ---
+
+## What's New in v4.0
+
+| Area | Highlights |
+| --- | --- |
+| **Sayeban Cloud Panel (1-Click Worker Deploy)** | Replaces the legacy obfuscated Worker snippet with a dedicated, 100% Sayeban-branded serverless panel supporting **1-click Cloudflare Worker deployment** (with optional KV live binding), token verification, `VLESS-WS` (0-RTT) and `Trojan-WS` protocols, multi-port TLS, Clean IP pool, ProxyIP fallback, cover page, dynamic subscriptions (`URI` / `sing-box` / `Clash`), and embedded Sayeban themes. API tokens are never saved locally. |
+| **28 Themes & Persistent Structural Layout** | Adds **8 new distinctive themes** (`crimson-ops`, `aurora-jade`, `desert-mirage`, `arctic-frost`, `vapor-sunset`, `graphite-pro`, `forest-sage`, `cobalt-neon` — **28 presets total**) and preserves your selected structural layout (`skin`) across preset switches, custom themes, quick toggle, and random theme generation. |
+| **Firefox VPN Windows Fix & Isolated Port** | Excludes setup/installer executables during Windows core download, uses dynamic archive/magic-byte detection with `tar.exe` fallback, and connects Firefox VPN inside the modal on its own **dedicated isolated local SOCKS5 port** (with conflict detection, copy button, and live port probe) without overriding your active proxy. |
+| **Full Android v4.0 Parity & Builders** | Adds native `SayebanCloudPanel.kt` with 1-click Cloudflare API deploy, all **28 theme presets** with persistent card/corner/density styling, isolated SOCKS5 endpoint box in Firefox VPN, unit test checks in `release.yml`, and synced FA/EN translations and tooltips across web & Android. |
+
+## What's New in v3.10
+
+| Area | Highlights |
+| --- | --- |
+| **ACE Intelligence v2** | Local multi-level hierarchical learning (`networkId` → `ISP` → `ASN` → `networkType` → `global`) with opt-out, 7 real usage profiles (`balanced`, `gaming`, `streaming`, `download`, `browsing`, `voip`, `ai_dev`), and Predictive Failover risk estimation before disconnects happen. |
+| **Quality & Subscription Intelligence** | Honest 0–100 composite server score computed solely from real measured metrics, dynamic smart server groups (Best, Gaming, Streaming, AI, Low-Ping, Stable, Country, Protocol), subscription diffing (added/changed/removed/recommended), and a local-only Privacy Audit summary. |
+| **Foundational Hardening** | Crash-loop circuit breaker, jittered backoff, PID-independent health checks, and stats in `ProcessSupervisor`; calibrated confidence caps, `evidenceFor`/`evidenceAgainst`, and `minSamplesReached` in `CensorshipDetector`. |
+| **Android ACE v2 Parity & Lint** | Added `usageProfile`, `batteryAwareAutoPilot`, `PredictiveFailoverReport`, `computeNodeQualityScore`, and `scoreForUsageProfile` on Android, plus recursive repo-wide JS syntax lint (`scripts/lint-all.mjs`) and synced FA/EN translations and tooltips. |
 
 ## What's New in v3.8
 
@@ -119,7 +137,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 | **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
 | **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v3.8.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v4.0.0`.
 
 ---
 
@@ -196,7 +214,7 @@ Sayeban bundles practical circumvention tools with **honest runtime status check
 - **Cloudflare WARP / WARP+ & Reverse Chain** — Free account registration, clean Endpoint scanner, **Warp-in-Warp**, **Reverse Chain** (`Device → Personal Config → WARP → Internet`) with cycle guard, and **AmneziaWG** export (`awg://` / `.conf`).
 - **Sidecar Transports** — Managed download & lifecycle for **Tor** (`CookieAuthentication 1`, fail-fast check for `obfs4proxy` / `snowflake-client` pluggable transports), **Psiphon** (searchable country picker modal with install status & dynamic `ClientPlatform`), **DNSTT**, **I2P**, and **ICMP Ping Tunnel**.
 - **VPNGate & Free Sources** — Cached mirror fetching, sanitized `.ovpn` import into the server list, and free SOCKS5/HTTP proxy discovery with health monitoring.
-- **Free Serverless Deployment Hub** — Copy-paste templates and bilingual guides for **Cloudflare Workers**, **Deno Deploy**, and **HuggingFace Spaces**.
+- **Sayeban Cloud Panel & Serverless Hub** — 1-click **Cloudflare Workers** panel deployment (VLESS-WS 0-RTT, Trojan-WS, dynamic subscriptions, optional KV binding, Sayeban themes), plus guides for **Deno Deploy** and **HuggingFace Spaces**.
 - **Resilient Config Delivery** — DNS TXT Dead-Drop, Telegram Bot Dead-Drop, Offline Emergency Drop (HTML + FSK Audio WAV), PNG Steganography, and P2P Share.
 - **PattNG & NapsternetV Compatibility** — Automatic parsing and editing of `fp=unsafe`, `cs=...`, `fm=...`, `ech=...` plus `.npv` / `.npvt` / `.npvs` import & export.
 - **Clipboard Auto-Import (`Ctrl+V`)** — Paste any proxy URI, subscription link, or Base64 blob anywhere in the app to import immediately.
@@ -227,10 +245,10 @@ Sayeban bundles practical circumvention tools with **honest runtime status check
 
 ## Themes, Global Search & UX Craft
 
-<img src="docs/assets/themes-showcase.jpg" alt="Sayeban 20 Architectural Theme Presets" width="100%" />
+<img src="docs/assets/themes-showcase.jpg" alt="Sayeban 28 Architectural Theme Presets" width="100%" />
 
-- **20 Distinct Architectural Themes** — Not just palette swaps: layout geometry, borders, glass blur, grid textures, and typography shift across:
-  `midnight-teal`, `obsidian-violet`, `emerald-cyber`, `amber-carbon`, `daylight-crisp`, `aero-glass`, `paper-editorial`, `bento-brutal`, `hud-command`, `nordic-soft`, `synthwave-grid`, `matrix-mono`, `swiss-bauhaus`, `royal-obsidian`, `oceanic-depth`, `solarized-warm`, `sakura-mist`, `blueprint-cad`, `clay-neumorph`, `stealth-oled`.
+- **28 Distinct Architectural Themes** — Not just palette swaps: layout geometry, borders, glass blur, grid textures, and typography shift across:
+  `midnight-teal`, `obsidian-violet`, `emerald-cyber`, `amber-carbon`, `daylight-crisp`, `aero-glass`, `paper-editorial`, `bento-brutal`, `hud-command`, `nordic-soft`, `synthwave-grid`, `matrix-mono`, `swiss-bauhaus`, `royal-obsidian`, `oceanic-depth`, `solarized-warm`, `sakura-mist`, `blueprint-cad`, `clay-neumorph`, `stealth-oled`, `crimson-ops`, `aurora-jade`, `desert-mirage`, `arctic-frost`, `vapor-sunset`, `graphite-pro`, `forest-sage`, `cobalt-neon`. Switching presets preserves your chosen structural layout (`skin`).
 - **Custom Theme Studio + Random & Auto-Rotate** — Create/import/export custom JSON themes, generate harmonized random themes with one click, and schedule automatic theme rotation.
 - **3-Mode Contextual Tooltips (`؟`)** — Toggle between **Full**, **Medium** (essential guidance only), and **Off** directly from the sidebar footer.
 - **Global Search (`Ctrl+K` / `Cmd+K`)** — Fuzzy jump to any tool, settings tab, diagnostic module, or theme.
@@ -325,9 +343,10 @@ build-windows.bat /auto /force /cache="D:\SayebanCache"
 ```text
 sayeban/
 ├── electron/                # Electron desktop shell, tray menu & native notifications
-├── public/                  # Bilingual RTL/LTR UI (20 themes, Global Search, PWA)
+├── public/                  # Bilingual RTL/LTR UI (28 themes, Global Search, PWA)
 │   ├── app.js               # Main SPA state, sub-tabs, theme studio & controls
 │   ├── ace-ui.js            # ACE Intelligence dashboard & AutoPilot UI
+│   ├── sayeban-cloud-ui.js  # Sayeban Cloud Panel v4.0 1-click Cloudflare deploy UI
 │   ├── pro-lab.js           # Diagnostics, Forensics & Ops workbench
 │   ├── config-editor.js     # Full protocol, TLS/Reality, PattNG & chain editor
 │   ├── i18n.js              # Persian (FA) & English (EN) translation dictionaries
@@ -348,6 +367,7 @@ sayeban/
 │   ├── forensics.js         # CIDR sweep, Active DPI Lab, leak & jitter analyzers
 │   ├── ops-tools.js         # Route tracer, VPS script, relay builder, LAN monitor
 │   ├── free-access.js       # VPNGate, free sources, YouTube preset, GFW updater
+│   ├── sayeban-cloud-panel.js # Sayeban Cloud Panel generator & Cloudflare API deployer
 │   ├── v22-suite.js         # Google 403 checker, NapsternetV, Hysteria2/GoST, reports
 │   └── server.js            # Main REST API & live SSE event stream
 ├── docs/assets/             # README showcase visuals
@@ -364,7 +384,7 @@ Run the entire automated test suite with zero external test runner dependencies:
 npm test
 ```
 
-Latest verified suite run: **164 tests total — 164 passed, 0 failed, 0 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, SlipNet URI/DNS scanner/supervised runners with auto-restart backoff, auto-chain detour cycle guards, SHA-256 binary backup & rollback, GeoIP/GeoSite Loyalsoldier updater, sidecar binary path resolution, multi-source GitHub free feeds with scheduled auto-refresh/prune, 10,000-node bulk filtering, live OS NIC bandwidth monitoring, daily/monthly bandwidth quota rules & auto-disconnect, Windows global hotkeys validation, 1-click IPv6/DNS/WebRTC leak audit endpoint, ISO/IEC 18004 QR code Reed-Solomon & UTF-8 round-trip verification (Versions 1–20), Auto-Healing Watchdog, encrypted portable full-profile bundles, 24-hour stability comparison, traffic flow normalization/DNS enrichment/quick-rules, PattNG, NapsternetV, Google 403 checks, ACE intelligence, censorship detection, outbound URL guards, secret vault, Tor authentication, process supervision, real throughput probing, node secret masking, and end-to-end HTTP integration tests.
+Latest verified suite run: **190 tests total — 188 passed, 0 failed, 2 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, Sayeban Cloud Panel v4.0 generation & Cloudflare multipart deploy, 28 themes with persistent structural layout, Firefox VPN Windows asset filtering & isolated local SOCKS5 port probing, SlipNet URI/DNS scanner/supervised runners with auto-restart backoff, auto-chain detour cycle guards, SHA-256 binary backup & rollback, GeoIP/GeoSite Loyalsoldier updater, sidecar binary path resolution, multi-source GitHub free feeds with scheduled auto-refresh/prune, 10,000-node bulk filtering, live OS NIC bandwidth monitoring, daily/monthly bandwidth quota rules & auto-disconnect, Windows global hotkeys validation, 1-click IPv6/DNS/WebRTC leak audit endpoint, ISO/IEC 18004 QR code Reed-Solomon & UTF-8 round-trip verification (Versions 1–20), Auto-Healing Watchdog, encrypted portable full-profile bundles, 24-hour stability comparison, traffic flow normalization/DNS enrichment/quick-rules, PattNG, NapsternetV, Google 403 checks, ACE Intelligence v2 (hierarchical learning, 7 usage profiles, predictive failover), honest 0–100 node quality scoring, smart server groups, subscription diffing, privacy audit, calibrated censorship detection, outbound URL guards, secret vault, Tor authentication, hardened process supervision (circuit breaker, jittered backoff, PID-independent health checks), real throughput probing, node secret masking, bilingual FA/EN i18n+tooltip parity, and end-to-end HTTP integration tests.
 
 ---
 

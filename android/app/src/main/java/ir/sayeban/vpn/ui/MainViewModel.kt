@@ -38,6 +38,9 @@ import ir.sayeban.vpn.tools.HarvestResult
 import ir.sayeban.vpn.tools.LeakAndQuicReport
 import ir.sayeban.vpn.tools.RiseupResult
 import ir.sayeban.vpn.tools.RuleConflictItem
+import ir.sayeban.vpn.tools.CloudPanelDeployRequest
+import ir.sayeban.vpn.tools.SayebanCloudPanel
+import ir.sayeban.vpn.tools.SayebanCloudPanelBundle
 import ir.sayeban.vpn.tools.ServerlessBundle
 import ir.sayeban.vpn.tools.SidecarStatus
 import ir.sayeban.vpn.tools.SidecarTools
@@ -47,12 +50,31 @@ import ir.sayeban.vpn.tools.WarpAccount
 import ir.sayeban.vpn.tools.WarpTools
 import ir.sayeban.vpn.ui.theme.SAYEBAN_THEME_PRESETS
 import ir.sayeban.vpn.vpn.SayebanVpnService
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.telephony.TelephonyManager
+import ir.sayeban.vpn.model.OperatorProfile
+import ir.sayeban.vpn.tools.CanaryRadarReport
+import ir.sayeban.vpn.tools.CdnFrontScanItem
+import ir.sayeban.vpn.tools.DesktopScanners
+import ir.sayeban.vpn.tools.DnsResolverScanItem
+import ir.sayeban.vpn.tools.RealitySniScanItem
+import ir.sayeban.vpn.tools.ReleaseCheckResult
+import ir.sayeban.vpn.tools.RescueTestReport
+import ir.sayeban.vpn.tools.TlsSanReport
+import ir.sayeban.vpn.tools.UpdateChecker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -105,6 +127,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _serverlessBundle = MutableStateFlow<ServerlessBundle?>(null)
     val serverlessBundle: StateFlow<ServerlessBundle?> = _serverlessBundle.asStateFlow()
 
+    private val _cloudPanelBundle = MutableStateFlow<SayebanCloudPanelBundle?>(null)
+    val cloudPanelBundle: StateFlow<SayebanCloudPanelBundle?> = _cloudPanelBundle.asStateFlow()
+
     private val _firefoxLocations = MutableStateFlow<List<FirefoxLocation>>(SidecarTools.BUILTIN_FIREFOX_LOCATIONS)
     val firefoxLocations: StateFlow<List<FirefoxLocation>> = _firefoxLocations.asStateFlow()
 
@@ -139,9 +164,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val notifications: StateFlow<List<NotificationEntry>> = SyncAndStats.notifications
     val usageStats: StateFlow<List<DailyUsageStat>> = SyncAndStats.usageStats
 
+    // --- v3.9.0 Scanners, Progress, Update Checker & Automation State ---
+    private val _coreDownloadProgress = MutableStateFlow<Pair<Float, String>?>(null)
+    val coreDownloadProgress: StateFlow<Pair<Float, String>?> = _coreDownloadProgress.asStateFlow()
+
+    private val _dnsScanResults = MutableStateFlow<List<DnsResolverScanItem>>(emptyList())
+    val dnsScanResults: StateFlow<List<DnsResolverScanItem>> = _dnsScanResults.asStateFlow()
+
+    private val _realitySniResults = MutableStateFlow<List<RealitySniScanItem>>(emptyList())
+    val realitySniResults: StateFlow<List<RealitySniScanItem>> = _realitySniResults.asStateFlow()
+
+    private val _tlsSanReport = MutableStateFlow<TlsSanReport?>(null)
+    val tlsSanReport: StateFlow<TlsSanReport?> = _tlsSanReport.asStateFlow()
+
+    private val _cdnFrontResults = MutableStateFlow<List<CdnFrontScanItem>>(emptyList())
+    val cdnFrontResults: StateFlow<List<CdnFrontScanItem>> = _cdnFrontResults.asStateFlow()
+
+    private val _canaryReport = MutableStateFlow<CanaryRadarReport?>(null)
+    val canaryReport: StateFlow<CanaryRadarReport?> = _canaryReport.asStateFlow()
+
+    private val _rescueReport = MutableStateFlow<RescueTestReport?>(null)
+    val rescueReport: StateFlow<RescueTestReport?> = _rescueReport.asStateFlow()
+
+    private val _telegramFoundUris = MutableStateFlow<List<String>>(emptyList())
+    val telegramFoundUris: StateFlow<List<String>> = _telegramFoundUris.asStateFlow()
+
+    private val _updateCheck = MutableStateFlow<ReleaseCheckResult?>(null)
+    val updateCheck: StateFlow<ReleaseCheckResult?> = _updateCheck.asStateFlow()
+
+    private var subRefreshJob: Job? = null
+
     init {
         SyncAndStats.ensureLoaded(appCtx)
         refreshExtraCores()
+        scheduleSubAutoRefresh()
     }
 
     private fun isFa(): Boolean = settings.value.language == "fa"
@@ -467,6 +523,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun generateCloudPanel(
+        workerName: String,
+        workerHost: String,
+        cleanIpsText: String,
+        proxyIp: String,
+        themeId: String,
+        enableVless: Boolean,
+        enableTrojan: Boolean,
+        enableCover: Boolean,
+        ports: List<Int>,
+        importNodes: Boolean
+    ) {
+        val cleanList = cleanIpsText.split(',', '\n', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
+        val bundle = SayebanCloudPanel.generateBundle(
+            workerName = workerName,
+            workerHost = workerHost,
+            cleanIps = cleanList,
+            proxyIp = proxyIp,
+            themeId = themeId,
+            enableVless = enableVless,
+            enableTrojan = enableTrojan,
+            enableCoverPage = enableCover,
+            defaultLang = if (isFa()) "fa" else "en",
+            ports = ports
+        )
+        _cloudPanelBundle.value = bundle
+        if (importNodes) {
+            val nodes = listOfNotNull(bundle.vlessNode, bundle.trojanNode)
+            if (nodes.isNotEmpty()) {
+                store.addNodes(nodes)
+            }
+        }
+        _toast.value = if (isFa()) "اسکریپت پنل اختصاصی سایه‌بان تولید شد" else "Sayeban Cloud Panel script generated"
+    }
+
+    fun verifyCloudPanel(accountId: String, apiToken: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "cloud-verify"
+        viewModelScope.launch {
+            val res = SayebanCloudPanel.verifyCredentials(accountId, apiToken)
+            _toolBusy.value = null
+            _toast.value = if (res.ok) {
+                if (isFa()) "دسترسی کلودفلیر تایید شد (${res.subdomain})" else "Cloudflare verified (${res.subdomain})"
+            } else {
+                res.error.ifBlank { if (isFa()) "تایید ناموفق بود" else "Verification failed" }
+            }
+        }
+    }
+
+    fun deployCloudPanel(req: CloudPanelDeployRequest) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "cloud-deploy"
+        viewModelScope.launch {
+            val res = SayebanCloudPanel.deployWorker(req)
+            _cloudPanelBundle.value = res
+            _toolBusy.value = null
+            if (res.deployed) {
+                if (req.importNodes) {
+                    val nodes = listOfNotNull(res.vlessNode, res.trojanNode)
+                    if (nodes.isNotEmpty()) store.addNodes(nodes)
+                }
+                _toast.value = if (isFa()) "پنل سایه‌بان با یک کلیک مستقر شد!" else "Sayeban Cloud Panel deployed!"
+            } else {
+                _toast.value = res.error.ifBlank { if (isFa()) "استقرار ناموفق بود" else "Deploy failed" }
+            }
+        }
+    }
+
     fun runDpiProbe(host: String, port: Int, sni: String) {
         if (_toolBusy.value != null) return
         _toolBusy.value = "dpi"
@@ -675,10 +799,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.updateSettings {
             it.copy(
                 themeId = preset.id,
-                darkTheme = !preset.isLight,
-                cardStyle = preset.defaultCardStyle,
-                cornerStyle = preset.defaultCornerStyle,
-                density = preset.defaultDensity
+                darkTheme = !preset.isLight
             )
         }
     }
@@ -911,17 +1032,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadExtraCore(id: String) {
         if (_toolBusy.value != null) return
         _toolBusy.value = "core_$id"
+        _coreDownloadProgress.value = 0.02f to (if (isFa()) "در حال آماده‌سازی..." else "Preparing...")
         viewModelScope.launch {
-            ExtraCoresManager.downloadLatestForAndroid(appCtx, id) { msg ->
-                _toast.value = msg
-            }.onSuccess { ver ->
+            ExtraCoresManager.downloadLatestForAndroid(
+                context = appCtx,
+                id = id,
+                onStatus = { msg -> _toast.value = msg },
+                onProgress = { pct, label -> _coreDownloadProgress.value = pct to label }
+            ).onSuccess { ver ->
                 _toast.value = if (isFa()) "هسته $id نصب شد ($ver)" else "Installed $id ($ver)"
                 refreshExtraCores()
             }.onFailure { err ->
                 _toast.value = err.message ?: "Download failed"
             }
+            _coreDownloadProgress.value = null
             _toolBusy.value = null
         }
+    }
+
+    fun probePsiphonTunnel(port: Int = 10824) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "psiphon_probe"
+        viewModelScope.launch {
+            ExtraCoresManager.probePsiphonLocalTunnel(port)
+                .onSuccess { ms ->
+                    _toast.value = if (isFa()) "تونل سایفون سالم است (${ms}ms)" else "Psiphon tunnel OK (${ms}ms)"
+                }.onFailure { err ->
+                    _toast.value = if (isFa()) "تونل سایفون پاسخ نداد: ${err.message}" else "Psiphon probe failed: ${err.message}"
+                }
+            _toolBusy.value = null
+        }
+    }
+
+    fun openOfficialPsiphonApp(): Boolean {
+        val pm = appCtx.packageManager
+        val pkgs = listOf("com.psiphon3.subscription", "com.psiphon3")
+        for (pkg in pkgs) {
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { appCtx.startActivity(intent); return true }
+            }
+        }
+        _toast.value = if (isFa()) "اپ رسمی سایفون روی گوشی نصب نیست" else "Official Psiphon app not installed"
+        return false
     }
 
     fun startExtraCore(id: String, psiphonCountry: String = "AUTO") {
@@ -1037,6 +1191,249 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearUsageStats() {
         SyncAndStats.clearUsage(appCtx)
         _toast.value = if (isFa()) "آمار مصرف پاک شد" else "Usage stats cleared"
+    }
+
+    // --- v3.9.0 Reliability, Quota, Operator Profiles, Update Checker & Desktop Scanners ---
+
+    fun setAutoFailoverEnabled(enabled: Boolean) {
+        store.updateSettings { it.copy(autoFailoverEnabled = enabled) }
+    }
+
+    fun setSubAutoRefreshHours(hours: Int) {
+        store.updateSettings { it.copy(subAutoRefreshHours = hours.coerceIn(0, 72)) }
+        scheduleSubAutoRefresh()
+    }
+
+    private fun scheduleSubAutoRefresh() {
+        subRefreshJob?.cancel()
+        val hours = settings.value.subAutoRefreshHours
+        if (hours <= 0) return
+        subRefreshJob = viewModelScope.launch {
+            while (isActive) {
+                delay(hours * 3_600_000L)
+                if (subscriptions.value.isNotEmpty() && !_busySubs.value) {
+                    refreshAllSubscriptions()
+                }
+            }
+        }
+    }
+
+    fun trimTopNodes(keepCount: Int) {
+        val removed = store.trimTopNodes(keepCount)
+        _toast.value = if (removed > 0) {
+            if (isFa()) "$removed سرور کندتر حذف شد؛ بهترین $keepCount سرور ماند" else "Kept top $keepCount, removed $removed"
+        } else {
+            if (isFa()) "تعداد سرورها کمتر یا مساوی $keepCount است" else "Node count is already <= $keepCount"
+        }
+    }
+
+    fun setDailyQuotaMb(mb: Int) {
+        store.updateSettings { it.copy(dailyQuotaMb = mb.coerceAtLeast(0)) }
+    }
+
+    fun setMonthlyQuotaMb(mb: Int) {
+        store.updateSettings { it.copy(monthlyQuotaMb = mb.coerceAtLeast(0)) }
+    }
+
+    fun setQuotaAutoDisconnect(enabled: Boolean) {
+        store.updateSettings { it.copy(quotaAutoDisconnect = enabled) }
+    }
+
+    fun detectCurrentNetworkKey(): Pair<String, String> {
+        return runCatching {
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                return "wifi" to (if (isFa()) "Wi-Fi" else "Wi-Fi")
+            }
+            val tm = appCtx.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            val op = tm.networkOperatorName.orEmpty().lowercase(Locale.US)
+            when {
+                op.contains("irancell") || op.contains("mtn") -> "irancell" to (if (isFa()) "ایرانسل" else "Irancell")
+                op.contains("mci") || op.contains("hamrah") || op.contains("ir-mci") -> "mci" to (if (isFa()) "همراه اول" else "MCI")
+                op.contains("rightel") -> "rightel" to (if (isFa()) "رایتل" else "Rightel")
+                op.contains("shatel") -> "shatel" to (if (isFa()) "شاتل" else "Shatel")
+                op.contains("tci") || op.contains("mokhaberat") -> "mokhaberat" to (if (isFa()) "مخابرات" else "Mokhaberat")
+                else -> "cellular" to (if (isFa()) "دیتای موبایل" else "Mobile Data")
+            }
+        }.getOrDefault("wifi" to "Wi-Fi")
+    }
+
+    fun saveOperatorProfileForCurrentNetwork() {
+        val (key, label) = detectCurrentNetworkKey()
+        val s = settings.value
+        val profile = OperatorProfile(
+            key = key,
+            label = label,
+            nodeId = s.selectedNodeId.orEmpty(),
+            fragmentEnabled = s.fragmentEnabled,
+            dnsServer = s.dnsServer,
+            routingMode = s.routingMode
+        )
+        store.updateSettings { cur ->
+            val next = cur.operatorProfiles.filterNot { it.key == key } + profile
+            cur.copy(operatorProfiles = next)
+        }
+        _toast.value = if (isFa()) "پروفایل «$label» ذخیره شد" else "Saved profile for $label"
+    }
+
+    fun applyOperatorProfile(key: String) {
+        val p = settings.value.operatorProfiles.firstOrNull { it.key == key } ?: return
+        store.updateSettings { cur ->
+            cur.copy(
+                selectedNodeId = p.nodeId.takeIf { id -> id.isNotBlank() && nodes.value.any { n -> n.id == id } } ?: cur.selectedNodeId,
+                fragmentEnabled = p.fragmentEnabled,
+                dnsServer = p.dnsServer.ifBlank { cur.dnsServer },
+                routingMode = p.routingMode
+            )
+        }
+        _toast.value = if (isFa()) "پروفایل «${p.label}» اعمال شد" else "Applied profile ${p.label}"
+    }
+
+    fun deleteOperatorProfile(key: String) {
+        store.updateSettings { cur ->
+            cur.copy(operatorProfiles = cur.operatorProfiles.filterNot { it.key == key })
+        }
+    }
+
+    fun checkForUpdates() {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "update"
+        viewModelScope.launch {
+            val res = UpdateChecker.checkLatestRelease(settings.value.githubRepo)
+            _updateCheck.value = res
+            _toolBusy.value = null
+            if (!res.ok) {
+                _toast.value = res.error
+            } else if (!res.hasUpdate) {
+                _toast.value = if (isFa()) "آخرین نسخه نصب است (v${res.currentVersion})" else "You are up to date (v${res.currentVersion})"
+            }
+        }
+    }
+
+    fun clearUpdateCheck() {
+        _updateCheck.value = null
+    }
+
+    fun scanDnsResolvers(testDomain: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "dns_scan"
+        viewModelScope.launch {
+            _dnsScanResults.value = DesktopScanners.scanDnsResolvers(testDomain)
+            _toolBusy.value = null
+            val ok = _dnsScanResults.value.count { it.ok && !it.poisoned }
+            _toast.value = if (isFa()) "اسکن DNS تمام شد ($ok سالم)" else "DNS scan done ($ok clean)"
+        }
+    }
+
+    fun scanRealitySnis(targetHost: String, port: Int) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "sni_scan"
+        viewModelScope.launch {
+            _realitySniResults.value = DesktopScanners.scanRealitySnis(targetHost, port)
+            _toolBusy.value = null
+            val ok = _realitySniResults.value.count { it.ok }
+            _toast.value = if (isFa()) "اسکن SNI تمام شد ($ok سالم)" else "SNI scan done ($ok OK)"
+        }
+    }
+
+    fun applySniToSelectedNode(sni: String) {
+        val node = store.selectedNode() ?: run {
+            _toast.value = if (isFa()) "ابتدا یک سرور انتخاب کنید" else "Select a server first"
+            return
+        }
+        store.upsertNode(node.copy(sni = sni.trim()))
+        _toast.value = if (isFa()) "SNI به «${node.name}» اعمال شد: $sni" else "Applied SNI $sni to ${node.name}"
+    }
+
+    fun inspectTlsSans(host: String, port: Int) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "tls_san"
+        viewModelScope.launch {
+            val rep = DesktopScanners.inspectTlsCertSans(host, port)
+            _tlsSanReport.value = rep
+            _toolBusy.value = null
+            _toast.value = if (rep.ok) {
+                if (isFa()) "${rep.sans.size} دامنه همسایه (SAN) یافت شد" else "Found ${rep.sans.size} SANs"
+            } else rep.error
+        }
+    }
+
+    fun scanCdnFronting(hostHeader: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "cdn_front"
+        viewModelScope.launch {
+            _cdnFrontResults.value = DesktopScanners.scanCdnFrontEdges(hostHeader)
+            _toolBusy.value = null
+            val ok = _cdnFrontResults.value.count { it.ok }
+            _toast.value = if (isFa()) "اسکن CDN Fronting تمام شد ($ok سالم)" else "CDN Fronting done ($ok OK)"
+        }
+    }
+
+    fun runCanaryRadar() {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "canary"
+        viewModelScope.launch {
+            val rep = DesktopScanners.runCanaryRadar(appCtx)
+            _canaryReport.value = rep
+            _toolBusy.value = null
+            _toast.value = if (isFa()) rep.summaryFa else rep.summaryEn
+        }
+    }
+
+    fun sendSpaKnock(host: String, port: Int, secret: String, tag: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "spa"
+        viewModelScope.launch {
+            DesktopScanners.sendSpaKnock(host, port, secret, tag)
+                .onSuccess { _toast.value = it }
+                .onFailure { _toast.value = it.message ?: "SPA error" }
+            _toolBusy.value = null
+        }
+    }
+
+    fun runRescueTest() {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "rescue"
+        viewModelScope.launch {
+            val rep = DesktopScanners.runRescueTest()
+            _rescueReport.value = rep
+            _toolBusy.value = null
+            _toast.value = if (isFa()) rep.recommendedActionFa else rep.recommendedActionEn
+        }
+    }
+
+    fun importSlipNetUri(uri: String) {
+        val parsed = DesktopScanners.parseSlipNetUri(uri)
+        if (parsed == null) {
+            _toast.value = if (isFa()) "لینک slipnet:// نامعتبر است" else "Invalid slipnet:// URI"
+            return
+        }
+        val node = DesktopScanners.toSlipNetNode(parsed)
+        store.addNodes(listOf(node))
+        store.updateSettings { it.copy(selectedNodeId = node.id) }
+        _toast.value = if (isFa()) "سرور محلی SlipNet (${parsed.domain}) اضافه شد" else "Added SlipNet node"
+    }
+
+    fun fetchTelegramDrops(botToken: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "tg_drop"
+        viewModelScope.launch {
+            DesktopScanners.fetchTelegramBotDrops(botToken)
+                .onSuccess { list ->
+                    _telegramFoundUris.value = list
+                    if (list.isNotEmpty()) {
+                        val added = importFromText(list.joinToString("\n"))
+                        _toast.value = if (isFa()) "$added سرور از تلگرام اضافه شد" else "Added $added from Telegram"
+                    } else {
+                        _toast.value = if (isFa()) "کانفیگی در پیام‌های اخیر ربات یافت نشد" else "No configs found in bot updates"
+                    }
+                }.onFailure { err ->
+                    _toast.value = err.message ?: "Telegram error"
+                }
+            _toolBusy.value = null
+        }
     }
 
     fun selectedNode(): NodeItem? = store.selectedNode()

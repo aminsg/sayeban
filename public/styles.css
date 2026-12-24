@@ -2578,6 +2578,288 @@ html[data-theme="stealth-oled"] {
   --border-glow: rgba(255, 255, 255, 0.5);
 }
 
+/* 21. Crimson Ops — dark tactical ruby & obsidian */
+html[data-theme="crimson-ops"] {
+  --bg: #100407;
+  --bg-radial: radial-gradient(circle at 18% 0%, rgba(244, 63, 94, 0.16), transparent 46%), radial-gradient(circle at 86% 18%, rgba(251, 113, 133, 0.08), transparent 40%);
+  --surface: rgba(30, 10, 15, 0.88);
+  --surface-2: rgba(45, 14, 22, 0.9);
+  --surface-3: rgba(62, 20, 31, 0.92);
+  --sidebar-bg: #14060a;
+  --topbar-bg: rgba(16, 4, 7, 0.94);
+  --card-inner-bg: rgba(24, 7, 12, 0.72);
+  --card-deep-bg: #0c0305;
+  --input-bg: rgba(12, 3, 5, 0.78);
+  --btn-ghost-bg: rgba(255, 241, 242, 0.06);
+  --primary-btn-bg: rgba(244, 63, 94, 0.2);
+  --primary-btn-hover-bg: rgba(244, 63, 94, 0.3);
+  --modal-bg: #1a080d;
+  --modal-foot-bg: #110407;
+  --toast-bg: #260b12;
+  --mob-nav-bg: #120508;
+  --lock-bg: #0e0306;
+  --table-head-bg: rgba(40, 12, 19, 0.9);
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(244, 63, 94, 0.22), #100407 74%);
+  --option-bg: #1d090e;
+  --text: #fff1f2;
+  --text-dim: #fecdd3;
+  --text-muted: #fb7185;
+  --teal: #f43f5e;
+  --cyan: #fb7185;
+  --indigo: #e11d48;
+  --accent-soft: rgba(244, 63, 94, 0.16);
+  --border: rgba(244, 63, 94, 0.26);
+  --border-soft: rgba(255, 241, 242, 0.09);
+  --border-glow: rgba(244, 63, 94, 0.55);
+}
+
+/* 22. Aurora Jade — lush dark emerald & mint glow */
+html[data-theme="aurora-jade"] {
+  --bg: #03110d;
+  --bg-radial: radial-gradient(circle at 12% 10%, rgba(52, 211, 153, 0.18), transparent 45%), radial-gradient(circle at 88% 82%, rgba(45, 212, 191, 0.12), transparent 42%);
+  --surface: rgba(8, 32, 26, 0.84);
+  --surface-2: rgba(11, 43, 35, 0.88);
+  --surface-3: rgba(16, 56, 46, 0.9);
+  --sidebar-bg: #051812;
+  --topbar-bg: rgba(3, 17, 13, 0.92);
+  --card-inner-bg: rgba(6, 26, 20, 0.72);
+  --card-deep-bg: #020c09;
+  --input-bg: rgba(3, 15, 11, 0.78);
+  --btn-ghost-bg: rgba(236, 253, 245, 0.06);
+  --primary-btn-bg: rgba(52, 211, 153, 0.2);
+  --primary-btn-hover-bg: rgba(52, 211, 153, 0.3);
+  --modal-bg: #072019;
+  --modal-foot-bg: #04130f;
+  --toast-bg: #0c3127;
+  --mob-nav-bg: #041410;
+  --lock-bg: #020d0a;
+  --table-head-bg: rgba(10, 39, 31, 0.9);
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(52, 211, 153, 0.24), #03110d 74%);
+  --option-bg: #08231b;
+  --text: #ecfdf5;
+  --text-dim: #a7f3d0;
+  --text-muted: #6ee7b7;
+  --teal: #34d399;
+  --cyan: #2dd4bf;
+  --indigo: #10b981;
+  --accent-soft: rgba(52, 211, 153, 0.16);
+  --border: rgba(52, 211, 153, 0.24);
+  --border-soft: rgba(236, 253, 245, 0.09);
+  --border-glow: rgba(52, 211, 153, 0.52);
+}
+
+/* 23. Desert Mirage — warm dark terracotta & sunset copper */
+html[data-theme="desert-mirage"] {
+  --bg: #120905;
+  --bg-radial: radial-gradient(circle at 20% 0%, rgba(234, 88, 12, 0.18), transparent 46%), radial-gradient(circle at 80% 90%, rgba(245, 158, 11, 0.1), transparent 44%);
+  --surface: rgba(34, 18, 11, 0.9);
+  --surface-2: rgba(46, 24, 15, 0.92);
+  --surface-3: rgba(60, 32, 20, 0.94);
+  --sidebar-bg: #180c07;
+  --topbar-bg: rgba(18, 9, 5, 0.95);
+  --card-inner-bg: rgba(27, 14, 8, 0.78);
+  --card-deep-bg: #0d0603;
+  --input-bg: rgba(14, 7, 4, 0.8);
+  --btn-ghost-bg: rgba(255, 237, 213, 0.06);
+  --primary-btn-bg: rgba(249, 115, 22, 0.2);
+  --primary-btn-hover-bg: rgba(249, 115, 22, 0.3);
+  --modal-bg: #1e1009;
+  --modal-foot-bg: #120905;
+  --toast-bg: #2e180d;
+  --mob-nav-bg: #150a06;
+  --lock-bg: #100704;
+  --table-head-bg: rgba(42, 22, 13, 0.92);
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(249, 115, 22, 0.24), #120905 74%);
+  --option-bg: #22120b;
+  --text: #fff7ed;
+  --text-dim: #fed7aa;
+  --text-muted: #fdba74;
+  --teal: #f97316;
+  --cyan: #fbbf24;
+  --indigo: #ea580c;
+  --accent-soft: rgba(249, 115, 22, 0.16);
+  --border: rgba(249, 115, 22, 0.24);
+  --border-soft: rgba(255, 237, 213, 0.09);
+  --border-glow: rgba(249, 115, 22, 0.54);
+}
+
+/* 24. Arctic Frost — ultra crisp bright icy light mode */
+html[data-theme="arctic-frost"] {
+  --bg: #eef6ff;
+  --bg-radial: radial-gradient(circle at 10% 0%, rgba(14, 165, 233, 0.12), transparent 44%), radial-gradient(circle at 90% 90%, rgba(56, 189, 248, 0.1), transparent 42%);
+  --surface: rgba(255, 255, 255, 0.9);
+  --surface-2: #f0f9ff;
+  --surface-3: #e0f2fe;
+  --sidebar-bg: #f8fbff;
+  --topbar-bg: rgba(248, 251, 255, 0.94);
+  --card-inner-bg: #f4f9ff;
+  --card-deep-bg: #e8f2fc;
+  --input-bg: #ffffff;
+  --btn-ghost-bg: rgba(2, 132, 199, 0.08);
+  --primary-btn-bg: rgba(2, 132, 199, 0.14);
+  --primary-btn-hover-bg: rgba(2, 132, 199, 0.22);
+  --modal-bg: #ffffff;
+  --modal-foot-bg: #f0f9ff;
+  --toast-bg: #0c4a6e;
+  --mob-nav-bg: #f8fbff;
+  --lock-bg: #eef6ff;
+  --table-head-bg: #e0f2fe;
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(2, 132, 199, 0.16), #e0f2fe 74%);
+  --option-bg: #ffffff;
+  --text: #0f172a;
+  --text-dim: #334155;
+  --text-muted: #64748b;
+  --teal: #0284c7;
+  --cyan: #0ea5e9;
+  --indigo: #2563eb;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --border: rgba(2, 132, 199, 0.22);
+  --border-soft: rgba(15, 23, 42, 0.08);
+  --border-glow: rgba(2, 132, 199, 0.45);
+}
+html[data-theme="arctic-frost"] .toast { color: #f0f9ff; }
+
+/* 25. Vapor Sunset — twilight plum & electric coral */
+html[data-theme="vapor-sunset"] {
+  --bg: #13081f;
+  --bg-radial: radial-gradient(circle at 16% 10%, rgba(251, 113, 133, 0.2), transparent 46%), radial-gradient(circle at 86% 84%, rgba(192, 132, 252, 0.18), transparent 46%);
+  --surface: rgba(34, 15, 52, 0.82);
+  --surface-2: rgba(46, 20, 70, 0.86);
+  --surface-3: rgba(60, 28, 88, 0.88);
+  --sidebar-bg: #190b28;
+  --topbar-bg: rgba(19, 8, 31, 0.92);
+  --card-inner-bg: rgba(26, 12, 41, 0.72);
+  --card-deep-bg: #0e0518;
+  --input-bg: rgba(15, 6, 24, 0.78);
+  --btn-ghost-bg: rgba(255, 241, 242, 0.07);
+  --primary-btn-bg: rgba(251, 113, 133, 0.2);
+  --primary-btn-hover-bg: rgba(251, 113, 133, 0.3);
+  --modal-bg: #1f0e31;
+  --modal-foot-bg: #140821;
+  --toast-bg: #2e1547;
+  --mob-nav-bg: #160924;
+  --lock-bg: #10061a;
+  --table-head-bg: rgba(42, 19, 64, 0.9);
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(251, 113, 133, 0.24), #13081f 74%);
+  --option-bg: #231036;
+  --text: #fdf4ff;
+  --text-dim: #f5d0fe;
+  --text-muted: #e879f9;
+  --teal: #fb7185;
+  --cyan: #c084fc;
+  --indigo: #a855f7;
+  --accent-soft: rgba(251, 113, 133, 0.16);
+  --border: rgba(251, 113, 133, 0.24);
+  --border-soft: rgba(253, 244, 255, 0.09);
+  --border-glow: rgba(251, 113, 133, 0.54);
+}
+
+/* 26. Graphite Pro — neutral matte studio slate */
+html[data-theme="graphite-pro"] {
+  --bg: #111317;
+  --bg-radial: radial-gradient(circle at 22% 0%, rgba(148, 163, 184, 0.09), transparent 45%);
+  --surface: #1a1d24;
+  --surface-2: #222630;
+  --surface-3: #2b303c;
+  --sidebar-bg: #15181e;
+  --topbar-bg: rgba(17, 19, 23, 0.95);
+  --card-inner-bg: #171a20;
+  --card-deep-bg: #0e1014;
+  --input-bg: #121419;
+  --btn-ghost-bg: rgba(255, 255, 255, 0.06);
+  --primary-btn-bg: rgba(96, 165, 250, 0.2);
+  --primary-btn-hover-bg: rgba(96, 165, 250, 0.3);
+  --modal-bg: #1b1e26;
+  --modal-foot-bg: #13161c;
+  --toast-bg: #262b36;
+  --mob-nav-bg: #14171c;
+  --lock-bg: #0f1115;
+  --table-head-bg: #20242d;
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(96, 165, 250, 0.18), #111317 74%);
+  --option-bg: #1e222b;
+  --text: #f1f5f9;
+  --text-dim: #cbd5e1;
+  --text-muted: #94a3b8;
+  --teal: #60a5fa;
+  --cyan: #38bdf8;
+  --indigo: #818cf8;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --border: rgba(148, 163, 184, 0.2);
+  --border-soft: rgba(255, 255, 255, 0.07);
+  --border-glow: rgba(96, 165, 250, 0.48);
+}
+
+/* 27. Forest Sage — calm organic light botanical theme */
+html[data-theme="forest-sage"] {
+  --bg: #f2f7f3;
+  --bg-radial: radial-gradient(circle at 12% 10%, rgba(22, 163, 74, 0.08), transparent 45%);
+  --surface: #fbfdfb;
+  --surface-2: #edf4ee;
+  --surface-3: #e1ede3;
+  --sidebar-bg: #e7f0e8;
+  --topbar-bg: rgba(242, 247, 243, 0.95);
+  --card-inner-bg: #f0f6f1;
+  --card-deep-bg: #e4ede5;
+  --input-bg: #ffffff;
+  --btn-ghost-bg: rgba(21, 128, 61, 0.08);
+  --primary-btn-bg: rgba(21, 128, 61, 0.14);
+  --primary-btn-hover-bg: rgba(21, 128, 61, 0.22);
+  --modal-bg: #ffffff;
+  --modal-foot-bg: #edf4ee;
+  --toast-bg: #14532d;
+  --mob-nav-bg: #e7f0e8;
+  --lock-bg: #f2f7f3;
+  --table-head-bg: #e3efe5;
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(21, 128, 61, 0.15), #e4ede5 74%);
+  --option-bg: #ffffff;
+  --text: #14261c;
+  --text-dim: #2f4f3c;
+  --text-muted: #587865;
+  --teal: #15803d;
+  --cyan: #0d9488;
+  --indigo: #166534;
+  --accent-soft: rgba(21, 128, 61, 0.12);
+  --border: rgba(21, 128, 61, 0.2);
+  --border-soft: rgba(20, 38, 28, 0.08);
+  --border-glow: rgba(21, 128, 61, 0.44);
+}
+html[data-theme="forest-sage"] .toast { color: #f0fdf4; }
+
+/* 28. Cobalt Neon — high-energy electric cobalt blue */
+html[data-theme="cobalt-neon"] {
+  --bg: #03091a;
+  --bg-radial: radial-gradient(circle at 18% 0%, rgba(59, 130, 246, 0.2), transparent 46%), radial-gradient(circle at 86% 84%, rgba(34, 211, 238, 0.14), transparent 44%);
+  --surface: rgba(8, 21, 52, 0.86);
+  --surface-2: rgba(12, 30, 72, 0.9);
+  --surface-3: rgba(16, 40, 94, 0.92);
+  --sidebar-bg: #05102b;
+  --topbar-bg: rgba(3, 9, 26, 0.94);
+  --card-inner-bg: rgba(6, 17, 42, 0.74);
+  --card-deep-bg: #020612;
+  --input-bg: rgba(3, 9, 24, 0.8);
+  --btn-ghost-bg: rgba(219, 234, 254, 0.07);
+  --primary-btn-bg: rgba(59, 130, 246, 0.22);
+  --primary-btn-hover-bg: rgba(59, 130, 246, 0.34);
+  --modal-bg: #071638;
+  --modal-foot-bg: #040c21;
+  --toast-bg: #0d2458;
+  --mob-nav-bg: #040e24;
+  --lock-bg: #020714;
+  --table-head-bg: rgba(10, 26, 64, 0.92);
+  --power-core-bg: radial-gradient(circle at 50% 35%, rgba(59, 130, 246, 0.26), #03091a 74%);
+  --option-bg: #08183d;
+  --text: #eff6ff;
+  --text-dim: #bfdbfe;
+  --text-muted: #60a5fa;
+  --teal: #38bdf8;
+  --cyan: #22d3ee;
+  --indigo: #3b82f6;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --border: rgba(59, 130, 246, 0.28);
+  --border-soft: rgba(219, 234, 254, 0.09);
+  --border-glow: rgba(56, 189, 248, 0.56);
+}
+
 /* ============================================================================
    v2.2.0 — UI Component Styles
    ============================================================================ */

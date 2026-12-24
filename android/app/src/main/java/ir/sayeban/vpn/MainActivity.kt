@@ -2,9 +2,12 @@ package ir.sayeban.vpn
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -68,6 +71,7 @@ import ir.sayeban.vpn.ui.theme.AmberWarn
 import ir.sayeban.vpn.ui.theme.CyanAccent
 import ir.sayeban.vpn.ui.theme.GreenOk
 import ir.sayeban.vpn.ui.theme.RedErr
+import ir.sayeban.vpn.tools.QrCodeDialog
 import ir.sayeban.vpn.ui.theme.SayebanTheme
 import ir.sayeban.vpn.vpn.SayebanVpnService
 import java.text.SimpleDateFormat
@@ -102,6 +106,7 @@ class MainActivity : ComponentActivity() {
             val cfIpScan by viewModel.cfIpScan.collectAsState()
             val dpiReport by viewModel.dpiReport.collectAsState()
             val serverlessBundle by viewModel.serverlessBundle.collectAsState()
+            val cloudPanelBundle by viewModel.cloudPanelBundle.collectAsState()
             val firefoxLocations by viewModel.firefoxLocations.collectAsState()
             val firefoxStatus by viewModel.firefoxStatus.collectAsState()
             val sidecarStatuses by viewModel.sidecarStatuses.collectAsState()
@@ -114,6 +119,15 @@ class MainActivity : ComponentActivity() {
             val lastGistId by viewModel.lastGistId.collectAsState()
             val notifications by viewModel.notifications.collectAsState()
             val usageStats by viewModel.usageStats.collectAsState()
+            val coreDownloadProgress by viewModel.coreDownloadProgress.collectAsState()
+            val dnsScanResults by viewModel.dnsScanResults.collectAsState()
+            val realitySniResults by viewModel.realitySniResults.collectAsState()
+            val tlsSanReport by viewModel.tlsSanReport.collectAsState()
+            val cdnFrontResults by viewModel.cdnFrontResults.collectAsState()
+            val canaryReport by viewModel.canaryReport.collectAsState()
+            val rescueReport by viewModel.rescueReport.collectAsState()
+            val telegramFoundUris by viewModel.telegramFoundUris.collectAsState()
+            val updateCheck by viewModel.updateCheck.collectAsState()
 
             val fa = settings.language == "fa"
             val layoutDir = if (fa) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -124,6 +138,8 @@ class MainActivity : ComponentActivity() {
             var showLogs by remember { mutableStateOf(false) }
             var showNotifications by remember { mutableStateOf(false) }
             var pendingBinaryId by remember { mutableStateOf<String?>(null) }
+            var pendingNpvsContent by remember { mutableStateOf<String?>(null) }
+            var qrDialogState by remember { mutableStateOf<Pair<String, String>?>(null) }
 
             val notifLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
@@ -150,6 +166,99 @@ class MainActivity : ComponentActivity() {
                 pendingBinaryId = null
                 if (uri != null && targetId != null) {
                     viewModel.importSidecarBinary(targetId, uri)
+                }
+            }
+
+            val backupExportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(viewModel.exportBackupJson().toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        viewModel.showMessage(if (fa) "فایل بکاپ ذخیره شد" else "Backup file saved")
+                    }.onFailure {
+                        viewModel.showMessage(it.message ?: "Save failed")
+                    }
+                }
+            }
+
+            val backupImportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    }.onSuccess { text ->
+                        if (text.isNotBlank()) viewModel.importBackupJson(text)
+                    }.onFailure {
+                        viewModel.showMessage(it.message ?: "Read failed")
+                    }
+                }
+            }
+
+            val npvsExportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/octet-stream")
+            ) { uri ->
+                val payload = pendingNpvsContent
+                pendingNpvsContent = null
+                if (uri != null && !payload.isNullOrBlank()) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(payload.toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        viewModel.showMessage(if (fa) "فایل .npvs ذخیره شد" else ".npvs file saved")
+                    }.onFailure {
+                        viewModel.showMessage(it.message ?: "Save failed")
+                    }
+                }
+            }
+
+            val npvsImportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    }.onSuccess { text ->
+                        if (text.isNotBlank()) viewModel.importNapsternet(text, "")
+                    }.onFailure {
+                        viewModel.showMessage(it.message ?: "Read failed")
+                    }
+                }
+            }
+
+            val qrScanLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    val scanned = result.data?.getStringExtra("SCAN_RESULT").orEmpty()
+                    if (scanned.isNotBlank()) viewModel.importFromText(scanned)
+                }
+            }
+
+            val launchQrScanner: () -> Unit = {
+                val intent = Intent("com.google.zxing.client.android.SCAN").apply {
+                    putExtra("SCAN_MODE", "QR_CODE_MODE")
+                }
+                try {
+                    qrScanLauncher.launch(intent)
+                } catch (_: Exception) {
+                    viewModel.showMessage(
+                        if (fa) "اپلیکیشن اسکنر QR (مثل ZXing) نصب نیست؛ از کلیپ‌بورد ایمپورت کنید."
+                        else "No QR scanner app found; paste the link from clipboard."
+                    )
+                }
+            }
+
+            val openVpnSettings: () -> Unit = {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                }.onFailure {
+                    viewModel.showMessage(if (fa) "باز کردن تنظیمات VPN سیستم ممکن نشد" else "Unable to open system VPN settings")
                 }
             }
 
@@ -340,6 +449,9 @@ class MainActivity : ComponentActivity() {
                                                 onPingAll = { viewModel.pingAll() },
                                                 onImportText = { viewModel.importFromText(it) },
                                                 onExportNodeJson = { viewModel.exportNodeConfigJson(it) },
+                                                onShowQr = { title, payload -> qrDialogState = title to payload },
+                                                onScanQr = launchQrScanner,
+                                                onTrimTop = { viewModel.trimTopNodes(it) },
                                                 onNotify = { viewModel.showMessage(it) }
                                             )
                                         } else {
@@ -352,6 +464,7 @@ class MainActivity : ComponentActivity() {
                                                 onRefresh = { viewModel.refreshSubscription(it) },
                                                 onRefreshAll = { viewModel.refreshAllSubscriptions() },
                                                 onDelete = { viewModel.removeSubscription(it) },
+                                                onShowQr = { title, payload -> qrDialogState = title to payload },
                                                 onNotify = { viewModel.showMessage(it) }
                                             )
                                         }
@@ -394,6 +507,28 @@ class MainActivity : ComponentActivity() {
                                         onClearUsage = { viewModel.clearUsageStats() },
                                         onExportNpvtAll = { viewModel.exportNpvtAll() },
                                         onExportNpvsAll = { viewModel.exportNpvsAll(it) },
+                                        dnsScanResults = dnsScanResults,
+                                        realitySniResults = realitySniResults,
+                                        tlsSanReport = tlsSanReport,
+                                        cdnFrontResults = cdnFrontResults,
+                                        canaryReport = canaryReport,
+                                        rescueReport = rescueReport,
+                                        telegramFoundUris = telegramFoundUris,
+                                        onScanDns = { viewModel.scanDnsResolvers(it) },
+                                        onScanRealitySni = { h, p -> viewModel.scanRealitySnis(h, p) },
+                                        onApplySni = { viewModel.applySniToSelectedNode(it) },
+                                        onInspectTlsSan = { h, p -> viewModel.inspectTlsSans(h, p) },
+                                        onScanCdnFront = { viewModel.scanCdnFronting(it) },
+                                        onRunCanary = { viewModel.runCanaryRadar() },
+                                        onSendSpa = { h, p, sec, tag -> viewModel.sendSpaKnock(h, p, sec, tag) },
+                                        onRunRescue = { viewModel.runRescueTest() },
+                                        onImportSlipNet = { viewModel.importSlipNetUri(it) },
+                                        onFetchTelegram = { viewModel.fetchTelegramDrops(it) },
+                                        onExportNpvsFile = { content ->
+                                            pendingNpvsContent = content
+                                            npvsExportLauncher.launch("sayeban-configs.npvs")
+                                        },
+                                        onImportNpvsFile = { npvsImportLauncher.launch(arrayOf("*/*")) },
                                         onNotify = { viewModel.showMessage(it) }
                                     )
                                     3 -> ToolsScreen(
@@ -422,6 +557,12 @@ class MainActivity : ComponentActivity() {
                                         onGenerateServerless = { p, h, u, ip, path, add ->
                                             viewModel.generateServerless(p, h, u, ip, path, add)
                                         },
+                                        cloudPanelBundle = cloudPanelBundle,
+                                        onGenerateCloudPanel = { name, host, ips, pip, theme, vless, trojan, cover, ports, imp ->
+                                            viewModel.generateCloudPanel(name, host, ips, pip, theme, vless, trojan, cover, ports, imp)
+                                        },
+                                        onVerifyCloudPanel = { acc, tok -> viewModel.verifyCloudPanel(acc, tok) },
+                                        onDeployCloudPanel = { req -> viewModel.deployCloudPanel(req) },
                                         onProbeDpi = { h, p, s -> viewModel.runDpiProbe(h, p, s) },
                                         onEnableFragment = {
                                             viewModel.setFragmentEnabled(true)
@@ -450,6 +591,13 @@ class MainActivity : ComponentActivity() {
                                         onDownloadCore = { viewModel.downloadExtraCore(it) },
                                         onStartCore = { id, country -> viewModel.startExtraCore(id, country) },
                                         onStopCore = { viewModel.stopExtraCore(it) },
+                                        coreDownloadProgress = coreDownloadProgress,
+                                        onProbePsiphon = { viewModel.probePsiphonTunnel(it) },
+                                        onOpenPsiphonApp = {
+                                            if (!viewModel.openOfficialPsiphonApp()) {
+                                                viewModel.showMessage(if (fa) "اپلیکیشن رسمی سایفون روی گوشی نصب نیست" else "Official Psiphon app is not installed")
+                                            }
+                                        },
                                         onNotify = { viewModel.showMessage(it) }
                                     )
                                     else -> SettingsScreen(
@@ -488,6 +636,18 @@ class MainActivity : ComponentActivity() {
                                         onExportJson = { viewModel.exportSelectedConfigJson() },
                                         onExportBackupJson = { viewModel.exportBackupJson() },
                                         onImportBackupJson = { viewModel.importBackupJson(it) },
+                                        onAutoFailover = { viewModel.setAutoFailoverEnabled(it) },
+                                        onSubAutoRefreshHours = { viewModel.setSubAutoRefreshHours(it) },
+                                        onDailyQuotaMb = { viewModel.setDailyQuotaMb(it) },
+                                        onMonthlyQuotaMb = { viewModel.setMonthlyQuotaMb(it) },
+                                        onQuotaAutoDisconnect = { viewModel.setQuotaAutoDisconnect(it) },
+                                        onSaveOperatorProfile = { viewModel.saveOperatorProfileForCurrentNetwork() },
+                                        onApplyOperatorProfile = { viewModel.applyOperatorProfile(it) },
+                                        onDeleteOperatorProfile = { viewModel.deleteOperatorProfile(it) },
+                                        onOpenVpnSettings = openVpnSettings,
+                                        onExportBackupFile = { backupExportLauncher.launch("sayeban-backup.json") },
+                                        onImportBackupFile = { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                        onCheckUpdates = { viewModel.checkForUpdates() },
                                         onNotify = { viewModel.showMessage(it) }
                                     )
                                 }
@@ -543,6 +703,69 @@ class MainActivity : ComponentActivity() {
                                 {
                                     TextButton(onClick = { viewModel.clearNotifications() }) {
                                         Text(if (fa) "پاک کردن همه" else "Clear All", color = RedErr)
+                                    }
+                                }
+                            } else null
+                        )
+                    }
+
+                    qrDialogState?.let { (qrTitle, qrPayload) ->
+                        QrCodeDialog(
+                            title = qrTitle,
+                            payload = qrPayload,
+                            fa = fa,
+                            onDismiss = { qrDialogState = null }
+                        )
+                    }
+
+                    updateCheck?.let { rel ->
+                        AlertDialog(
+                            onDismissRequest = { viewModel.clearUpdateCheck() },
+                            title = {
+                                Text(
+                                    if (rel.hasUpdate) {
+                                        if (fa) "نسخه جدید موجود است: ${rel.latestVersion}" else "Update Available: ${rel.latestVersion}"
+                                    } else {
+                                        if (fa) "نسخه شما به‌روز است" else "You Are Up To Date"
+                                    }
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        if (fa) "نسخه فعلی: ${rel.currentVersion} · آخرین انتشار: ${rel.latestVersion}"
+                                        else "Current: ${rel.currentVersion} · Latest: ${rel.latestVersion}",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (rel.notesPreview.isNotBlank()) {
+                                        Text(rel.notesPreview.take(400), fontSize = 12.sp)
+                                    }
+                                    if (rel.error.isNotBlank()) {
+                                        Text(rel.error, fontSize = 12.sp, color = RedErr)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                if (rel.hasUpdate && rel.releaseUrl.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        runCatching {
+                                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.releaseUrl)))
+                                        }
+                                        viewModel.clearUpdateCheck()
+                                    }) {
+                                        Text(if (fa) "باز کردن GitHub" else "Open Release")
+                                    }
+                                } else {
+                                    TextButton(onClick = { viewModel.clearUpdateCheck() }) {
+                                        Text(if (fa) "تأیید" else "OK")
+                                    }
+                                }
+                            },
+                            dismissButton = if (rel.hasUpdate) {
+                                {
+                                    TextButton(onClick = { viewModel.clearUpdateCheck() }) {
+                                        Text(if (fa) "بعداً" else "Later")
                                     }
                                 }
                             } else null

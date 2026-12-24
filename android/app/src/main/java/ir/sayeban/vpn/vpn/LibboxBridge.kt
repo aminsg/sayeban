@@ -66,6 +66,7 @@ class LibboxBridge(
             runCatching { service.javaClass.getMethod("close").invoke(service) }
             throw unwrap(t)
         }
+        Unit
     }.recoverCatching { throw unwrap(it) }
 
     fun resetNetwork() {

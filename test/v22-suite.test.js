@@ -185,7 +185,7 @@ test('Server v2.2/v3.5 HTTP API: version 3.5.0, 5 cores, 20 themes, tooltipMode,
 
   try {
     const ver = await reqJson('GET', '/api/version');
-    assert.equal(ver.json.version, '3.8.0');
+    assert.equal(ver.json.version, '4.0.0');
 
     const cl = await reqJson('GET', '/api/changelog');
     assert.equal(cl.status, 200);

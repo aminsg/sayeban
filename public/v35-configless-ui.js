@@ -211,6 +211,10 @@
       const ffDash = ff.dashboardInfo || {};
       const accounts = Array.isArray(ffDash.accounts) ? ffDash.accounts : [];
       const threshold = Number(ffDash.switchThresholdPercent || ffCfg.rotateQuotaPercent || 95);
+      const mainMixedPort = Number(statusData.mainMixedPort || 10808);
+      const isolatedPort = Number(ffCfg.proxyPort || 10810);
+      const portConflict = Boolean(statusData.portConflict || isolatedPort === mainMixedPort);
+      const isolatedProxyUrl = statusData.isolatedProxyUrl || `socks5://127.0.0.1:${isolatedPort}`;
 
       if (!selectedLocation || (selectedLocation === 'auto' && ffCfg.preferredLocation)) {
         selectedLocation = String(ffCfg.preferredLocation || 'auto').toLowerCase();
@@ -522,12 +526,30 @@
             <div class="caption" style="margin-top:6px;opacity:.8">
               ${esc(en ? `Source: ${locationsSource} · ${locationsList.length} options` : `منبع لیست سرورها: ${locationsSource} · ${locationsList.length} گزینه`)}
             </div>
+            <div style="margin-top:10px;padding:10px 12px;border:1px solid ${portConflict ? 'rgba(245,158,11,0.5)' : 'var(--border-soft)'};border-radius:10px;background:var(--card-inner-bg)">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+                <strong style="font-size:12px">${esc(en ? 'Isolated Local Proxy (No Conflict)' : 'پروکسی محلی مجزا (بدون تداخل با پروکسی اصلی)')}</strong>
+                <span class="nav-badge" style="font-size:10px;${portConflict ? 'background:rgba(245,158,11,0.18);color:#f59e0b' : 'background:rgba(16,185,129,0.14);color:#10b981'}">
+                  ${esc(portConflict ? (en ? `Conflict with :${mainMixedPort}` : `تداخل با پورت اصلی :${mainMixedPort}`) : (en ? `Main: :${mainMixedPort} · Isolated: :${isolatedPort}` : `اصلی: :${mainMixedPort} · مجزا: :${isolatedPort}`))}
+                </span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <input class="input ltr" id="ffm-isolated-url" readonly value="${esc(isolatedProxyUrl)}" style="flex:1 1 180px;font-size:12px;padding:6px 10px">
+                <button type="button" class="btn ghost small" id="ffm-copy-isolated">${esc(en ? 'Copy' : 'کپی')}</button>
+                <button type="button" class="btn ghost small" id="ffm-test-isolated">${esc(en ? 'Test Port' : 'تست پورت')}</button>
+              </div>
+              <p class="caption" id="ffm-isolated-hint" style="margin:6px 0 0;opacity:.85">
+                ${esc(en
+                  ? 'Connecting here runs Firefox VPN solely on this isolated SOCKS5 port without changing your active Sayeban connection.'
+                  : 'اتصال در این پنجره فقط روی همین پورت مجزا اجرا می‌شود و پروکسی یا سرور فعال اصلی شما در سایه‌بان تغییر نمی‌کند.')}
+              </p>
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
               <button type="button" class="btn primary" id="ffm-connect-btn" style="flex:1 1 180px">
-                ${esc(en ? 'Connect to Selected Location' : 'اتصال به کشور انتخاب‌شده')}
+                ${esc(en ? `Connect Isolated (:${isolatedPort})` : `اتصال مجزا روی پورت :${isolatedPort}`)}
               </button>
               <button type="button" class="btn ghost" id="ffm-addnode-btn">
-                ${esc(en ? 'Add Server Only' : 'فقط افزودن به سرورها')}
+                ${esc(en ? 'Add to Servers (No Switch)' : 'افزودن به سرورها (بدون تعویض)')}
               </button>
             </div>
           </div>
@@ -815,19 +837,54 @@
           renderModalBody();
         } catch (err) { notify(err.message, 'err'); btn.disabled = false; }
       });
+      bodyEl.querySelector('#ffm-copy-isolated')?.addEventListener('click', () => {
+        const val = bodyEl.querySelector('#ffm-isolated-url')?.value || isolatedProxyUrl;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).catch(() => {});
+        }
+        notify(en ? `Copied ${val}` : `آدرس ${val} کپی شد`, 'ok');
+      });
+      bodyEl.querySelector('#ffm-test-isolated')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const hint = bodyEl.querySelector('#ffm-isolated-hint');
+        btn.disabled = true;
+        try {
+          const r = await apiCall('POST', '/api/v3/configless/firefox/test-isolated', { port: isolatedPort });
+          const msg = r.ok
+            ? (en
+              ? `Isolated SOCKS5 :${r.port} reachable (${r.socks5Ready ? 'SOCKS5 OK' : 'TCP OK'} · ${r.latencyMs}ms)`
+              : `پورت مجزای :${r.port} فعال است (${r.socks5Ready ? 'SOCKS5 آماده' : 'TCP متصل'} · ${r.latencyMs}ms)`)
+            : (en
+              ? `Isolated port :${r.port} is not listening yet (${r.error || 'offline'})`
+              : `پورت مجزای :${r.port} هنوز پاسخ نمی‌دهد (${r.error || 'آفلاین'})`);
+          if (hint) {
+            hint.textContent = msg;
+            hint.style.color = r.ok ? '#10b981' : 'var(--danger-text)';
+          }
+          notify(msg, r.ok ? 'ok' : 'err');
+        } catch (err) {
+          notify(err.message, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      });
       bodyEl.querySelector('#ffm-connect-btn')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
         try {
-          const res = await apiCall('POST', '/api/v3/configless/firefox/connect', { location: selectedLocation });
-          if (typeof onNodesChanged === 'function') await onNodesChanged();
-          if (typeof onSelectNode === 'function' && res.node && res.node.id) {
-            await onSelectNode(res.node.id, true);
-          }
+          const res = await apiCall('POST', '/api/v3/configless/firefox/connect', {
+            location: selectedLocation,
+            isolated: true,
+            addNode: false,
+            proxyPort: isolatedPort,
+          });
+          const pMsg = res.portBumped
+            ? (en ? ` (auto-moved to :${res.proxyPort} to avoid conflict)` : ` (برای جلوگیری از تداخل به پورت :${res.proxyPort} منتقل شد)`)
+            : '';
           notify(
             res.coreSynced
-              ? (en ? 'Connected to selected Firefox VPN location!' : 'کشور اعمال شد، VPN روشن گردید و سرور محلی سایه‌بان آماده است!')
-              : (en ? 'Location saved & server added. Start core & sign in if prompted.' : 'کشور ذخیره و سرور اضافه شد؛ اگر هنوز وارد نشده‌اید هسته را اجرا و اکانت را وارد کنید.'),
+              ? (en ? `Connected isolated on ${res.isolatedProxyUrl}${pMsg}` : `روی پورت مجزای ${res.isolatedProxyUrl} متصل شد${pMsg}`)
+              : (en ? `Isolated port ${res.isolatedProxyUrl} ready${pMsg}. Start core & sign in if prompted.` : `پورت مجزای ${res.isolatedProxyUrl} آماده شد${pMsg}؛ در صورت نیاز هسته را اجرا و اکانت را وارد کنید.`),
             'ok'
           );
           setTimeout(renderModalBody, 450);
@@ -836,8 +893,8 @@
       bodyEl.querySelector('#ffm-addnode-btn')?.addEventListener('click', async () => {
         try {
           await apiCall('POST', '/api/v3/configless/firefox/config', { preferredLocation: selectedLocation });
-          await apiCall('POST', '/api/v3/configless/firefox/add-node', {});
-          notify(en ? 'Firefox VPN added to server list' : 'سرور محلی Firefox VPN به لیست سرورها اضافه شد', 'ok');
+          await apiCall('POST', '/api/v3/configless/firefox/add-node', { port: isolatedPort });
+          notify(en ? 'Added to server list without changing active proxy' : 'به لیست سرورها اضافه شد (پروکسی فعال شما تغییر نکرد)', 'ok');
           if (typeof onNodesChanged === 'function') onNodesChanged();
         } catch (err) { notify(err.message, 'err'); }
       });

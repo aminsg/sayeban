@@ -2,8 +2,107 @@
 
 const { collectNetworkFingerprint, detectNetworkChange } = require('./network-fingerprint');
 const { classifyRestrictions } = require('./censorship-detector');
-const { LearningEngine } = require('./learning-engine');
+const { LearningEngine, USAGE_PROFILES } = require('./learning-engine');
 const { verifyProxyTraffic, probeThroughputMbps } = require('../core/engine-manager');
+
+/**
+ * Predictive Failover Risk Estimator.
+ * Evaluates trend slopes in latency, jitter, packet loss, throughput, and TLS failures
+ * to warn and trigger fallback preparation before a hard disconnect happens.
+ */
+function evaluatePredictiveFailover(samples = []) {
+  const list = Array.isArray(samples) ? samples.filter((x) => x && typeof x === 'object') : [];
+  if (!list.length) {
+    return {
+      riskScore: 0,
+      level: 'low',
+      shouldPrepareFallback: false,
+      shouldSwitch: false,
+      reasonsFa: [],
+      reasonsEn: [],
+    };
+  }
+  const latest = list[list.length - 1];
+  const prev = list.length >= 2 ? list.slice(0, -1) : [];
+  const avg = (arr, field) => {
+    const vals = arr.map((x) => Number(x[field])).filter((n) => Number.isFinite(n));
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+
+  let risk = 0;
+  const reasonsFa = [];
+  const reasonsEn = [];
+
+  const curLat = Number(latest.latencyMs);
+  const prevLat = avg(prev, 'latencyMs');
+  if (Number.isFinite(curLat) && curLat > 0) {
+    if (prevLat && prevLat > 0 && curLat > prevLat * 1.65 && curLat - prevLat > 90) {
+      risk += 24;
+      reasonsFa.push(`رشد ناگهانی تأخیر از ${Math.round(prevLat)}ms به ${Math.round(curLat)}ms`);
+      reasonsEn.push(`Latency spiked from ${Math.round(prevLat)}ms to ${Math.round(curLat)}ms`);
+    } else if (curLat > 900) {
+      risk += 16;
+      reasonsFa.push(`تأخیر بالا (${Math.round(curLat)}ms)`);
+      reasonsEn.push(`Elevated latency (${Math.round(curLat)}ms)`);
+    }
+  }
+
+  const curJit = Number(latest.jitterMs);
+  if (Number.isFinite(curJit) && curJit >= 0) {
+    if (curJit >= 140) {
+      risk += 22;
+      reasonsFa.push(`نوسان شدید Jitter (${Math.round(curJit)}ms)`);
+      reasonsEn.push(`Severe jitter (${Math.round(curJit)}ms)`);
+    } else if (curJit >= 60) {
+      risk += 10;
+      reasonsFa.push(`افزایش Jitter (${Math.round(curJit)}ms)`);
+      reasonsEn.push(`Rising jitter (${Math.round(curJit)}ms)`);
+    }
+  }
+
+  const curLoss = Number(latest.packetLossPct);
+  if (Number.isFinite(curLoss) && curLoss >= 0) {
+    if (curLoss >= 20) {
+      risk += 30;
+      reasonsFa.push(`از دست رفتن بسته بالا (${curLoss.toFixed(0)}%)`);
+      reasonsEn.push(`High packet loss (${curLoss.toFixed(0)}%)`);
+    } else if (curLoss >= 5) {
+      risk += 14;
+      reasonsFa.push(`شروع Packet Loss (${curLoss.toFixed(0)}%)`);
+      reasonsEn.push(`Packet loss detected (${curLoss.toFixed(0)}%)`);
+    }
+  }
+
+  const curTp = Number(latest.throughputMbps);
+  const prevTp = avg(prev, 'throughputMbps');
+  if (Number.isFinite(curTp) && prevTp && prevTp >= 2 && curTp < prevTp * 0.35) {
+    risk += 18;
+    reasonsFa.push(`افت شدید سرعت از ${prevTp.toFixed(1)} به ${curTp.toFixed(1)} Mbps`);
+    reasonsEn.push(`Throughput dropped from ${prevTp.toFixed(1)} to ${curTp.toFixed(1)} Mbps`);
+  }
+
+  const tlsStreak = Math.max(0, Number(latest.tlsFailStreak || 0));
+  if (tlsStreak >= 2) {
+    risk += 32;
+    reasonsFa.push(`${tlsStreak} شکست متوالی TLS Handshake`);
+    reasonsEn.push(`${tlsStreak} consecutive TLS handshake failures`);
+  } else if (tlsStreak === 1) {
+    risk += 12;
+    reasonsFa.push('یک شکست TLS اخیر');
+    reasonsEn.push('Recent TLS handshake failure');
+  }
+
+  const riskScore = Math.max(0, Math.min(100, Math.round(risk)));
+  const level = riskScore >= 65 ? 'critical' : (riskScore >= 35 ? 'elevated' : 'low');
+  return {
+    riskScore,
+    level,
+    shouldPrepareFallback: riskScore >= 35,
+    shouldSwitch: riskScore >= 65,
+    reasonsFa,
+    reasonsEn,
+  };
+}
 
 const AUTOPILOT_PHASES = [
   'idle',
@@ -46,10 +145,46 @@ class AceEngine {
     this.lastReasonFa = '';
     this.lastNetworkChange = null;
     this.lastUsedThompsonSampling = false;
+    this.usageProfile = (store && store.get().settings && USAGE_PROFILES[store.get().settings.aceUsageProfile])
+      ? store.get().settings.aceUsageProfile
+      : 'balanced';
+    this.networkContext = { isp: null, asn: null, netType: null };
+    this.lastPredictiveFailover = evaluatePredictiveFailover([]);
     this.running = false;
     this.cancelled = false;
     this.abortController = null;
     this.updatedAt = Date.now();
+  }
+
+  setUsageProfile(profileId) {
+    const id = USAGE_PROFILES[profileId] ? profileId : 'balanced';
+    this.usageProfile = id;
+    if (this.store) {
+      try {
+        this.store.update((s) => {
+          s.settings.aceUsageProfile = id;
+        });
+      } catch {}
+    }
+    return this.usageProfile;
+  }
+
+  recordNetworkContext({ isp = null, asn = null, netType = null } = {}) {
+    this.networkContext = {
+      isp: isp ? String(isp).slice(0, 64) : this.networkContext.isp,
+      asn: asn ? String(asn).slice(0, 24) : this.networkContext.asn,
+      netType: netType ? String(netType).slice(0, 24) : this.networkContext.netType,
+    };
+    return { ...this.networkContext };
+  }
+
+  predictFailover(samples = []) {
+    const rep = evaluatePredictiveFailover(samples);
+    this.lastPredictiveFailover = rep;
+    if (rep.shouldPrepareFallback && this.eventBus) {
+      this.eventBus.publish('ace:predictive_failover', rep);
+    }
+    return rep;
   }
 
   _setPhase(phase, reasonFa = '') {
@@ -81,6 +216,9 @@ class AceEngine {
       lastRanking: this.lastRanking,
       lastVerify: this.lastVerify,
       lastNetworkChange: this.lastNetworkChange,
+      networkChangeNeeded: Boolean(this.lastNetworkChange && this.lastNetworkChange.changed),
+      usageProfile: this.usageProfile,
+      predictiveFailover: this.lastPredictiveFailover,
       lastUsedThompsonSampling: this.lastUsedThompsonSampling,
       updatedAt: this.updatedAt,
     };
@@ -119,9 +257,13 @@ class AceEngine {
     const statuses = this.registry ? await this.registry.listWithStatus() : [];
     const available = statuses.filter((s) => s.status === 'available' && s.id !== 'direct');
     this.lastUsedThompsonSampling = Boolean(useThompsonSampling);
+    const allowHierarchicalPriors = !(this.store && this.store.get().settings && this.store.get().settings.aceAllowHierarchicalPriors === false);
     const rankOpts = {
       recommended: det.recommendedStrategies || [],
       deterministic: !useThompsonSampling,
+      usageProfile: this.usageProfile,
+      networkContext: this.networkContext,
+      allowHierarchicalPriors,
     };
     if (this.sampler) rankOpts.sampler = this.sampler;
     const ranked = this.learning.rankStrategies(fp.networkId, available, rankOpts).map((r) => {
@@ -241,6 +383,7 @@ class AceEngine {
             ver.throughputMbps = tp.ok && Number.isFinite(tp.throughputMbps) ? tp.throughputMbps : null;
           }
           this.lastVerify = ver;
+          const allowHierarchy = !(this.store && this.store.get().settings && this.store.get().settings.aceAllowHierarchicalPriors === false);
           this.learning.recordOutcome(netId, cand.id, {
             ok: ver.ok,
             latencyMs: Number.isFinite(ver.elapsedMs) && ver.elapsedMs > 0 ? ver.elapsedMs : null,
@@ -248,6 +391,10 @@ class AceEngine {
             packetLossPct: Number.isFinite(fpMetrics.packetLossPct) ? fpMetrics.packetLossPct : null,
             throughputMbps: this._extractMeasuredThroughputMbps(ver),
             stability: null,
+            isp: this.networkContext.isp,
+            asn: this.networkContext.asn,
+            netType: this.networkContext.netType,
+            shareToHierarchy: allowHierarchy,
           });
           this._persistLearning();
 
@@ -297,4 +444,4 @@ class AceEngine {
   }
 }
 
-module.exports = { AceEngine, AUTOPILOT_PHASES };
+module.exports = { AceEngine, AUTOPILOT_PHASES, evaluatePredictiveFailover };
