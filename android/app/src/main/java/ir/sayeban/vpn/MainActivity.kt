@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -714,6 +715,10 @@ class MainActivity : ComponentActivity() {
                             title = qrTitle,
                             payload = qrPayload,
                             fa = fa,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(qrPayload))
+                                viewModel.showMessage(if (fa) "لینک کپی شد" else "Link copied")
+                            },
                             onDismiss = { qrDialogState = null }
                         )
                     }
@@ -738,8 +743,8 @@ class MainActivity : ComponentActivity() {
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (rel.notesPreview.isNotBlank()) {
-                                        Text(rel.notesPreview.take(400), fontSize = 12.sp)
+                                    if (rel.releaseNotes.isNotBlank()) {
+                                        Text(rel.releaseNotes.take(400), fontSize = 12.sp)
                                     }
                                     if (rel.error.isNotBlank()) {
                                         Text(rel.error, fontSize = 12.sp, color = RedErr)
@@ -747,10 +752,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             confirmButton = {
-                                if (rel.hasUpdate && rel.releaseUrl.isNotBlank()) {
+                                if (rel.hasUpdate && rel.htmlUrl.isNotBlank()) {
                                     TextButton(onClick = {
                                         runCatching {
-                                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.releaseUrl)))
+                                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
                                         }
                                         viewModel.clearUpdateCheck()
                                     }) {

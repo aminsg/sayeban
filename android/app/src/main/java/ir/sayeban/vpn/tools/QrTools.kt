@@ -469,6 +469,7 @@ fun QrCodeCanvas(
 fun QrCodeDialog(
     title: String,
     payload: String,
+    fa: Boolean = true,
     onCopy: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -500,12 +501,12 @@ fun QrCodeDialog(
         },
         confirmButton = {
             Button(onClick = onCopy) {
-                Text("کپی لینک")
+                Text(if (fa) "کپی لینک" else "Copy Link")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("بستن")
+                Text(if (fa) "بستن" else "Close")
             }
         }
     )
