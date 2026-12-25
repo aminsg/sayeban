@@ -22,6 +22,7 @@ import ir.sayeban.vpn.model.SayebanSettings
 import ir.sayeban.vpn.model.SplitDnsConfig
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.SubscriptionItem
+import ir.sayeban.vpn.model.TunnelPhase
 import ir.sayeban.vpn.model.TunnelState
 import ir.sayeban.vpn.model.computeStabilityScore
 import ir.sayeban.vpn.parser.UriParser
@@ -1658,13 +1659,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportNpvsAll(password: String): Result<String> = ConfigLabTools.exportNpvsEncrypted(nodes.value, password)
 
-    fun exportEncryptedSync(passphrase: String): String? {
+    fun exportCloudSyncEnvelope(passphrase: String): String? {
         return SyncAndStats.encryptEnvelope(store.exportBackupJson(), passphrase)
             .onFailure { _toast.value = it.message ?: "Encrypt error" }
             .getOrNull()
     }
 
-    fun importEncryptedSync(envelope: String, passphrase: String) {
+    fun importCloudSyncEnvelope(envelope: String, passphrase: String) {
         SyncAndStats.decryptEnvelope(envelope, passphrase)
             .onSuccess { importBackupJson(it) }
             .onFailure { _toast.value = it.message ?: "Decrypt error" }
@@ -1672,7 +1673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pushWebDavSync(url: String, user: String, pass: String, passphrase: String) {
         if (_toolBusy.value != null) return
-        val env = exportEncryptedSync(passphrase) ?: return
+        val env = exportCloudSyncEnvelope(passphrase) ?: return
         _toolBusy.value = "sync"
         viewModelScope.launch {
             SyncAndStats.pushWebDav(url, user, pass, env)
@@ -1687,7 +1688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toolBusy.value = "sync"
         viewModelScope.launch {
             SyncAndStats.pullWebDav(url, user, pass)
-                .onSuccess { env -> importEncryptedSync(env, passphrase) }
+                .onSuccess { env -> importCloudSyncEnvelope(env, passphrase) }
                 .onFailure { _toast.value = it.message ?: "WebDAV pull failed" }
             _toolBusy.value = null
         }
@@ -1695,7 +1696,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pushGistSync(token: String, gistId: String, passphrase: String) {
         if (_toolBusy.value != null) return
-        val env = exportEncryptedSync(passphrase) ?: return
+        val env = exportCloudSyncEnvelope(passphrase) ?: return
         _toolBusy.value = "sync"
         viewModelScope.launch {
             SyncAndStats.pushGitHubGist(token, gistId, env)
@@ -1713,7 +1714,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toolBusy.value = "sync"
         viewModelScope.launch {
             SyncAndStats.pullGitHubGist(token, gistId)
-                .onSuccess { env -> importEncryptedSync(env, passphrase) }
+                .onSuccess { env -> importCloudSyncEnvelope(env, passphrase) }
                 .onFailure { _toast.value = it.message ?: "Gist pull failed" }
             _toolBusy.value = null
         }

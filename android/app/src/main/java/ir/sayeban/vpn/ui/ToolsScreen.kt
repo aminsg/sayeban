@@ -1360,7 +1360,7 @@ private fun AdvancedToolsTab(
             if (!qrSubUrl.isNullOrBlank()) {
                 QrCodeDialog(
                     title = if (fa) "کد QR لینک اشتراک" else "Subscription QR Code",
-                    content = qrSubUrl.orEmpty(),
+                    payload = qrSubUrl.orEmpty(),
                     fa = fa,
                     onCopy = {
                         clipboard.setText(AnnotatedString(qrSubUrl.orEmpty()))
