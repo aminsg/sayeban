@@ -1664,12 +1664,12 @@ function createApp(options = {}) {
 
     if (resource === 'select' && method === 'POST') {
       const body = await readBody(req);
-      const id = String(body.id || 'auto');
+      const id = String(body.id || 'auto').trim();
       const state = store.get();
       const special = ['auto', 'warp', 'warp2', 'tor', 'psiphon', 'dnstt', 'i2p', 'icmp'].includes(id);
-      if (!special && !state.nodes.some((n) => n.id === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      if (!special && !state.nodes.some((n) => n && String(n.id) === id)) return httpError(res, 404, 'کانفیگ پیدا نشد');
       state.selected = id;
-      const pickedNode = (state.nodes || []).find((n) => n.id === id);
+      const pickedNode = (state.nodes || []).find((n) => n && String(n.id) === id);
       let compatibility = null;
       if (pickedNode) {
         compatibility = annotateNodeCoreMeta(pickedNode, {
@@ -1802,7 +1802,9 @@ function createApp(options = {}) {
 
     if (resource === 'nodes' && method === 'PUT' && rest[0] && !rest[1]) {
       const body = await readBody(req);
-      const node = store.findNode(rest[0]);
+      let nodeIdParam = String(rest[0]);
+      try { nodeIdParam = decodeURIComponent(nodeIdParam); } catch {}
+      const node = store.findNode(nodeIdParam);
       if (!node) return httpError(res, 404, 'کانفیگ پیدا نشد');
       const hasConfigFields = body.outbound || body.host !== undefined || body.port !== undefined || body.protocol !== undefined || body.detourNodeId !== undefined || body.fragment !== undefined || body.mux !== undefined || body.pattng !== undefined;
       if (hasConfigFields) {
@@ -1850,7 +1852,9 @@ function createApp(options = {}) {
     }
 
     if (resource === 'nodes' && method === 'DELETE' && rest[0]) {
-      if (!store.removeNode(rest[0])) return httpError(res, 404, 'کانفیگ پیدا نشد');
+      let nodeIdParam = String(rest[0]);
+      try { nodeIdParam = decodeURIComponent(nodeIdParam); } catch {}
+      if (!store.removeNode(nodeIdParam)) return httpError(res, 404, 'کانفیگ پیدا نشد');
       store.save();
       const warning = await restartIfRunning();
       broadcastState();

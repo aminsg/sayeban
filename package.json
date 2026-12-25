@@ -1,8 +1,8 @@
 {
   "name": "sayeban",
   "productName": "Sayeban",
-  "version": "4.0.0",
-  "description": "Sayeban 4.0 — Dedicated Sayeban Cloud Panel (1-click Cloudflare Worker deploy with VLESS-WS, Trojan-WS, dynamic subscriptions & KV), 28 themes with persistent structural layouts, isolated-port Firefox VPN with fixed Windows installer, full Android v4.0 parity, and complete bilingual FA/EN UI & tooltips.",
+  "version": "4.2.0",
+  "description": "Sayeban 4.2 — Dedicated Sayeban Cloud Panel Pro (6-tab Cloudflare Worker deploy), 28 classic + Sayeban Air Light/Dark themes with animated Canvas Speedometer Gauge, Top-5 Real Benchmark, Auto-Switch Network Profiles, 1-tap Termux integration, and complete bilingual FA/EN UI & tooltips.",
   "main": "electron/main.cjs",
   "license": "GPL-3.0-or-later",
   "private": true,

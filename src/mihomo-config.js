@@ -65,7 +65,7 @@ function convertNodeToMihomoProxy(node, name, detourName = '') {
   if (ob.tls && ob.tls.reality && ob.tls.reality.enabled && !String(ob.tls.reality.public_key || '').trim()) return null;
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if ((type === 'vless' || type === 'vmess' || type === 'tuic') && !uuidRe.test(String(ob.uuid || '').trim())) return null;
-  if ((type === 'trojan' || type === 'hysteria2') && !String(ob.password || '').trim()) return null;
+  if ((type === 'trojan' || type === 'hysteria2' || type === 'anytls') && !String(ob.password || '').trim()) return null;
   if (type === 'shadowsocks' && (!String(ob.password || '').trim() || !String(ob.method || '').trim())) return null;
   if (type === 'wireguard' && (String(ob.private_key || '').trim().length < 32 || String(ob.peer_public_key || '').trim().length < 32)) return null;
   const tls = ob.tls && ob.tls.enabled ? ob.tls : null;
@@ -161,6 +161,18 @@ function convertNodeToMihomoProxy(node, name, detourName = '') {
     };
     if (tls && tls.server_name) p.sni = tls.server_name;
     if (tls && tls.insecure) p['skip-cert-verify'] = true;
+    return p;
+  }
+  if (type === 'anytls') {
+    const p = {
+      ...base,
+      type: 'anytls',
+      password: ob.password || '',
+    };
+    if (tls && tls.server_name) p.sni = tls.server_name;
+    if (tls && tls.insecure) p['skip-cert-verify'] = true;
+    if (tls && Array.isArray(tls.alpn) && tls.alpn.length) p.alpn = tls.alpn;
+    if (tls && tls.utls && tls.utls.fingerprint) p['client-fingerprint'] = tls.utls.fingerprint;
     return p;
   }
   if (type === 'socks' || type === 'http') {

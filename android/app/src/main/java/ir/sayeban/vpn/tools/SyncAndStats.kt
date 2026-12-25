@@ -257,7 +257,7 @@ object SyncAndStats {
                 setRequestProperty("Authorization", "Bearer $cleanToken")
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+                setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
             }
             try {
                 conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
@@ -288,7 +288,7 @@ object SyncAndStats {
                 readTimeout = 15_000
                 setRequestProperty("Authorization", "Bearer $cleanToken")
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+                setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
             }
             try {
                 val code = conn.responseCode

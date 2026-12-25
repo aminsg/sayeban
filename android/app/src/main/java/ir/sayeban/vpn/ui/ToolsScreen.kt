@@ -91,10 +91,19 @@ import ir.sayeban.vpn.ui.theme.GreenOk
 import ir.sayeban.vpn.ui.theme.LocalSayebanStyle
 import ir.sayeban.vpn.ui.theme.RedErr
 import ir.sayeban.vpn.ui.theme.TealAccent
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
+import ir.sayeban.vpn.tools.QrCodeDialog
+import ir.sayeban.vpn.tools.RiseupGateway
+import ir.sayeban.vpn.tools.SayebanFragmentConfig
+import org.json.JSONArray
+import org.json.JSONObject
 
 @Composable
 fun ToolsScreen(
@@ -122,9 +131,11 @@ fun ToolsScreen(
     onImportWgText: (String) -> Unit,
     onGenerateServerless: (provider: String, host: String, uuid: String, cleanIp: String, wsPath: String, addNode: Boolean) -> Unit,
     cloudPanelBundle: SayebanCloudPanelBundle? = null,
-    onGenerateCloudPanel: ((workerName: String, workerHost: String, cleanIps: String, proxyIp: String, themeId: String, vless: Boolean, trojan: Boolean, cover: Boolean, ports: List<Int>, importNodes: Boolean) -> Unit)? = null,
+    onGenerateCloudPanel: ((workerName: String, workerHost: String, cleanIps: String, proxyIp: String, themeId: String, vless: Boolean, trojan: Boolean, cover: Boolean, ports: List<Int>, importNodes: Boolean, utlsFp: String, alpn: String, fragment: SayebanFragmentConfig, egressLabel: String, fragmentHint: Boolean) -> Unit)? = null,
     onVerifyCloudPanel: ((accountId: String, apiToken: String) -> Unit)? = null,
     onDeployCloudPanel: ((CloudPanelDeployRequest) -> Unit)? = null,
+    onProbeCloudPanelHealth: ((String) -> Unit)? = null,
+    onPushCloudPanelKv: ((String, String, JSONObject) -> Unit)? = null,
     onProbeDpi: (host: String, port: Int, sni: String) -> Unit,
     onEnableFragment: () -> Unit,
     onRefreshSidecars: (torPort: Int, dnsttPort: Int, slipPort: Int, naivePort: Int, aetherPort: Int, ffProxyPort: Int) -> Unit,
@@ -137,14 +148,27 @@ fun ToolsScreen(
     onStartAether: (transport: String, scanMode: String, port: Int, noize: Boolean, torInside: Boolean) -> Unit,
     onStopSidecar: (String) -> Unit,
     onAddLocalSocks: (name: String, port: Int) -> Unit,
+    onAddLocalSocksHost: (name: String, port: Int, host: String) -> Unit = { n, p, _ -> onAddLocalSocks(n, p) },
+    onAddVpnGateRelay: (VpnGateRelay) -> Unit = {},
+    onAddAllVpnGate: () -> Unit = {},
+    onAddRiseupGateway: (RiseupGateway) -> Unit = {},
+    onAddAllRiseup: () -> Unit = {},
+    onSaveOvpnFile: (filename: String, content: String) -> Unit = { _, _ -> },
     onRefreshFirefox: (dashboardPort: Int, token: String) -> Unit,
+    onRefreshFirefoxHost: (dashboardPort: Int, token: String, host: String) -> Unit = { p, t, _ -> onRefreshFirefox(p, t) },
     onFirefoxPower: (dashboardPort: Int, on: Boolean, token: String) -> Unit,
+    onFirefoxPowerHost: (dashboardPort: Int, on: Boolean, token: String, host: String) -> Unit = { p, on, t, _ -> onFirefoxPower(p, on, t) },
     onFirefoxLocation: (dashboardPort: Int, code: String, token: String) -> Unit,
+    onFirefoxLocationHost: (dashboardPort: Int, code: String, token: String, host: String) -> Unit = { p, c, t, _ -> onFirefoxLocation(p, c, t) },
     onFirefoxDeleteAccount: (dashboardPort: Int, id: String, token: String) -> Unit,
+    onFirefoxDeleteAccountHost: (dashboardPort: Int, id: String, token: String, host: String) -> Unit = { p, id, t, _ -> onFirefoxDeleteAccount(p, id, t) },
     onRefreshCores: () -> Unit,
     onDownloadCore: (String) -> Unit,
     onStartCore: (id: String, psiphonCountry: String) -> Unit,
     onStopCore: (String) -> Unit,
+    onDeleteCore: (String) -> Unit = {},
+    onExportCoreConfig: (String) -> String = { "" },
+    onLaunchTermux: (id: String, port: Int) -> Unit = { _, _ -> },
     coreDownloadProgress: Pair<Float, String>? = null,
     onProbePsiphon: (Int) -> Unit = {},
     onOpenPsiphonApp: () -> Unit = {},
@@ -197,6 +221,11 @@ fun ToolsScreen(
                     onHarvestProxies = onHarvestProxies,
                     onFetchVpnGate = onFetchVpnGate,
                     onFetchRiseup = onFetchRiseup,
+                    onAddVpnGateRelay = onAddVpnGateRelay,
+                    onAddAllVpnGate = onAddAllVpnGate,
+                    onAddRiseupGateway = onAddRiseupGateway,
+                    onAddAllRiseup = onAddAllRiseup,
+                    onSaveOvpnFile = onSaveOvpnFile,
                     onNotify = onNotify
                 )
                 1 -> WarpToolsTab(
@@ -235,9 +264,13 @@ fun ToolsScreen(
                     onPickBinary = onPickBinary,
                     onStart = onStartCore,
                     onStop = onStopCore,
+                    onDelete = onDeleteCore,
+                    onExportConfig = onExportCoreConfig,
+                    onLaunchTermux = onLaunchTermux,
                     onProbePsiphon = onProbePsiphon,
                     onOpenPsiphonApp = onOpenPsiphonApp,
-                    onAddBridge = onAddLocalSocks
+                    onAddBridge = onAddLocalSocks,
+                    onNotify = onNotify
                 )
                 4 -> FirefoxVpnTab(
                     fa = fa,
@@ -246,22 +279,26 @@ fun ToolsScreen(
                     status = firefoxStatus,
                     sidecar = sidecarStatuses["firefox"],
                     onPickBinary = { onPickBinary("firefox") },
-                    onRefresh = onRefreshFirefox,
-                    onPower = onFirefoxPower,
-                    onSelectLocation = onFirefoxLocation,
-                    onDeleteAccount = onFirefoxDeleteAccount,
-                    onAddLocalSocks = onAddLocalSocks
+                    onRefresh = onRefreshFirefoxHost,
+                    onPower = onFirefoxPowerHost,
+                    onSelectLocation = onFirefoxLocationHost,
+                    onDeleteAccount = onFirefoxDeleteAccountHost,
+                    onAddLocalSocks = onAddLocalSocksHost,
+                    onNotify = onNotify
                 )
                 else -> AdvancedToolsTab(
                     fa = fa,
                     busyKey = busyKey,
                     dpiReport = dpiReport,
+                    cfIpScan = cfIpScan,
                     serverlessBundle = serverlessBundle,
                     cloudPanelBundle = cloudPanelBundle,
                     onGenerateServerless = onGenerateServerless,
                     onGenerateCloudPanel = onGenerateCloudPanel,
                     onVerifyCloudPanel = onVerifyCloudPanel,
                     onDeployCloudPanel = onDeployCloudPanel,
+                    onProbeCloudPanelHealth = onProbeCloudPanelHealth,
+                    onPushCloudPanelKv = onPushCloudPanelKv,
                     onProbeDpi = onProbeDpi,
                     onEnableFragment = onEnableFragment,
                     onNotify = onNotify
@@ -283,6 +320,11 @@ private fun FreeToolsTab(
     onHarvestProxies: (String, Int, Boolean) -> Unit,
     onFetchVpnGate: () -> Unit,
     onFetchRiseup: () -> Unit,
+    onAddVpnGateRelay: (VpnGateRelay) -> Unit,
+    onAddAllVpnGate: () -> Unit,
+    onAddRiseupGateway: (RiseupGateway) -> Unit,
+    onAddAllRiseup: () -> Unit,
+    onSaveOvpnFile: (String, String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -349,34 +391,79 @@ private fun FreeToolsTab(
     }
 
     ToolCard(if (fa) "VPNGate (رله‌های داوطلبانه OpenVPN)" else "VPNGate (Volunteer OpenVPN Relays)") {
-        OutlinedButton(
-            onClick = onFetchVpnGate,
-            enabled = busyKey == null,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (busyKey == "vpngate") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (fa) "دریافت فهرست زنده VPNGate" else "Fetch Live VPNGate Relays")
-        }
-        vpnGateRelays.take(8).forEach { relay ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        Text(
+            if (fa) "می‌توانید رله‌ها را مستقیم به لیست سرورها اضافه کنید یا فایل .ovpn را ذخیره و در OpenVPN Connect باز کنید."
+            else "Add any relay directly to Servers, or save/copy its .ovpn file for OpenVPN Connect.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onFetchVpnGate,
+                enabled = busyKey == null,
+                modifier = Modifier.weight(1f)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("${relay.countryShort} · ${relay.ip}:${relay.port}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                    Text(
-                        "${relay.proto.uppercase()} · ${relay.speedMbps} Mbps" + (relay.tcpMs?.let { " · ${it}ms" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (relay.tcpOk == true) GreenOk else MaterialTheme.colorScheme.onSurfaceVariant
+                if (busyKey == "vpngate") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (fa) "دریافت زنده" else "Fetch Live", fontSize = 12.sp)
+            }
+            if (vpnGateRelays.isNotEmpty()) {
+                Button(
+                    onClick = onAddAllVpnGate,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (fa) "افزودن ۵ برتر" else "Add Top 5", fontSize = 12.sp)
+                }
+            }
+        }
+        vpnGateRelays.take(10).forEach { relay ->
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${relay.countryShort} · ${relay.ip}:${relay.port}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "${relay.proto.uppercase()} · ${relay.speedMbps} Mbps" + (relay.tcpMs?.let { " · ${it}ms" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (relay.tcpOk == true) GreenOk else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        text = if (relay.tcpOk == true) "TCP ✓" else relay.proto.uppercase(),
+                        color = if (relay.tcpOk == true) GreenOk else CyanAccent
                     )
                 }
-                TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(relay.ovpnConfig))
-                    onNotify(if (fa) "فایل .ovpn کپی شد" else ".ovpn copied")
-                }) {
-                    Text(".ovpn", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { onAddVpnGateRelay(relay) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(if (fa) "افزودن به لیست" else "Add", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSaveOvpnFile("vpngate-${relay.countryShort.lowercase()}-${relay.port}.ovpn", relay.ovpnConfig)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(if (fa) "ذخیره" else "Save", fontSize = 11.sp)
+                    }
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(relay.ovpnConfig))
+                        onNotify(if (fa) "فایل .ovpn کپی شد" else ".ovpn copied")
+                    }) {
+                        Text(".ovpn", fontSize = 11.sp)
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
@@ -384,26 +471,90 @@ private fun FreeToolsTab(
     }
 
     ToolCard(if (fa) "RiseupVPN (دروازه‌های رسمی)" else "RiseupVPN (Official Gateways)") {
-        OutlinedButton(
-            onClick = onFetchRiseup,
-            enabled = busyKey == null,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (busyKey == "riseup") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (fa) "دریافت دروازه‌های RiseupVPN" else "Fetch Riseup Gateways")
+        Text(
+            if (fa) "گواهی ناشناس رسمی و CA به صورت خودکار دریافت و فایل .ovpn آماده ساخته می‌شود."
+            else "Fetches official anonymous cert & CA automatically to generate ready-to-use .ovpn profiles.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onFetchRiseup,
+                enabled = busyKey == null,
+                modifier = Modifier.weight(1f)
+            ) {
+                if (busyKey == "riseup") CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (fa) "دریافت دروازه‌ها" else "Fetch Gateways", fontSize = 12.sp)
+            }
+            if (riseupResult != null && riseupResult.gateways.isNotEmpty()) {
+                Button(
+                    onClick = onAddAllRiseup,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (fa) "افزودن همه" else "Add All", fontSize = 12.sp)
+                }
+            }
         }
         if (riseupResult != null) {
             if (riseupResult.error.isNotBlank()) {
                 Text(riseupResult.error, color = RedErr, style = MaterialTheme.typography.bodySmall)
             } else {
-                riseupResult.gateways.take(8).forEach { g ->
-                    Text(
-                        "${g.location} · ${g.host} (${g.ip}) · ${g.protocols}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
+                riseupResult.gateways.take(10).forEach { g ->
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${g.location}${if (g.countryCode.isNotBlank()) " (${g.countryCode})" else ""}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    "${g.ip} · ${g.proto.uppercase()}:${g.portNum} · ${g.protocols}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = if (g.ovpnConfig.isNotBlank()) ".ovpn ✓" else "Info",
+                                color = if (g.ovpnConfig.isNotBlank()) GreenOk else AmberWarn
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { onAddRiseupGateway(g) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(if (fa) "افزودن به لیست" else "Add", fontSize = 11.sp)
+                            }
+                            if (g.ovpnConfig.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSaveOvpnFile("riseup-${g.countryCode.lowercase().ifBlank { "gw" }}-${g.portNum}.ovpn", g.ovpnConfig)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(if (fa) "ذخیره" else "Save", fontSize = 11.sp)
+                                }
+                                TextButton(onClick = {
+                                    clipboard.setText(AnnotatedString(g.ovpnConfig))
+                                    onNotify(if (fa) "فایل .ovpn رایزآپ کپی شد" else "Riseup .ovpn copied")
+                                }) {
+                                    Text(".ovpn", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                 }
             }
         }
@@ -783,44 +934,113 @@ private fun FirefoxVpnTab(
     status: FirefoxCoreStatus,
     sidecar: SidecarStatus?,
     onPickBinary: () -> Unit,
-    onRefresh: (Int, String) -> Unit,
-    onPower: (Int, Boolean, String) -> Unit,
-    onSelectLocation: (Int, String, String) -> Unit,
-    onDeleteAccount: (Int, String, String) -> Unit,
-    onAddLocalSocks: (String, Int) -> Unit
+    onRefresh: (Int, String, String) -> Unit,
+    onPower: (Int, Boolean, String, String) -> Unit,
+    onSelectLocation: (Int, String, String, String) -> Unit,
+    onDeleteAccount: (Int, String, String, String) -> Unit,
+    onAddLocalSocks: (String, Int, String) -> Unit,
+    onNotify: (String) -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    var coreHost by remember { mutableStateOf("127.0.0.1") }
     var dashPort by remember { mutableStateOf("10820") }
     var proxyPort by remember { mutableStateOf("10810") }
     var token by remember { mutableStateOf("") }
 
-    ToolCard(if (fa) "Mozilla Firefox VPN (arman-vpn-core)" else "Mozilla Firefox VPN (arman-vpn-core)") {
-        StatusChipRow(sidecar, fa)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(proxyPort, { proxyPort = it.filter(Char::isDigit) }, label = { Text("SOCKS Port") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(dashPort, { dashPort = it.filter(Char::isDigit) }, label = { Text("API Port") }, singleLine = true, modifier = Modifier.weight(1f))
+    val safeDash = dashPort.toIntOrNull() ?: 10820
+    val safeProxy = proxyPort.toIntOrNull() ?: 10810
+    val cleanHost = coreHost.trim().ifBlank { "127.0.0.1" }
+    val isolatedUri = "socks5://$cleanHost:$safeProxy"
+
+    ToolCard(if (fa) "راهنمای سریع: Firefox VPN دقیقاً چطور کار می‌کند؟" else "Quick Guide: How Firefox VPN Works") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+            Icon(Icons.Rounded.Info, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (fa) "این بخش کنترل‌کننده هسته جانبی arman-vpn-core است و روی یک پورت SOCKS5 مجزا (بدون تغییر پروکسی اصلی شما) کار می‌کند."
+                    else "This controls the external arman-vpn-core bridge on an isolated SOCKS5 port without touching your main Sayeban proxy.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    if (fa) "۱. هسته arman-vpn-core را روی کامپیوتر (در سایه‌بان دسکتاپ) یا داخل Termux روی گوشی اجرا کنید."
+                    else "1. Start arman-vpn-core on your PC (Sayeban Desktop) or inside Termux on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (fa) "۲. اگر روی گوشی است Host را 127.0.0.1 بگذارید؛ اگر روی کامپیوتر است IP شبکه محلی (مثلاً 192.168.1.5) را وارد کنید."
+                    else "2. Use 127.0.0.1 if running on this phone, or your PC's Wi-Fi LAN IP (e.g. 192.168.1.5).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (fa) "۳. API Port (پیش‌فرض ۱۰۸۲۰) برای کنترل/انتخاب کشور و SOCKS Port (۱۰۸۱۰) برای عبور ترافیک است. روی «Sync» بزنید و سپس «افزودن به سرورها»."
+                    else "3. API Port (10820) controls power/locations; SOCKS Port (10810) carries traffic. Tap Sync, then Add Node.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        OutlinedTextField(token, { token = it }, label = { Text("X-Local-Token (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(
+            onClick = {
+                clipboard.setText(AnnotatedString("# On Desktop Sayeban: open Firefox VPN modal -> Start\n# Then enter PC IP below (API :10820, SOCKS :10810)"))
+                onNotify(if (fa) "راهنمای راه‌اندازی کپی شد" else "Setup hint copied")
+            },
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 6.dp)
+        ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(if (fa) "کپی راهنمای اتصال PC ↔ موبایل" else "Copy PC ↔ Mobile Setup Hint", fontSize = 11.sp)
+        }
+    }
+
+    ToolCard(if (fa) "اتصال به هسته Mozilla Firefox VPN" else "Connect to Mozilla Firefox VPN Core") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            StatusPill(
+                text = if (status.reachable) (if (fa) "هسته آنلاین ✓" else "Core Online ✓") else (if (fa) "هسته آفلاین" else "Core Offline"),
+                color = if (status.reachable) GreenOk else AmberWarn
+            )
+            StatusPill(
+                text = if (status.connected) (if (fa) "تونل متصل" else "Tunnel ON") else (if (fa) "آماده به کار" else "Standby"),
+                color = if (status.connected) TealAccent else Color(0xFF64748B)
+            )
+            if (status.currentLocation.isNotBlank()) {
+                StatusPill(text = status.currentLocation.uppercase(), color = CyanAccent)
+            }
+        }
+        OutlinedTextField(
+            value = coreHost,
+            onValueChange = { coreHost = it },
+            label = { Text(if (fa) "آدرس هسته (Host IP: 127.0.0.1 یا IP کامپیوتر)" else "Core Host (127.0.0.1 or PC LAN IP)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(proxyPort, { proxyPort = it.filter(Char::isDigit) }, label = { Text("SOCKS (Traffic)") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(dashPort, { dashPort = it.filter(Char::isDigit) }, label = { Text("API (Control)") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(token, { token = it }, label = { Text("X-Local-Token (اختیاری)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
-                onClick = { onRefresh(dashPort.toIntOrNull() ?: 10820, token) },
+                onClick = { onRefresh(safeDash, token, cleanHost) },
                 enabled = busyKey == null,
                 modifier = Modifier.weight(1f)
             ) {
                 if (busyKey == "firefox") CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (fa) "بروزرسانی" else "Sync", fontSize = 12.sp)
+                Text(if (fa) "اتصال / Sync" else "Connect / Sync", fontSize = 12.sp)
             }
             OutlinedButton(onClick = onPickBinary, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (fa) "ایمپورت هسته" else "Core Bin", fontSize = 12.sp)
+                Text(if (fa) "ایمپورت باینری" else "Core Bin", fontSize = 12.sp)
             }
         }
-        val isolatedUri = "socks5://127.0.0.1:${proxyPort.ifBlank { "10810" }}"
-        val clipboard = LocalClipboardManager.current
         Text(
-            text = if (fa) "پورت مجزا: $isolatedUri (بدون تغییر در پروکسی فعال اصلی)" else "Isolated port: $isolatedUri (does not switch active proxy)",
+            text = if (fa) "پورت مجزا: $isolatedUri (بدون تداخل با پروکسی اصلی)" else "Isolated endpoint: $isolatedUri (no conflict with main proxy)",
             style = MaterialTheme.typography.bodySmall,
             color = CyanAccent
         )
@@ -828,6 +1048,7 @@ private fun FirefoxVpnTab(
             OutlinedButton(
                 onClick = {
                     clipboard.setText(AnnotatedString(isolatedUri))
+                    onNotify(if (fa) "کپی شد: $isolatedUri" else "Copied $isolatedUri")
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -836,7 +1057,7 @@ private fun FirefoxVpnTab(
                 Text(if (fa) "کپی پورت مجزا" else "Copy Isolated", fontSize = 11.sp)
             }
             OutlinedButton(
-                onClick = { onAddLocalSocks("Firefox VPN · Auto", proxyPort.toIntOrNull() ?: 10810) },
+                onClick = { onAddLocalSocks("Firefox VPN ($cleanHost)", safeProxy, cleanHost) },
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -851,23 +1072,23 @@ private fun FirefoxVpnTab(
                 style = MaterialTheme.typography.bodySmall
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = { onPower(dashPort.toIntOrNull() ?: 10820, true, token) }, modifier = Modifier.weight(1f)) {
-                    Text(if (fa) "روشن" else "Power ON")
+                Button(onClick = { onPower(safeDash, true, token, cleanHost) }, modifier = Modifier.weight(1f)) {
+                    Text(if (fa) "روشن کردن VPN" else "Power ON")
                 }
-                OutlinedButton(onClick = { onPower(dashPort.toIntOrNull() ?: 10820, false, token) }, modifier = Modifier.weight(1f)) {
-                    Text(if (fa) "خاموش" else "Power OFF")
+                OutlinedButton(onClick = { onPower(safeDash, false, token, cleanHost) }, modifier = Modifier.weight(1f)) {
+                    Text(if (fa) "خاموش کردن" else "Power OFF")
                 }
             }
             if (status.accounts.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                Text(if (fa) "اکانت‌ها:" else "Accounts:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                Text(if (fa) "اکانت‌های متصل:" else "Accounts:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 status.accounts.forEach { acc ->
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(acc.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${acc.email} · ${acc.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { onDeleteAccount(dashPort.toIntOrNull() ?: 10820, acc.id, token) }) {
+                        IconButton(onClick = { onDeleteAccount(safeDash, acc.id, token, cleanHost) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = null, tint = RedErr, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -879,6 +1100,14 @@ private fun FirefoxVpnTab(
     }
 
     ToolCard(if (fa) "موقعیت‌های Firefox VPN (لیست زنده موزیلا)" else "Firefox VPN Locations (Mozilla Live)") {
+        if (!status.reachable) {
+            Text(
+                if (fa) "فهرست زیر جهت مشاهده آنلاین است؛ برای تعویض کشور، ابتدا به هسته آنلاین متصل (Sync) شوید."
+                else "Browse Mozilla's live catalog below. Connect (Sync) to a running core to switch locations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -888,7 +1117,7 @@ private fun FirefoxVpnTab(
             locations.forEach { loc ->
                 FilterChip(
                     selected = status.currentLocation == loc.code,
-                    onClick = { onSelectLocation(dashPort.toIntOrNull() ?: 10820, loc.code, token) },
+                    onClick = { onSelectLocation(safeDash, loc.code, token, cleanHost) },
                     label = {
                         Text(
                             "${loc.flag} ${if (fa) loc.nameFa else loc.nameEn}" + (loc.latencyMs?.let { " ${it}ms" } ?: ""),
@@ -906,12 +1135,15 @@ private fun AdvancedToolsTab(
     fa: Boolean,
     busyKey: String?,
     dpiReport: DpiProfileReport?,
+    cfIpScan: List<EndpointScanResult>,
     serverlessBundle: ServerlessBundle?,
     cloudPanelBundle: SayebanCloudPanelBundle?,
     onGenerateServerless: (String, String, String, String, String, Boolean) -> Unit,
-    onGenerateCloudPanel: ((String, String, String, String, String, Boolean, Boolean, Boolean, List<Int>, Boolean) -> Unit)?,
+    onGenerateCloudPanel: ((String, String, String, String, String, Boolean, Boolean, Boolean, List<Int>, Boolean, String, String, SayebanFragmentConfig, String, Boolean) -> Unit)?,
     onVerifyCloudPanel: ((String, String) -> Unit)?,
     onDeployCloudPanel: ((CloudPanelDeployRequest) -> Unit)?,
+    onProbeCloudPanelHealth: ((String) -> Unit)?,
+    onPushCloudPanelKv: ((String, String, JSONObject) -> Unit)?,
     onProbeDpi: (String, Int, String) -> Unit,
     onEnableFragment: () -> Unit,
     onNotify: (String) -> Unit
@@ -924,12 +1156,18 @@ private fun AdvancedToolsTab(
     var proxyIp by remember { mutableStateOf("") }
     var wsPath by remember { mutableStateOf("") }
     var selectedTheme by remember { mutableStateOf("midnight-teal") }
+    var utlsFp by remember { mutableStateOf("chrome") }
+    var alpn by remember { mutableStateOf("http/1.1") }
+    var fragPreset by remember { mutableStateOf("balanced") }
+    var egressLabel by remember { mutableStateOf("") }
     var enableVless by remember { mutableStateOf(true) }
     var enableTrojan by remember { mutableStateOf(true) }
     var enableCover by remember { mutableStateOf(true) }
     var enableKv by remember { mutableStateOf(true) }
+    var fragHint by remember { mutableStateOf(true) }
     var cfAccountId by remember { mutableStateOf("") }
     var cfApiToken by remember { mutableStateOf("") }
+    var qrSubUrl by remember { mutableStateOf<String?>(null) }
 
     // DPI state
     var dpiHost by remember { mutableStateOf("1.1.1.1") }
@@ -941,7 +1179,7 @@ private fun AdvancedToolsTab(
     var stegoPass by remember { mutableStateOf("") }
     var stegoOutput by remember { mutableStateOf("") }
 
-    ToolCard(if (fa) "پنل ابری اختصاصی سایه‌بان (Cloudflare Worker)" else "Sayeban Cloud Panel (Cloudflare)") {
+    ToolCard(if (fa) "پنل ابری حرفه‌ای سایه‌بان v4.2 (Cloudflare)" else "Sayeban Cloud Panel Pro v4.2 (Cloudflare)") {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("cloudflare" to (if (fa) "سایه‌بان CF" else "Sayeban CF"), "deno" to "Deno", "huggingface" to "HF Space").forEach { (id, lbl) ->
                 FilterChip(selected = provider == id, onClick = { provider = id }, label = { Text(lbl, fontSize = 11.sp) })
@@ -954,8 +1192,23 @@ private fun AdvancedToolsTab(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(cleanIp, { cleanIp = it }, label = { Text(if (fa) "IPهای تمیز" else "Clean IPs") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(proxyIp, { proxyIp = it }, label = { Text("ProxyIP") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(proxyIp, { proxyIp = it }, label = { Text(if (fa) "استخر ProxyIP" else "ProxyIP Pool") }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            if (cfIpScan.any { it.ok }) {
+                OutlinedButton(
+                    onClick = {
+                        cleanIp = cfIpScan.filter { it.ok }.sortedBy { it.ms ?: Int.MAX_VALUE }.take(8).joinToString(", ") { it.host }
+                        onNotify(if (fa) "IPهای تمیز اسکن‌شده وارد شد" else "Scanned clean IPs imported")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (fa) "استفاده از IPهای تمیز اسکن‌شده" else "Use Scanned Clean IPs", fontSize = 11.sp)
+                }
+            }
+            OutlinedTextField(egressLabel, { egressLabel = it }, label = { Text(if (fa) "برچسب خروجی (اختیاری)" else "Egress Label (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text(if (fa) "تم پنل (${SayebanCloudPanel.THEME_PALETTES.size} تم):" else "Panel Theme (${SayebanCloudPanel.THEME_PALETTES.size}):", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -965,13 +1218,32 @@ private fun AdvancedToolsTab(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                SayebanCloudPanel.UTLS_FINGERPRINTS.forEach { fp ->
+                    FilterChip(selected = utlsFp == fp, onClick = { utlsFp = fp }, label = { Text("uTLS:$fp", fontSize = 10.sp) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                SayebanCloudPanel.ALPN_OPTIONS.forEach { a ->
+                    FilterChip(selected = alpn == a, onClick = { alpn = a }, label = { Text(a, fontSize = 10.sp) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                SayebanCloudPanel.FRAGMENT_PRESETS.keys.forEach { p ->
+                    FilterChip(selected = fragPreset == p, onClick = { fragPreset = p }, label = { Text("Frag:$p", fontSize = 10.sp) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 FilterChip(selected = enableVless, onClick = { enableVless = !enableVless }, label = { Text("VLESS-WS", fontSize = 10.sp) })
                 FilterChip(selected = enableTrojan, onClick = { enableTrojan = !enableTrojan }, label = { Text("Trojan-WS", fontSize = 10.sp) })
-                FilterChip(selected = enableCover, onClick = { enableCover = !enableCover }, label = { Text(if (fa) "صفحه استتار" else "Cover", fontSize = 10.sp) })
+                FilterChip(selected = enableCover, onClick = { enableCover = !enableCover }, label = { Text(if (fa) "استتار" else "Cover", fontSize = 10.sp) })
+                FilterChip(selected = fragHint, onClick = { fragHint = !fragHint }, label = { Text("Fragment", fontSize = 10.sp) })
                 FilterChip(selected = enableKv, onClick = { enableKv = !enableKv }, label = { Text("KV", fontSize = 10.sp) })
             }
             OutlinedTextField(cfAccountId, { cfAccountId = it.trim() }, label = { Text("Cloudflare Account ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(cfApiToken, { cfApiToken = it.trim() }, label = { Text("Cloudflare API Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            val curFrag = SayebanCloudPanel.FRAGMENT_PRESETS[fragPreset] ?: SayebanFragmentConfig()
+            val cleanList = cleanIp.split(',', '\n', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            val proxyList = proxyIp.split(',', '\n', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { onVerifyCloudPanel?.invoke(cfAccountId, cfApiToken) },
@@ -986,13 +1258,19 @@ private fun AdvancedToolsTab(
                                 apiToken = cfApiToken,
                                 workerName = workerName,
                                 workerHost = workerHost,
-                                cleanIps = cleanIp.split(',', '\n', ' ').map { it.trim() }.filter { it.isNotEmpty() },
-                                proxyIp = proxyIp,
+                                cleanIps = cleanList,
+                                proxyIp = proxyList.firstOrNull().orEmpty(),
+                                proxyIps = proxyList,
                                 themeId = selectedTheme,
+                                utlsFp = utlsFp,
+                                alpn = alpn,
+                                fragment = curFrag,
+                                egressLabel = egressLabel,
                                 enableVless = enableVless,
                                 enableTrojan = enableTrojan,
                                 enableCoverPage = enableCover,
                                 enableKv = enableKv,
+                                fragmentHint = fragHint,
                                 defaultLang = if (fa) "fa" else "en"
                             )
                         )
@@ -1008,14 +1286,15 @@ private fun AdvancedToolsTab(
                 onClick = {
                     onGenerateCloudPanel?.invoke(
                         workerName, workerHost, cleanIp, proxyIp, selectedTheme,
-                        enableVless, enableTrojan, enableCover, listOf(443, 2053, 8443), true
+                        enableVless, enableTrojan, enableCover, listOf(443, 2053, 8443), true,
+                        utlsFp, alpn, curFrag, egressLabel, fragHint
                     )
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (fa) "تولید اسکریپت آفلاین سایه‌بان" else "Generate Script Offline")
+                Text(if (fa) "تولید اسکریپت آفلاین سایه‌بان v4.2" else "Generate Pro v4.2 Script Offline")
             }
             if (cloudPanelBundle != null) {
                 if (cloudPanelBundle.deployed) {
@@ -1027,22 +1306,68 @@ private fun AdvancedToolsTab(
                 } else if (cloudPanelBundle.error.isNotBlank()) {
                     Text(cloudPanelBundle.error, color = AmberWarn, style = MaterialTheme.typography.bodySmall)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    OutlinedButton(onClick = { onProbeCloudPanelHealth?.invoke(cloudPanelBundle.healthUrl) }, enabled = busyKey == null && cloudPanelBundle.healthUrl.isNotBlank()) {
+                        Text(if (fa) "تست /health" else "Test /health", fontSize = 11.sp)
+                    }
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(cloudPanelBundle.script))
-                            onNotify(if (fa) "اسکریپت پنل کپی شد" else "Panel script copied")
+                            val j = JSONObject().apply {
+                                put("cleanIps", JSONArray(cleanList))
+                                put("proxyIps", JSONArray(proxyList))
+                                put("utlsFp", utlsFp)
+                                put("alpn", alpn)
+                                put("egressLabel", egressLabel)
+                                put("fragmentHint", fragHint)
+                                put("fragment", JSONObject().apply {
+                                    put("packets", curFrag.packets)
+                                    put("length", curFrag.length)
+                                    put("interval", curFrag.interval)
+                                })
+                                put("coverPage", enableCover)
+                            }
+                            onPushCloudPanelKv?.invoke(cloudPanelBundle.panelUrl, cloudPanelBundle.adminToken, j)
                         },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(if (fa) "کپی اسکریپت" else "Copy JS", fontSize = 11.sp) }
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(cloudPanelBundle.subscriptionUrl))
-                            onNotify(if (fa) "لینک اشتراک کپی شد" else "Sub URL copied")
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(if (fa) "کپی اشتراک" else "Copy Sub", fontSize = 11.sp) }
+                        enabled = busyKey == null && cloudPanelBundle.panelUrl.isNotBlank()
+                    ) {
+                        Text(if (fa) "ارسال زنده KV" else "Push KV", fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { qrSubUrl = cloudPanelBundle.subscriptionUrl }) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("QR", fontSize = 11.sp)
+                    }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    listOf(
+                        "JS" to cloudPanelBundle.script,
+                        "URI" to cloudPanelBundle.subscriptionUrl,
+                        "Base64" to cloudPanelBundle.subBase64Url,
+                        "sing-box" to cloudPanelBundle.subSingboxUrl,
+                        "Clash" to cloudPanelBundle.subClashUrl,
+                        "Fragment" to cloudPanelBundle.subFragmentUrl,
+                        "WARP" to cloudPanelBundle.subWireguardUrl
+                    ).forEach { (lbl, value) ->
+                        if (value.isNotBlank()) {
+                            OutlinedButton(onClick = {
+                                clipboard.setText(AnnotatedString(value))
+                                onNotify(if (fa) "$lbl کپی شد" else "$lbl copied")
+                            }) { Text(lbl, fontSize = 10.sp) }
+                        }
+                    }
+                }
+            }
+            if (!qrSubUrl.isNullOrBlank()) {
+                QrCodeDialog(
+                    title = if (fa) "کد QR لینک اشتراک" else "Subscription QR Code",
+                    content = qrSubUrl.orEmpty(),
+                    fa = fa,
+                    onCopy = {
+                        clipboard.setText(AnnotatedString(qrSubUrl.orEmpty()))
+                        onNotify(if (fa) "لینک کپی شد" else "Link copied")
+                    },
+                    onDismiss = { qrSubUrl = null }
+                )
             }
         } else {
             OutlinedTextField(workerHost, { workerHost = it }, label = { Text(if (fa) "دامنه Space" else "Space Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1162,20 +1487,42 @@ private fun ExtraCoresTab(
     onPickBinary: (String) -> Unit,
     onStart: (String, String) -> Unit,
     onStop: (String) -> Unit,
+    onDelete: (String) -> Unit = {},
+    onExportConfig: (String) -> String = { "" },
+    onLaunchTermux: (id: String, port: Int) -> Unit = { _, _ -> },
     onProbePsiphon: (Int) -> Unit = {},
     onOpenPsiphonApp: () -> Unit = {},
-    onAddBridge: (String, Int) -> Unit
+    onAddBridge: (String, Int) -> Unit,
+    onNotify: (String) -> Unit = {}
 ) {
+    val clipboard = LocalClipboardManager.current
     var psiphonCountry by remember { mutableStateOf("AUTO") }
     val abi = remember { ExtraCoresManager.deviceAbi() }
 
     ToolCard(if (fa) "هسته‌های اضافی و سرویس‌های جانبی (ABI: $abi)" else "Extra Cores & Sidecars (ABI: $abi)") {
         Text(
-            if (fa) "دانلود مستقیم نسخه بومی اندروید از GitHub Releases یا ایمپورت دستی باینری. پس از اجرا، با «افزودن» به سرورها متصل می‌شود."
-            else "Downloads official Android ABI binaries from GitHub Releases or lets you import manually. Tap Add to create a local bridge node.",
+            if (fa) "هسته اصلی اتصال VPN در اندروید libbox (sing-box) است و همه پروتکل‌های VLESS، VMess، Trojan، SS، Hysteria2، TUIC و WireGuard را بدون نیاز به دانلود هسته اضافی اجرا می‌کند."
+            else "System VPN on Android runs natively on libbox (sing-box), supporting VLESS, VMess, Trojan, SS, Hysteria2, TUIC & WireGuard without extra downloads.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurface
         )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = AmberWarn.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f))
+            ) {
+                Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
+                    Text(
+                        if (fa) "محدودیت امنیتی اندروید ۱۰+ (W^X): اجرای مستقیم باینری‌های دانلودشده از حافظه داخلی اپلیکیشن توسط سیستم‌عامل مسدود می‌شود (Permission denied). با دکمه «خروجی / Termux» می‌توانید هسته را در Termux اجرا و فقط به پورت محلی آن متصل شوید."
+                        else "Android 10+ W^X policy blocks executing binaries downloaded into app storage (Permission denied). Use Export / Termux to run an external core and bridge its local port into Sayeban.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
         OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -1190,11 +1537,11 @@ private fun ExtraCoresTab(
         val spec = st.spec
         val dlBusy = busyKey == "core_${spec.id}"
         ToolCard(if (fa) spec.titleFa else spec.titleEn) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 StatusPill(
                     text = if (st.installed) {
                         val mb = st.sizeBytes / (1024.0 * 1024.0)
-                        "${if (fa) "نصب" else "OK"} ${String.format(java.util.Locale.US, "%.1fMB", mb)}" + (if (st.version.isNotBlank()) " · ${st.version}" else "")
+                        "${if (fa) "نصب‌شده ✓" else "Installed ✓"} ${String.format(java.util.Locale.US, "%.1fMB", mb)}" + (if (st.version.isNotBlank()) " · ${st.version}" else "")
                     } else {
                         if (fa) "نصب نشده" else "Not installed"
                     },
@@ -1204,10 +1551,16 @@ private fun ExtraCoresTab(
                     text = if (st.running || st.portOpen) (if (fa) "فعال :${spec.defaultPort}" else "Active :${spec.defaultPort}") else (if (fa) "متوقف" else "Stopped"),
                     color = if (st.running || st.portOpen) TealAccent else AmberWarn
                 )
+                if (st.execRestrictedByAndroid) {
+                    StatusPill(
+                        text = if (fa) "محدودیت W^X" else "W^X Locked",
+                        color = AmberWarn
+                    )
+                }
             }
             if (st.installed && st.sha256.isNotBlank()) {
                 Text(
-                    "SHA-256: ${st.sha256.take(12)}…",
+                    "SHA-256: ${st.sha256.take(16)}…",
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1243,25 +1596,44 @@ private fun ExtraCoresTab(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { onDownload(spec.id) },
-                    enabled = busyKey == null,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) {
-                    if (dlBusy) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    else Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(if (fa) "دانلود" else "Get", fontSize = 11.sp)
+                if (st.installed) {
+                    OutlinedButton(
+                        onClick = { onDownload(spec.id) },
+                        enabled = busyKey == null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        if (dlBusy) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = GreenOk, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (fa) "نصب‌شده · آپدیت" else "Installed · Update", fontSize = 11.sp, color = GreenOk)
+                    }
+                } else {
+                    Button(
+                        onClick = { onDownload(spec.id) },
+                        enabled = busyKey == null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        if (dlBusy) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        else Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(if (fa) "دانلود" else "Download", fontSize = 11.sp)
+                    }
                 }
                 OutlinedButton(
                     onClick = { onPickBinary(spec.id) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.75f),
                     contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (fa) "ایمپورت" else "Bin", fontSize = 11.sp)
+                    Text(if (fa) "ایمپورت" else "Import", fontSize = 11.sp)
+                }
+                if (st.installed && !st.fromNativeLib) {
+                    IconButton(onClick = { onDelete(spec.id) }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = if (fa) "حذف" else "Delete", tint = RedErr, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1276,13 +1648,35 @@ private fun ExtraCoresTab(
                     Text(if (st.running) (if (fa) "توقف" else "Stop") else (if (fa) "اجرا" else "Start"), fontSize = 11.sp)
                 }
                 OutlinedButton(
-                    onClick = { onAddBridge("${spec.binName} (:${spec.defaultPort})", if (spec.id == "i2pd") 4447 else spec.defaultPort) },
+                    onClick = { onLaunchTermux(spec.id, spec.defaultPort) },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text(if (fa) "افزودن" else "Add", fontSize = 11.sp)
+                    Text("Termux", fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val cfg = onExportConfig(spec.id).ifBlank { ExtraCoresManager.buildFullTermuxSetupScript(spec.id, spec.defaultPort) }
+                        clipboard.setText(AnnotatedString(cfg))
+                        onNotify(if (fa) "اسکریپت / کانفیگ ${spec.id} کپی شد" else "Copied ${spec.id} script / config")
+                    },
+                    modifier = Modifier.weight(0.9f),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (fa) "کپی" else "Cfg", fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { onAddBridge("${spec.binName} (:${spec.defaultPort})", if (spec.id == "i2pd") 4447 else spec.defaultPort) },
+                    modifier = Modifier.weight(0.85f),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text(if (fa) "پل" else "Add", fontSize = 11.sp)
                 }
             }
             if (spec.id == "psiphon") {
@@ -1302,7 +1696,7 @@ private fun ExtraCoresTab(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(3.dp))
                         Text(if (fa) "اپ رسمی سایفون" else "Official App", fontSize = 11.sp)
                     }

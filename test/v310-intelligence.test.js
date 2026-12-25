@@ -335,7 +335,7 @@ test('v3.10 bilingual i18n and tooltips parity for FA and EN', () => {
   } else {
     // Fallback structural check if DICT is not exported
     assert.ok(i18nSrc.includes('نسخه ۳.۱۰.۰ پرو'));
-    assert.ok(i18nSrc.includes('v4.0.0 Pro'));
+    assert.ok(i18nSrc.includes('v4.2.0 Pro'));
     assert.equal((i18nSrc.match(/aceV2:\s*\{/g) || []).length, 2);
   }
 

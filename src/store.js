@@ -155,6 +155,7 @@ function defaultState() {
       fragmentPreset: 'standard',
       fragmentFallbackDelay: '200ms',
       recordFragment: false,
+      blockQuic: false,
       muxEnabled: false,
       muxProtocol: 'h2mux',
       muxMaxConnections: 4,
@@ -349,10 +350,13 @@ class Store {
     if (!isObject(s.operatorSla)) s.operatorSla = {};
     const seenNodeIds = new Set();
     const healedNodes = [];
+    const safeIdRe = /^[A-Za-z0-9._-]+$/;
     for (const node of s.nodes || []) {
       if (!node || typeof node !== 'object') continue;
       if (!Array.isArray(node.tags)) node.tags = [];
-      if (!node.id || typeof node.id !== 'string' || !node.id.trim()) {
+      const prevRawId = node.id;
+      const rawIdStr = typeof node.id === 'string' ? node.id.trim() : (typeof node.id === 'number' && Number.isFinite(node.id) ? String(node.id) : '');
+      if (!rawIdStr || !safeIdRe.test(rawIdStr)) {
         const isLocalSocks = node.protocol === 'socks' && node.host === '127.0.0.1';
         if (isLocalSocks && /firefox\s*vpn/i.test(String(node.name || ''))) {
           if (seenNodeIds.has('configless-firefox-vpn')) continue;
@@ -367,9 +371,14 @@ class Store {
         } else {
           node.id = randomId(12);
         }
+      } else {
+        node.id = rawIdStr;
       }
       if (seenNodeIds.has(node.id)) {
         node.id = randomId(12);
+      }
+      if (prevRawId !== undefined && String(s.selected) === String(prevRawId) && s.selected !== node.id) {
+        s.selected = node.id;
       }
       seenNodeIds.add(node.id);
       if (typeof node.favorite !== 'boolean') node.favorite = false;
@@ -455,27 +464,33 @@ class Store {
   }
 
   findNode(id) {
-    return this.state.nodes.find((n) => n.id === id) || null;
+    const target = String(id == null ? '' : id);
+    if (!target) return null;
+    return this.state.nodes.find((n) => n && String(n.id) === target) || null;
   }
 
   removeNode(id) {
-    const idx = this.state.nodes.findIndex((n) => n.id === id);
+    const target = String(id == null ? '' : id);
+    if (!target) return false;
+    const idx = this.state.nodes.findIndex((n) => n && String(n.id) === target);
     if (idx < 0) return false;
+    const realId = this.state.nodes[idx].id;
     this.state.nodes.splice(idx, 1);
-    delete this.state.results[id];
-    if (this.state.selected === id) this.state.selected = 'auto';
+    delete this.state.results[realId];
+    delete this.state.results[target];
+    if (String(this.state.selected) === String(realId) || String(this.state.selected) === target) this.state.selected = 'auto';
     return true;
   }
 
   removeNodes(ids) {
-    const set = new Set(ids);
+    const set = new Set(Array.from(ids || []).map((x) => String(x)));
     const before = this.state.nodes.length;
-    this.state.nodes = this.state.nodes.filter((n) => !set.has(n.id));
+    this.state.nodes = this.state.nodes.filter((n) => n && !set.has(String(n.id)));
     for (const id of set) {
       delete this.state.results[id];
       if (this.state.hourlyPerf) delete this.state.hourlyPerf[id];
     }
-    if (set.has(this.state.selected)) this.state.selected = 'auto';
+    if (set.has(String(this.state.selected))) this.state.selected = 'auto';
     return before - this.state.nodes.length;
   }
 

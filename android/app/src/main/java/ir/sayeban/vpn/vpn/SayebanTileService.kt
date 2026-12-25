@@ -1,5 +1,6 @@
 package ir.sayeban.vpn.vpn
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
@@ -24,19 +25,33 @@ class SayebanTileService : TileService() {
         } else {
             val prepare = VpnService.prepare(this)
             if (prepare != null) {
-                val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivityAndCollapse(launch)
+                openMainActivity()
                 return
             }
             val node = (application as SayebanApp).store.selectedNode()
             if (node != null) {
                 SayebanVpnService.start(this, node.id)
             } else {
-                val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivityAndCollapse(launch)
+                openMainActivity()
             }
         }
         syncTile()
+    }
+
+    private fun openMainActivity() {
+        val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pi = PendingIntent.getActivity(
+                this,
+                0,
+                launch,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            startActivityAndCollapse(pi)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(launch)
+        }
     }
 
     private fun syncTile() {

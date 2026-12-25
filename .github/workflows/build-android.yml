@@ -6,7 +6,7 @@ on:
       sing_box_ref:
         description: "SagerNet/sing-box git tag/branch for libbox.aar"
         required: false
-        default: "v1.11.4"
+        default: "v1.12.0"
       include_libbox:
         description: "Compile and embed libbox.aar (required for real VPN tunneling)"
         required: false
@@ -50,12 +50,12 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-libbox-${{ runner.os }}-${{ inputs.sing_box_ref || 'v1.11.4' }}
+          key: go-libbox-${{ runner.os }}-${{ inputs.sing_box_ref || 'v1.12.0' }}
 
       - name: Build libbox.aar from SagerNet/sing-box
         if: ${{ inputs.include_libbox != false }}
         env:
-          SING_BOX_REF: ${{ inputs.sing_box_ref || 'v1.11.4' }}
+          SING_BOX_REF: ${{ inputs.sing_box_ref || 'v1.12.0' }}
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           mkdir -p android/app/libs
@@ -103,6 +103,6 @@ jobs:
       - name: Upload Sayeban Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Sayeban-Android-v4.0.0-APKs
+          name: Sayeban-Android-v4.1.0-APKs
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error

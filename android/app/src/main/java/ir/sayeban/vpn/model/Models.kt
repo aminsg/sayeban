@@ -9,9 +9,11 @@ enum class ProtocolType(val label: String) {
     SHADOWSOCKS("SS"),
     HYSTERIA2("Hysteria2"),
     TUIC("TUIC"),
+    ANYTLS("AnyTLS"),
     SOCKS("SOCKS5"),
     HTTP("HTTP"),
-    WIREGUARD("WireGuard");
+    WIREGUARD("WireGuard"),
+    OPENVPN("OpenVPN");
 
     companion object {
         fun fromScheme(raw: String): ProtocolType? = when (raw.lowercase()) {
@@ -21,9 +23,11 @@ enum class ProtocolType(val label: String) {
             "ss", "shadowsocks" -> SHADOWSOCKS
             "hy2", "hysteria2" -> HYSTERIA2
             "tuic" -> TUIC
+            "anytls" -> ANYTLS
             "socks", "socks5", "socks5h" -> SOCKS
             "http", "https" -> HTTP
             "wg", "wireguard" -> WIREGUARD
+            "ovpn", "openvpn" -> OPENVPN
             else -> null
         }
     }
@@ -77,6 +81,7 @@ data class NodeItem(
     val rawUri: String = "",
     val subscriptionId: String? = null,
     val pingMs: Int? = null,
+    val pingHistory: List<Int> = emptyList(),
     // Auth & crypto
     val uuid: String = "",
     val password: String = "",
@@ -100,10 +105,11 @@ data class NodeItem(
     val echConfig: String = "",
     val cipherSuites: String = "",
     val fragmentMode: String = "",
-    // Hysteria2 / TUIC
+    // Hysteria2 / TUIC / AnyTLS
     val obfsType: String = "",
     val obfsPassword: String = "",
     val congestionControl: String = "",
+    val paddingScheme: String = "",
     // WireGuard
     val privateKey: String = "",
     val peerPublicKey: String = "",
@@ -112,8 +118,31 @@ data class NodeItem(
     val reserved: List<Int> = emptyList(),
     val mtu: Int = 1280,
     // N-Hop Chain detour (optional next-hop node id)
-    val chainViaNodeId: String = ""
+    val chainViaNodeId: String = "",
+    // OpenVPN profile (VPNGate / RiseupVPN)
+    val ovpnConfig: String = ""
 )
+
+/**
+ * Stability-aware node score (lower is better).
+ * Combines average latency with jitter and timeout penalty from [NodeItem.pingHistory].
+ */
+fun computeStabilityScore(node: NodeItem): Int {
+    val hist = node.pingHistory
+    val okSamples = hist.filter { it > 0 }.toMutableList()
+    if (okSamples.isEmpty() && node.pingMs != null && node.pingMs > 0) {
+        okSamples.add(node.pingMs)
+    }
+    if (okSamples.isEmpty()) return Int.MAX_VALUE
+    val avg = okSamples.average()
+    val variance = if (okSamples.size > 1) {
+        okSamples.sumOf { (it - avg) * (it - avg) } / okSamples.size
+    } else 0.0
+    val jitter = kotlin.math.sqrt(variance)
+    val failCount = hist.count { it <= 0 }
+    val failRate = if (hist.isNotEmpty()) failCount.toDouble() / hist.size else 0.0
+    return (avg + jitter * 0.65 + failRate * 450.0).toInt()
+}
 
 data class SubscriptionItem(
     val id: String = UUID.randomUUID().toString(),
@@ -139,35 +168,39 @@ data class OperatorProfile(
 
 data class SayebanSettings(
     val language: String = "fa",
-    val darkTheme: Boolean = true,
-    // Full 20-theme studio
-    val themeId: String = "midnight-teal",
+    val darkTheme: Boolean = false,
+    // Sayeban Air signature mobile theme + 28 classic presets
+    val themeId: String = "sayeban-air",
     val customAccentHex: String = "",
-    val cardStyle: String = "glass",       // glass, solid, bordered, flat
-    val cornerStyle: String = "balanced",  // sharp, balanced, soft
+    val cardStyle: String = "solid",       // glass, solid, bordered, flat
+    val cornerStyle: String = "soft",      // sharp, balanced, soft
     val density: String = "normal",        // compact, normal, spacious
     // Core & routing
     val activeCore: EngineCore = EngineCore.SING_BOX,
     val routingMode: RoutingMode = RoutingMode.BYPASS_LAN_AND_IR,
     val dnsServer: String = "https://1.1.1.1/dns-query",
-    val domesticDns: String = "223.5.5.5",
-    val bootstrapDns: String = "223.5.5.5",
+    val domesticDns: String = "1.1.1.1",
+    val bootstrapDns: String = "1.1.1.1",
     val splitDns: SplitDnsConfig = SplitDnsConfig(),
+    val geoRulesEnabled: Boolean = false,
     val ipv6Enabled: Boolean = false,
     val mtu: Int = 1400,
     val mixedPort: Int = 10808,
     val localProxyEnabled: Boolean = true,
     val fragmentEnabled: Boolean = false,
+    val blockQuic: Boolean = false,
     val autoConnectOnBoot: Boolean = false,
-    // Reliability, automation & quotas (v3.9.0)
+    // Reliability, automation & quotas (v4.2.0)
     val autoFailoverEnabled: Boolean = true,
+    val autoSwitchOperatorProfile: Boolean = true,
     val subAutoRefreshHours: Int = 0, // 0=Off, 6, 12, 24
     val dailyQuotaMb: Int = 0,        // 0=Unlimited
     val monthlyQuotaMb: Int = 0,      // 0=Unlimited
     val quotaAutoDisconnect: Boolean = false,
     val githubRepo: String = "aminsg/sayeban",
     val operatorProfiles: List<OperatorProfile> = emptyList(),
-    // ACE v2 Usage Profile & Battery-Aware AutoPilot (v3.10.0)
+    val favoriteNodeIds: Set<String> = emptySet(),
+    // ACE v2 Usage Profile & Battery-Aware AutoPilot
     val usageProfile: String = "balanced",
     val batteryAwareAutoPilot: Boolean = true,
     // Custom rules & split tunneling
@@ -188,7 +221,11 @@ data class TunnelState(
     val engineAvailable: Boolean = false,
     val engineVersion: String = "",
     val exitIp: String = "",
-    val realDelayMs: Int? = null
+    val realDelayMs: Int? = null,
+    val rxSpeedBps: Long = 0L,
+    val txSpeedBps: Long = 0L,
+    val totalSessionRx: Long = 0L,
+    val totalSessionTx: Long = 0L
 )
 
 data class InstalledAppInfo(
@@ -211,4 +248,94 @@ data class DailyUsageStat(
     val txBytes: Long = 0L,
     val durationSec: Long = 0L,
     val lastNodeName: String = ""
+)
+
+data class NetworkScenarioPreset(
+    val id: String,
+    val labelFa: String,
+    val labelEn: String,
+    val descFa: String,
+    val descEn: String,
+    val dnsServer: String,
+    val domesticDns: String,
+    val bootstrapDns: String,
+    val routingMode: RoutingMode,
+    val geoRulesEnabled: Boolean,
+    val fragmentEnabled: Boolean,
+    val usageProfile: String,
+    val applyIranBanksBypass: Boolean = false
+)
+
+val SAYEBAN_SCENARIO_PRESETS: List<NetworkScenarioPreset> = listOf(
+    NetworkScenarioPreset(
+        id = "balanced",
+        labelFa = "متعادل",
+        labelEn = "Balanced",
+        descFa = "DNS کلودفلر، عبور مستقیم .ir و قوانین Geo فعال",
+        descEn = "Cloudflare DoH, bypass LAN/.ir, Geo rules on",
+        dnsServer = "https://1.1.1.1/dns-query",
+        domesticDns = "1.1.1.1",
+        bootstrapDns = "1.1.1.1",
+        routingMode = RoutingMode.BYPASS_LAN_AND_IR,
+        geoRulesEnabled = true,
+        fragmentEnabled = false,
+        usageProfile = "balanced"
+    ),
+    NetworkScenarioPreset(
+        id = "gaming",
+        labelFa = "گیمینگ",
+        labelEn = "Gaming",
+        descFa = "تأخیر کم، Fragment خاموش و مسیر مستقیم داخلی",
+        descEn = "Low latency, Fragment off, bypass LAN/.ir",
+        dnsServer = "https://1.1.1.1/dns-query",
+        domesticDns = "1.1.1.1",
+        bootstrapDns = "1.1.1.1",
+        routingMode = RoutingMode.BYPASS_LAN_AND_IR,
+        geoRulesEnabled = false,
+        fragmentEnabled = false,
+        usageProfile = "gaming"
+    ),
+    NetworkScenarioPreset(
+        id = "streaming",
+        labelFa = "استریم",
+        labelEn = "Streaming",
+        descFa = "DNS گوگل (8.8.8.8) مناسب ویدیو و دانلود",
+        descEn = "Google DoH (8.8.8.8) tuned for media & downloads",
+        dnsServer = "https://8.8.8.8/dns-query",
+        domesticDns = "1.1.1.1",
+        bootstrapDns = "8.8.8.8",
+        routingMode = RoutingMode.BYPASS_LAN_AND_IR,
+        geoRulesEnabled = true,
+        fragmentEnabled = false,
+        usageProfile = "streaming"
+    ),
+    NetworkScenarioPreset(
+        id = "iran_banks",
+        labelFa = "بانک و داخلی",
+        labelEn = "Iran Banks",
+        descFa = "عبور مستقیم اپ‌های بانکی و داخلی + DNS شکن",
+        descEn = "Bypass local/bank apps + Shecan domestic DNS",
+        dnsServer = "https://1.1.1.1/dns-query",
+        domesticDns = "178.22.122.100",
+        bootstrapDns = "178.22.122.100",
+        routingMode = RoutingMode.BYPASS_LAN_AND_IR,
+        geoRulesEnabled = true,
+        fragmentEnabled = false,
+        usageProfile = "browsing",
+        applyIranBanksBypass = true
+    ),
+    NetworkScenarioPreset(
+        id = "privacy",
+        labelFa = "حریم خصوصی",
+        labelEn = "Privacy",
+        descFa = "Quad9 + عبور کل ترافیک + حذف تبلیغات + Fragment",
+        descEn = "Quad9 DoH, full tunnel, ad-block & Fragment on",
+        dnsServer = "https://9.9.9.9/dns-query",
+        domesticDns = "9.9.9.9",
+        bootstrapDns = "9.9.9.9",
+        routingMode = RoutingMode.ALL,
+        geoRulesEnabled = true,
+        fragmentEnabled = true,
+        usageProfile = "browsing"
+    )
 )

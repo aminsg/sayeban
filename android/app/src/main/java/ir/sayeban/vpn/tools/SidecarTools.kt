@@ -149,13 +149,26 @@ object SidecarTools {
             require(bin.exists() && bin.length() > 0L) {
                 "باینری $id در دستگاه نصب نیست. می‌توانید باینری اندروید را ایمپورت کنید یا به پورت سرویس محلی متصل شوید."
             }
-            bin.setExecutable(true, true)
+            runCatching { bin.setReadable(true, false) }
+            runCatching { bin.setExecutable(true, false) }
             stopSidecar(id)
             val pb = ProcessBuilder(listOf(bin.absolutePath) + args)
                 .directory(bin.parentFile)
                 .redirectErrorStream(true)
             pb.environment().putAll(envExtra)
-            val proc = pb.start()
+            val proc = try {
+                pb.start()
+            } catch (t: Throwable) {
+                val msg = t.message.orEmpty()
+                if ((msg.contains("error=13", true) || msg.contains("Permission denied", true) || msg.contains("EACCES", true)) &&
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+                ) {
+                    throw IllegalStateException(
+                        "محدودیت امنیتی اندروید ۱۰+ (W^X / SELinux) اجازه اجرای باینری $id از حافظه برنامه را نمی‌دهد. آن را در Termux اجرا کنید و فقط پورت محلی آن را به سایه‌بان بدهید."
+                    )
+                }
+                throw t
+            }
             runningProcs[id] = proc
             SayebanVpnService.appendLog("INFO: Started sidecar $id ${args.joinToString(" ")}")
 
@@ -203,8 +216,20 @@ object SidecarTools {
                 .redirectErrorStream(true)
             runCatching {
                 stopSidecar("tor")
-                binaryFile(context, "tor").setExecutable(true, true)
-                val proc = pb.start()
+                val torBin = binaryFile(context, "tor")
+                runCatching { torBin.setReadable(true, false) }
+                runCatching { torBin.setExecutable(true, false) }
+                val proc = try {
+                    pb.start()
+                } catch (t: Throwable) {
+                    val msg = t.message.orEmpty()
+                    if ((msg.contains("error=13", true) || msg.contains("Permission denied", true)) &&
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+                    ) {
+                        throw IllegalStateException("محدودیت اندروید ۱۰+ (W^X) اجازه اجرای Tor از حافظه اپ را نمی‌دهد. اپ Orbot یا Termux را روی پورت $socksPort اجرا و به آن متصل شوید.")
+                    }
+                    throw t
+                }
                 runningProcs["tor"] = proc
                 SayebanVpnService.appendLog("INFO: Started Tor (SOCKS 127.0.0.1:$socksPort)")
                 Thread {
@@ -318,12 +343,16 @@ object SidecarTools {
 
     // --- Mozilla Firefox VPN (live Mozilla catalog + local arman-vpn-core API) ---
 
-    suspend fun fetchFirefoxLocations(dashboardPort: Int = 10820, localToken: String = ""): List<FirefoxLocation> =
+    suspend fun fetchFirefoxLocations(
+        dashboardPort: Int = 10820,
+        localToken: String = "",
+        host: String = "127.0.0.1"
+    ): List<FirefoxLocation> =
         withContext(Dispatchers.IO) {
             val knownFlags = BUILTIN_FIREFOX_LOCATIONS.associateBy { it.code }
-            // 1. Try local arman-vpn-core dashboard first
+            // 1. Try local/LAN arman-vpn-core dashboard first
             runCatching {
-                val res = armanRequest(dashboardPort, "GET", "/api/locations", null, localToken, 1_500)
+                val res = armanRequest(dashboardPort, "GET", "/api/locations", null, localToken, 1_800, host)
                 if (res.first in 200..299) {
                     val obj = JSONObject(res.second)
                     val arr = obj.optJSONArray("locations") ?: obj.optJSONArray("servers")
@@ -357,7 +386,7 @@ object SidecarTools {
                     .openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5_000
                     readTimeout = 6_000
-                    setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+                    setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
                 }
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -386,10 +415,15 @@ object SidecarTools {
             BUILTIN_FIREFOX_LOCATIONS
         }
 
-    suspend fun fetchFirefoxCoreStatus(dashboardPort: Int = 10820, localToken: String = ""): FirefoxCoreStatus =
+    suspend fun fetchFirefoxCoreStatus(
+        dashboardPort: Int = 10820,
+        localToken: String = "",
+        host: String = "127.0.0.1"
+    ): FirefoxCoreStatus =
         withContext(Dispatchers.IO) {
+            val cleanHost = host.trim().ifBlank { "127.0.0.1" }
             runCatching {
-                val (code, body) = armanRequest(dashboardPort, "GET", "/api/status", null, localToken, 1_500)
+                val (code, body) = armanRequest(dashboardPort, "GET", "/api/status", null, localToken, 2_000, cleanHost)
                 if (code == 401) {
                     return@withContext FirefoxCoreStatus(reachable = true, authRequired = true, error = "X-Local-Token لازم است")
                 }
@@ -406,7 +440,7 @@ object SidecarTools {
                 val connected = d.optBoolean("connected", false) || stateStr.equals("connected", true) || stateStr.equals("ready", true)
                 val loc = d.optString("selection").ifBlank { d.optString("location") }.ifBlank { "auto" }.lowercase()
                 val accounts = mutableListOf<FirefoxAccountInfo>()
-                val (accCode, accBody) = armanRequest(dashboardPort, "GET", "/api/accounts", null, localToken, 1_500)
+                val (accCode, accBody) = armanRequest(dashboardPort, "GET", "/api/accounts", null, localToken, 1_800, cleanHost)
                 if (accCode in 200..299) {
                     val accArr = runCatching { JSONArray(accBody) }.getOrNull()
                         ?: runCatching { JSONObject(accBody).optJSONArray("accounts") }.getOrNull()
@@ -436,46 +470,65 @@ object SidecarTools {
                     accounts = accounts
                 )
             }.getOrElse {
-                FirefoxCoreStatus(reachable = false, error = "هسته محلی Firefox VPN (پورت $dashboardPort) در دسترس نیست")
+                FirefoxCoreStatus(reachable = false, error = "هسته Firefox VPN روی $cleanHost:$dashboardPort پاسخ نداد")
             }
         }
 
-    suspend fun firefoxPower(dashboardPort: Int, on: Boolean, token: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun firefoxPower(
+        dashboardPort: Int,
+        on: Boolean,
+        token: String,
+        host: String = "127.0.0.1"
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val (code, body) = armanRequest(dashboardPort, "POST", "/api/power", JSONObject().put("on", on), token)
+            val (code, body) = armanRequest(dashboardPort, "POST", "/api/power", JSONObject().put("on", on), token, 5_000, host)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
             Unit
         }
     }
 
-    suspend fun firefoxSelectLocation(dashboardPort: Int, locationCode: String, token: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun firefoxSelectLocation(
+        dashboardPort: Int,
+        locationCode: String,
+        token: String,
+        host: String = "127.0.0.1"
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val country = when (locationCode.lowercase()) {
                 "auto", "recommended" -> ""
                 "fastest" -> "fastest"
                 else -> locationCode.uppercase()
             }
-            val (code, body) = armanRequest(dashboardPort, "POST", "/api/location", JSONObject().put("country", country), token)
+            val (code, body) = armanRequest(dashboardPort, "POST", "/api/location", JSONObject().put("country", country), token, 5_000, host)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
             Unit
         }
     }
 
-    suspend fun firefoxDeleteAccount(dashboardPort: Int, accountId: String, token: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun firefoxDeleteAccount(
+        dashboardPort: Int,
+        accountId: String,
+        token: String,
+        host: String = "127.0.0.1"
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val (code, body) = armanRequest(dashboardPort, "DELETE", "/api/accounts/${Uri.encode(accountId)}", JSONObject(), token)
+            val (code, body) = armanRequest(dashboardPort, "DELETE", "/api/accounts/${Uri.encode(accountId)}", JSONObject(), token, 5_000, host)
             if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
             Unit
         }
     }
 
-    fun buildLocalSocksNode(name: String, port: Int): NodeItem = NodeItem(
-        name = name,
-        protocol = ProtocolType.SOCKS,
-        server = "127.0.0.1",
-        port = port.coerceIn(1, 65535),
-        rawUri = "socks5://127.0.0.1:${port.coerceIn(1, 65535)}#${Uri.encode(name)}"
-    )
+    fun buildLocalSocksNode(name: String, port: Int, host: String = "127.0.0.1"): NodeItem {
+        val cleanHost = host.trim().ifBlank { "127.0.0.1" }
+        val safePort = port.coerceIn(1, 65535)
+        return NodeItem(
+            name = name,
+            protocol = ProtocolType.SOCKS,
+            server = cleanHost,
+            port = safePort,
+            rawUri = "socks5://$cleanHost:$safePort#${Uri.encode(name)}"
+        )
+    }
 
     private fun armanRequest(
         port: Int,
@@ -483,9 +536,11 @@ object SidecarTools {
         path: String,
         body: JSONObject?,
         token: String,
-        timeoutMs: Int = 5_000
+        timeoutMs: Int = 5_000,
+        host: String = "127.0.0.1"
     ): Pair<Int, String> {
-        val conn = (URL("http://127.0.0.1:${port.coerceIn(1024, 65535)}$path").openConnection() as HttpURLConnection).apply {
+        val cleanHost = host.trim().ifBlank { "127.0.0.1" }
+        val conn = (URL("http://$cleanHost:${port.coerceIn(1024, 65535)}$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = timeoutMs
             readTimeout = timeoutMs

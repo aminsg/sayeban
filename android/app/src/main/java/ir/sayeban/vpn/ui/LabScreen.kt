@@ -29,8 +29,9 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.automirrored.rounded.Rule
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
@@ -438,7 +439,7 @@ private fun AceDiagnosticsTab(
     LabCard(if (fa) "بررسی و رفع خودکار تداخل قوانین" else "Rule Conflict Linter & Auto-Fix") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onLintRules, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Rule, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Rounded.Rule, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(if (fa) "بررسی تداخل" else "Lint Rules", fontSize = 12.sp)
             }
@@ -1098,7 +1099,7 @@ private fun ScannersTab(
             OutlinedTextField(spaTag, { spaTag = it }, label = { Text("Tag") }, singleLine = true, modifier = Modifier.width(96.dp))
         }
         Button(onClick = { onSendSpa(spaHost, spaPort.toIntOrNull() ?: 62201, spaSecret, spaTag) }, enabled = busyKey == null, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(if (fa) "ارسال پکت SPA" else "Send SPA Packet")
         }

@@ -1755,7 +1755,15 @@ class EngineManager extends EventEmitter {
       await this.restart(state);
       return;
     }
-    await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
+    try {
+      await this._api('PUT', '/proxies/proxy', { name: target }, 3000);
+    } catch (err) {
+      const nodeExists = target.startsWith('node-') && state.nodes.some((n) => n && `node-${n.id}` === target);
+      if (!nodeExists) throw err;
+      // Node was added/updated after the running core loaded its config — reload once to make it selectable.
+      await this.restart(state);
+      return;
+    }
     this.selectedTag = target;
     await this._refreshProxies().catch(() => {});
     this.emit('state');

@@ -48,8 +48,8 @@ object SingBoxConfigBuilder {
         })
 
         val remoteDnsAddr = settings.dnsServer.trim().ifBlank { "https://1.1.1.1/dns-query" }
-        val localDnsAddr = settings.domesticDns.trim().ifBlank { "223.5.5.5" }
-        val bootDnsAddr = settings.bootstrapDns.trim().ifBlank { "223.5.5.5" }
+        val localDnsAddr = settings.domesticDns.trim().ifBlank { "1.1.1.1" }
+        val bootDnsAddr = settings.bootstrapDns.trim().ifBlank { "1.1.1.1" }
         val sd = settings.splitDns
 
         // DNS with safe IP bootstrap resolver so DoH hostnames (like dns.shecan.ir or dns.google)
@@ -157,6 +157,18 @@ object SingBoxConfigBuilder {
                     put("domain_suffix", JSONArray().put(".ir"))
                     put("server", "local-dns")
                 })
+                if (settings.geoRulesEnabled) {
+                    put(JSONObject().apply {
+                        put("rule_set", "geosite-ir")
+                        put("server", "local-dns")
+                    })
+                }
+            }
+            if (settings.geoRulesEnabled) {
+                put(JSONObject().apply {
+                    put("rule_set", "geosite-ads")
+                    put("action", "reject")
+                })
             }
         }
 
@@ -231,6 +243,13 @@ object SingBoxConfigBuilder {
                 put("protocol", "dns")
                 put("action", "hijack-dns")
             })
+            if (settings.blockQuic) {
+                put(JSONObject().apply {
+                    put("network", "udp")
+                    put("port", 443)
+                    put("action", "reject")
+                })
+            }
             if (customBlock.isNotEmpty()) {
                 put(JSONObject().apply {
                     put("domain_suffix", JSONArray(customBlock))
@@ -255,15 +274,55 @@ object SingBoxConfigBuilder {
                     put("outbound", "direct")
                 })
             }
+            if (settings.geoRulesEnabled) {
+                put(JSONObject().apply {
+                    put("rule_set", "geosite-ads")
+                    put("outbound", "block")
+                })
+            }
             if (settings.routingMode == RoutingMode.BYPASS_LAN_AND_IR) {
                 put(JSONObject().apply {
                     put("domain_suffix", JSONArray().put(".ir"))
                     put("outbound", "direct")
                 })
+                if (settings.geoRulesEnabled) {
+                    put(JSONObject().apply {
+                        put("rule_set", JSONArray().put("geosite-ir").put("geoip-ir"))
+                        put("outbound", "direct")
+                    })
+                }
             }
         }
         root.put("route", JSONObject().apply {
             put("auto_detect_interface", true)
+            if (settings.geoRulesEnabled) {
+                put("rule_set", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("tag", "geosite-ir")
+                        put("type", "remote")
+                        put("format", "binary")
+                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ir.srs")
+                        put("download_detour", "proxy")
+                        put("update_interval", "7d")
+                    })
+                    put(JSONObject().apply {
+                        put("tag", "geoip-ir")
+                        put("type", "remote")
+                        put("format", "binary")
+                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs")
+                        put("download_detour", "proxy")
+                        put("update_interval", "7d")
+                    })
+                    put(JSONObject().apply {
+                        put("tag", "geosite-ads")
+                        put("type", "remote")
+                        put("format", "binary")
+                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs")
+                        put("download_detour", "proxy")
+                        put("update_interval", "7d")
+                    })
+                })
+            }
             put("rules", routeRules)
             put("final", "proxy")
         })
@@ -322,6 +381,31 @@ object SingBoxConfigBuilder {
                 out.put("congestion_control", node.congestionControl.ifBlank { "bbr" })
                 applyTls(out, node.copy(tls = true), settings, allowFragment = false)
             }
+            ProtocolType.ANYTLS -> {
+                out.put("type", "anytls")
+                out.put("password", node.password)
+                val padLines = node.paddingScheme
+                    .split('\n', ';')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(16)
+                if (padLines.isNotEmpty()) {
+                    out.put("padding_scheme", JSONArray(padLines))
+                } else if (settings.fragmentEnabled) {
+                    out.put(
+                        "padding_scheme",
+                        JSONArray(
+                            listOf(
+                                "stop=8",
+                                "0=30-30",
+                                "1=100-400",
+                                "2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000"
+                            )
+                        )
+                    )
+                }
+                applyTls(out, node.copy(tls = true), settings)
+            }
             ProtocolType.SOCKS -> {
                 out.put("type", "socks")
                 out.put("version", "5")
@@ -342,6 +426,11 @@ object SingBoxConfigBuilder {
                 if (node.preSharedKey.isNotBlank()) out.put("pre_shared_key", node.preSharedKey)
                 if (node.reserved.isNotEmpty()) out.put("reserved", JSONArray(node.reserved))
                 out.put("mtu", node.mtu.coerceIn(1200, 1420))
+            }
+            ProtocolType.OPENVPN -> {
+                throw IllegalArgumentException(
+                    "OpenVPN profiles (.ovpn) cannot run directly inside sing-box (libbox). Use 'Save .ovpn' or 'Open in OpenVPN' from the server details."
+                )
             }
         }
         return out

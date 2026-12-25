@@ -51,8 +51,12 @@ data class RiseupGateway(
     val host: String,
     val ip: String,
     val location: String,
+    val countryCode: String = "",
     val ports: String,
-    val protocols: String
+    val protocols: String,
+    val proto: String = "tcp",
+    val portNum: Int = 1194,
+    val ovpnConfig: String = ""
 )
 
 data class RiseupResult(
@@ -379,6 +383,33 @@ object FreeConfigHarvester {
         }
     }
 
+    fun vpnGateRelayToNode(relay: VpnGateRelay): NodeItem = NodeItem(
+        id = "vpngate-${relay.ip.replace('.', '-')}-${relay.port}-${relay.proto}",
+        name = "VPNGate [${relay.countryShort}] ${relay.countryLong.ifBlank { relay.ip }} (${relay.proto.uppercase()}:${relay.port})",
+        protocol = ProtocolType.OPENVPN,
+        server = relay.ip,
+        port = relay.port.coerceIn(1, 65535),
+        subscriptionId = "vpngate",
+        pingMs = relay.tcpMs ?: relay.pingMs,
+        network = relay.proto,
+        ovpnConfig = relay.ovpnConfig
+    )
+
+    fun riseupGatewayToNode(gw: RiseupGateway): NodeItem {
+        val ccTag = if (gw.countryCode.isNotBlank()) " (${gw.countryCode})" else ""
+        val slug = gw.host.substringBefore('.').lowercase().replace(Regex("[^a-z0-9_-]"), "").ifBlank { gw.ip.replace('.', '-') }
+        return NodeItem(
+            id = "riseup-$slug-${gw.portNum}-${gw.proto}",
+            name = "RiseupVPN · ${gw.location}$ccTag (${gw.proto.uppercase()}:${gw.portNum})",
+            protocol = ProtocolType.OPENVPN,
+            server = gw.ip.ifBlank { gw.host },
+            port = gw.portNum.coerceIn(1, 65535),
+            subscriptionId = "riseupvpn",
+            network = gw.proto,
+            ovpnConfig = gw.ovpnConfig
+        )
+    }
+
     suspend fun fetchRiseupGateways(): RiseupResult = withContext(Dispatchers.IO) {
         val urls = listOf(
             "https://api.black.riseup.net/3/config/eip-service.json",
@@ -389,8 +420,15 @@ object FreeConfigHarvester {
                 gateways = emptyList(),
                 error = "دسترسی به API رسمی RiseupVPN برقرار نشد"
             )
+        // Fetch anonymous client certificate + CA so generated .ovpn profiles work out of the box
+        val certBundle = fetchWithMirrors(listOf("https://api.black.riseup.net/3/cert")).orEmpty()
+        val caPem = fetchWithMirrors(listOf("https://black.riseup.net/ca.crt")).orEmpty()
+        val keyMatch = Regex("""-----BEGIN (?:RSA |EC )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC )?PRIVATE KEY-----""").find(certBundle)?.value.orEmpty()
+        val certMatch = Regex("""-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----""").find(certBundle)?.value.orEmpty()
+
         runCatching {
             val root = JSONObject(raw)
+            val locations = root.optJSONObject("locations") ?: JSONObject()
             val arr = root.optJSONArray("gateways") ?: return@runCatching RiseupResult(emptyList(), "No gateways in response")
             val out = mutableListOf<RiseupGateway>()
             for (i in 0 until arr.length()) {
@@ -399,6 +437,9 @@ object FreeConfigHarvester {
                 val transports = caps?.optJSONArray("transport")
                 val portList = mutableSetOf<String>()
                 val protoList = mutableSetOf<String>()
+                var pickedProto = "tcp"
+                var pickedPort = 1194
+                var pickedOpenVpn = false
                 if (transports != null) {
                     for (j in 0 until transports.length()) {
                         val t = transports.optJSONObject(j) ?: continue
@@ -406,15 +447,57 @@ object FreeConfigHarvester {
                         val prs = t.optJSONArray("protocols")
                         if (ps != null) for (k in 0 until ps.length()) portList.add(ps.optString(k))
                         if (prs != null) for (k in 0 until prs.length()) protoList.add(prs.optString(k).uppercase())
+                        if (!pickedOpenVpn && t.optString("type").equals("openvpn", true)) {
+                            val prArr = mutableListOf<String>()
+                            if (prs != null) for (k in 0 until prs.length()) prArr.add(prs.optString(k).lowercase())
+                            val pArr = mutableListOf<String>()
+                            if (ps != null) for (k in 0 until ps.length()) pArr.add(ps.optString(k))
+                            pickedProto = if ("tcp" in prArr) "tcp" else prArr.firstOrNull().orEmpty().ifBlank { "udp" }
+                            pickedPort = (if ("1194" in pArr) "1194" else pArr.firstOrNull())?.toIntOrNull() ?: 1194
+                            pickedOpenVpn = true
+                        }
                     }
                 }
+                val ip = g.optString("ip_address").ifBlank { g.optString("host") }
+                val locKey = g.optString("location").ifBlank { "Global" }
+                val locMeta = locations.optJSONObject(locKey)
+                val cc = locMeta?.optString("country_code")?.uppercase().orEmpty()
+                val locName = locMeta?.optString("name").orEmpty().ifBlank { locKey }
+                val ovpn = if (caPem.isNotBlank() && certMatch.isNotBlank() && keyMatch.isNotBlank() && ip.isNotBlank()) {
+                    buildString {
+                        appendLine("client")
+                        appendLine("dev tun")
+                        appendLine("proto $pickedProto")
+                        appendLine("remote $ip $pickedPort")
+                        appendLine("resolv-retry infinite")
+                        appendLine("nobind")
+                        appendLine("persist-key")
+                        appendLine("persist-tun")
+                        appendLine("remote-cert-tls server")
+                        appendLine("cipher AES-256-GCM")
+                        appendLine("verb 3")
+                        appendLine("<ca>")
+                        appendLine(caPem.trim())
+                        appendLine("</ca>")
+                        appendLine("<cert>")
+                        appendLine(certMatch.trim())
+                        appendLine("</cert>")
+                        appendLine("<key>")
+                        appendLine(keyMatch.trim())
+                        appendLine("</key>")
+                    }
+                } else ""
                 out.add(
                     RiseupGateway(
                         host = g.optString("host"),
-                        ip = g.optString("ip_address"),
-                        location = g.optString("location").ifBlank { "Global" },
+                        ip = ip,
+                        location = locName,
+                        countryCode = cc,
                         ports = portList.joinToString(", ").ifBlank { "443, 1194" },
-                        protocols = protoList.joinToString(" / ").ifBlank { "UDP / TCP" }
+                        protocols = protoList.joinToString(" / ").ifBlank { "UDP / TCP" },
+                        proto = pickedProto,
+                        portNum = pickedPort,
+                        ovpnConfig = ovpn
                     )
                 )
             }
@@ -510,7 +593,7 @@ object FreeConfigHarvester {
                     connectTimeout = 9_000
                     readTimeout = 12_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 Sayeban-Android/4.0.0")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 Sayeban-Android/4.2.0")
                     setRequestProperty("Accept", "text/plain, application/json, */*;q=0.8")
                 }
                 if (conn.responseCode in 200..299) {

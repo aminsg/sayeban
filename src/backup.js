@@ -92,11 +92,17 @@ function restoreBackupIntoStore(store, data, { merge = false } = {}) {
   const s = store.get();
   if (merge) {
     const existingKeys = new Set((s.nodes || []).map((n) => n.key || nodeKey(n)));
+    const existingIds = new Set((s.nodes || []).map((n) => String(n.id || '')));
     for (const n of (data.nodes || [])) {
       const k = n.key || nodeKey(n);
       if (!existingKeys.has(k)) {
-        s.nodes.push({ ...n, key: k });
+        let safeId = typeof n.id === 'string' ? n.id.trim() : '';
+        if (!safeId || !/^[A-Za-z0-9._-]+$/.test(safeId) || existingIds.has(safeId)) {
+          safeId = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+        }
+        s.nodes.push({ ...n, id: safeId, key: k });
         existingKeys.add(k);
+        existingIds.add(safeId);
       }
     }
     const existingSubs = new Set((s.subscriptions || []).map((x) => x.url));

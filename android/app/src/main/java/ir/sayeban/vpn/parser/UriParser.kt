@@ -45,10 +45,36 @@ object UriParser {
             ProtocolType.SHADOWSOCKS -> parseShadowsocks(line, subscriptionId)
             ProtocolType.HYSTERIA2 -> parseHysteria2(line, subscriptionId)
             ProtocolType.TUIC -> parseTuic(line, subscriptionId)
+            ProtocolType.ANYTLS -> parseAnyTls(line, subscriptionId)
             ProtocolType.SOCKS -> parseProxyUri(line, ProtocolType.SOCKS, 1080, subscriptionId)
             ProtocolType.HTTP -> parseProxyUri(line, ProtocolType.HTTP, 8080, subscriptionId)
             ProtocolType.WIREGUARD -> parseWireGuardUri(line, subscriptionId)
+            ProtocolType.OPENVPN -> null
         }
+    }
+
+    private fun parseAnyTls(raw: String, subscriptionId: String?): NodeItem? {
+        val uri = URI(sanitizeUri(raw))
+        val userInfo = uri.userInfo ?: return null
+        val host = uri.host ?: return null
+        val port = if (uri.port > 0) uri.port else 443
+        val q = parseQuery(uri.rawQuery)
+        val name = decodeComponent(uri.rawFragment).ifBlank { "AnyTLS $host:$port" }
+        return NodeItem(
+            name = name,
+            protocol = ProtocolType.ANYTLS,
+            server = host,
+            port = port,
+            rawUri = raw,
+            subscriptionId = subscriptionId,
+            password = decodeComponent(userInfo),
+            tls = true,
+            sni = q["sni"].orEmpty().ifBlank { q["peer"].orEmpty() },
+            fingerprint = q["fp"].orEmpty(),
+            alpn = q["alpn"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+            insecure = q["allowInsecure"] == "1" || q["insecure"] == "1" || q["insecure"] == "true",
+            paddingScheme = q["padding_scheme"].orEmpty().ifBlank { q["padding"].orEmpty() }
+        )
     }
 
     private fun parseVless(raw: String, subscriptionId: String?): NodeItem? {

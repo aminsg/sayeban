@@ -7,8 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.sayeban.vpn.SayebanApp
 import ir.sayeban.vpn.config.SingBoxConfigBuilder
+import ir.sayeban.vpn.data.AutoBackupEntry
 import ir.sayeban.vpn.data.LatencyTester
+import ir.sayeban.vpn.data.SpeedTestResult
 import ir.sayeban.vpn.data.SubscriptionFetcher
+import ir.sayeban.vpn.data.TcpProbeResult
 import ir.sayeban.vpn.model.DailyUsageStat
 import ir.sayeban.vpn.model.EngineCore
 import ir.sayeban.vpn.model.InstalledAppInfo
@@ -20,6 +23,7 @@ import ir.sayeban.vpn.model.SplitDnsConfig
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.SubscriptionItem
 import ir.sayeban.vpn.model.TunnelState
+import ir.sayeban.vpn.model.computeStabilityScore
 import ir.sayeban.vpn.parser.UriParser
 import ir.sayeban.vpn.tools.AceAndDiagnostics
 import ir.sayeban.vpn.tools.AceAutoPilotReport
@@ -36,11 +40,14 @@ import ir.sayeban.vpn.tools.FirefoxLocation
 import ir.sayeban.vpn.tools.FreeConfigHarvester
 import ir.sayeban.vpn.tools.HarvestResult
 import ir.sayeban.vpn.tools.LeakAndQuicReport
+import ir.sayeban.vpn.tools.RiseupGateway
 import ir.sayeban.vpn.tools.RiseupResult
 import ir.sayeban.vpn.tools.RuleConflictItem
 import ir.sayeban.vpn.tools.CloudPanelDeployRequest
+import ir.sayeban.vpn.tools.CryptoSync
 import ir.sayeban.vpn.tools.SayebanCloudPanel
 import ir.sayeban.vpn.tools.SayebanCloudPanelBundle
+import ir.sayeban.vpn.tools.SayebanFragmentConfig
 import ir.sayeban.vpn.tools.ServerlessBundle
 import ir.sayeban.vpn.tools.SidecarStatus
 import ir.sayeban.vpn.tools.SidecarTools
@@ -48,12 +55,15 @@ import ir.sayeban.vpn.tools.SyncAndStats
 import ir.sayeban.vpn.tools.VpnGateRelay
 import ir.sayeban.vpn.tools.WarpAccount
 import ir.sayeban.vpn.tools.WarpTools
+import ir.sayeban.vpn.ui.theme.SAYEBAN_AIR_PRESETS
 import ir.sayeban.vpn.ui.theme.SAYEBAN_THEME_PRESETS
 import ir.sayeban.vpn.vpn.SayebanVpnService
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.telephony.TelephonyManager
 import ir.sayeban.vpn.model.OperatorProfile
 import ir.sayeban.vpn.tools.CanaryRadarReport
@@ -75,6 +85,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+
+data class NodeBenchmarkResult(
+    val nodeId: String,
+    val name: String,
+    val server: String,
+    val port: Int,
+    val tcpMs: Int?,
+    val httpMs: Int?,
+    val score: Int
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -98,6 +118,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    private val _autoBackups = MutableStateFlow<List<AutoBackupEntry>>(store.listAutoBackups())
+    val autoBackups: StateFlow<List<AutoBackupEntry>> = _autoBackups.asStateFlow()
 
     // --- Desktop-parity Tools State ---
     private val _toolBusy = MutableStateFlow<String?>(null)
@@ -192,12 +215,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateCheck = MutableStateFlow<ReleaseCheckResult?>(null)
     val updateCheck: StateFlow<ReleaseCheckResult?> = _updateCheck.asStateFlow()
 
+    // --- v4.1.1 Mobile Pro: TCP Multi-Probe, Real HTTP Delay & Speed Test ---
+    private val _speedTestBusy = MutableStateFlow(false)
+    val speedTestBusy: StateFlow<Boolean> = _speedTestBusy.asStateFlow()
+
+    private val _speedTestResult = MutableStateFlow<SpeedTestResult?>(null)
+    val speedTestResult: StateFlow<SpeedTestResult?> = _speedTestResult.asStateFlow()
+
+    private val _tcpProbeResult = MutableStateFlow<TcpProbeResult?>(null)
+    val tcpProbeResult: StateFlow<TcpProbeResult?> = _tcpProbeResult.asStateFlow()
+
+    // --- v4.2.0 Top-5 Benchmark & Auto Network Profile Switch ---
+    private val _benchmarkBusy = MutableStateFlow(false)
+    val benchmarkBusy: StateFlow<Boolean> = _benchmarkBusy.asStateFlow()
+
+    private val _benchmarkResults = MutableStateFlow<List<NodeBenchmarkResult>>(emptyList())
+    val benchmarkResults: StateFlow<List<NodeBenchmarkResult>> = _benchmarkResults.asStateFlow()
+
+    private val _currentNetworkLabel = MutableStateFlow("")
+    val currentNetworkLabel: StateFlow<String> = _currentNetworkLabel.asStateFlow()
+
+    private var lastAutoSwitchedKey: String? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var subRefreshJob: Job? = null
 
     init {
         SyncAndStats.ensureLoaded(appCtx)
         refreshExtraCores()
         scheduleSubAutoRefresh()
+        registerNetworkAutoSwitch()
+    }
+
+    override fun onCleared() {
+        subRefreshJob?.cancel()
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
+    private fun registerNetworkAutoSwitch() {
+        val (initKey, initLabel) = detectCurrentNetworkKey()
+        lastAutoSwitchedKey = initKey
+        _currentNetworkLabel.value = initLabel
+        runCatching {
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = handleNetworkChange()
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = handleNetworkChange()
+            }
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun handleNetworkChange() {
+        val (key, label) = detectCurrentNetworkKey()
+        _currentNetworkLabel.value = label
+        if (key == lastAutoSwitchedKey) return
+        lastAutoSwitchedKey = key
+        val curSettings = settings.value
+        if (!curSettings.autoSwitchOperatorProfile) return
+        val matched = curSettings.operatorProfiles.firstOrNull { it.key == key } ?: return
+        val prevNodeId = curSettings.selectedNodeId
+        val nextNodeId = matched.nodeId.takeIf { id -> id.isNotBlank() && nodes.value.any { n -> n.id == id } } ?: prevNodeId
+        store.updateSettings { cur ->
+            cur.copy(
+                selectedNodeId = nextNodeId,
+                fragmentEnabled = matched.fragmentEnabled,
+                dnsServer = matched.dnsServer.ifBlank { cur.dnsServer },
+                routingMode = matched.routingMode
+            )
+        }
+        val msg = if (isFa()) "پروفایل شبکه «${matched.label}» خودکار اعمال شد" else "Auto-switched to ${matched.label} profile"
+        _toast.value = msg
+        SyncAndStats.addNotification(appCtx, if (isFa()) "تغییر شبکه خودکار" else "Network Profile Switch", msg, "info")
+        if (tunnelState.value.phase == ir.sayeban.vpn.model.TunnelPhase.CONNECTED && nextNodeId != null && nextNodeId != prevNodeId) {
+            SayebanVpnService.start(appCtx, nextNodeId)
+        }
     }
 
     private fun isFa(): Boolean = settings.value.language == "fa"
@@ -217,6 +319,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectNode(id: String) {
         store.updateSettings { it.copy(selectedNodeId = id) }
+        ir.sayeban.vpn.vpn.SayebanWidgetProvider.updateAll(getApplication())
+    }
+
+    fun toggleFavoriteNode(id: String) {
+        store.updateSettings { cur ->
+            val next = if (id in cur.favoriteNodeIds) cur.favoriteNodeIds - id else cur.favoriteNodeIds + id
+            cur.copy(favoriteNodeIds = next)
+        }
+    }
+
+    fun benchmarkTopNodes(limit: Int = 5) {
+        if (_benchmarkBusy.value || _busyTesting.value) return
+        val list = nodes.value.filter { it.protocol != ir.sayeban.vpn.model.ProtocolType.OPENVPN }
+        if (list.isEmpty()) {
+            _toast.value = if (isFa()) "سروری برای بنچمارک وجود ندارد" else "No servers to benchmark"
+            return
+        }
+        _benchmarkBusy.value = true
+        viewModelScope.launch {
+            try {
+                // Step 1: ensure TCP pings exist
+                val untested = list.filter { it.pingMs == null }
+                if (untested.isNotEmpty() || list.none { (it.pingMs ?: -1) > 0 }) {
+                    LatencyTester.testAll(list) { id, ms ->
+                        store.updateNodePing(id, ms ?: -1)
+                    }
+                    store.sortNodesByPing()
+                }
+                val topCandidates = store.nodes.value
+                    .filter { it.protocol != ir.sayeban.vpn.model.ProtocolType.OPENVPN && (it.pingMs ?: -1) > 0 }
+                    .sortedBy { it.pingMs ?: Int.MAX_VALUE }
+                    .take(limit.coerceIn(2, 8))
+
+                if (topCandidates.isEmpty()) {
+                    _toast.value = if (isFa()) "هیچ سرور فعالی برای بنچمارک یافت نشد" else "No reachable servers for benchmark"
+                    return@launch
+                }
+
+                // Step 2: multi-sample TCP (jitter/loss) + quick HTTP probe if tunnel proxy is active
+                val viaProxyPort = if (tunnelState.value.phase == ir.sayeban.vpn.model.TunnelPhase.CONNECTED && settings.value.localProxyEnabled) {
+                    settings.value.mixedPort
+                } else null
+
+                val results = mutableListOf<NodeBenchmarkResult>()
+                for (cand in topCandidates) {
+                    val probe = LatencyTester.tcpPingMulti(cand.server, cand.port, samples = 3, timeoutMs = 2_200)
+                    val httpMs = if (viaProxyPort != null && cand.id == tunnelState.value.activeNodeId) {
+                        LatencyTester.httpRealDelay(viaProxyPort, timeoutMs = 4_000)
+                    } else null
+                    val baseMs = probe.avgMs ?: cand.pingMs ?: 9999
+                    val jitterPenalty = (probe.jitterMs ?: 0) * 2
+                    val lossPenalty = probe.lossPct * 8
+                    val score = (100 - (baseMs / 8) - (jitterPenalty / 6) - (lossPenalty / 2)).coerceIn(0, 100)
+                    store.updateNodePing(cand.id, probe.avgMs ?: -1)
+                    results.add(
+                        NodeBenchmarkResult(
+                            nodeId = cand.id,
+                            name = cand.name,
+                            server = cand.server,
+                            port = cand.port,
+                            tcpMs = probe.avgMs,
+                            httpMs = httpMs,
+                            score = if (probe.ok) score else 0
+                        )
+                    )
+                }
+                val ranked = results.sortedWith(compareByDescending<NodeBenchmarkResult> { it.score }.thenBy { it.tcpMs ?: Int.MAX_VALUE })
+                _benchmarkResults.value = ranked
+                store.sortNodesByPing()
+                val winner = ranked.firstOrNull { it.score > 0 }
+                if (winner != null) {
+                    store.updateSettings { it.copy(selectedNodeId = winner.nodeId) }
+                    _toast.value = if (isFa()) {
+                        "برنده بنچمارک ۵ برتر: ${winner.name} (امتیاز ${winner.score}/100 · ${winner.tcpMs}ms)"
+                    } else {
+                        "Top-5 winner: ${winner.name} (${winner.score}/100 · ${winner.tcpMs}ms)"
+                    }
+                } else {
+                    _toast.value = if (isFa()) "بنچمارک کامل شد ولی سروری پاسخ نداد" else "Benchmark completed with no live reply"
+                }
+            } finally {
+                _benchmarkBusy.value = false
+            }
+        }
+    }
+
+    fun launchTermuxWithScript(id: String, port: Int) {
+        val script = ExtraCoresManager.buildFullTermuxSetupScript(id, port)
+        runCatching {
+            val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Sayeban Termux Script", script))
+        }
+        val launched = runCatching {
+            val intent = appCtx.packageManager.getLaunchIntentForPackage("com.termux") ?: return@runCatching false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appCtx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        _toast.value = if (launched) {
+            if (isFa()) "اسکریپت $id کپی شد و Termux باز شد (در Termux Paste کنید)" else "Copied $id script & opened Termux (paste to run)"
+        } else {
+            if (isFa()) "اسکریپت $id کپی شد. اپلیکیشن Termux نصب نیست (از F-Droid نصب کنید)." else "Copied $id script. Termux is not installed (get it from F-Droid)."
+        }
     }
 
     fun renameNode(id: String, newName: String) {
@@ -250,13 +455,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _toast.value = if (isFa()) "ابتدا یک سرور یا اشتراک اضافه کنید" else "Add a server or subscription first"
             return
         }
-        val bestTested = list.filter { it.pingMs != null && it.pingMs > 0 }.minByOrNull { it.pingMs!! }
+        val bestTested = list
+            .filter { computeStabilityScore(it) != Int.MAX_VALUE }
+            .minByOrNull { computeStabilityScore(it) }
         if (bestTested != null) {
             store.updateSettings { it.copy(selectedNodeId = bestTested.id) }
+            val pingTxt = bestTested.pingMs?.takeIf { it > 0 }?.let { "${it}ms" } ?: "stable"
             _toast.value = if (isFa()) {
-                "سریع‌ترین سرور انتخاب شد: ${bestTested.name} (${bestTested.pingMs}ms)"
+                "پایدارترین و سریع‌ترین سرور انتخاب شد: ${bestTested.name} ($pingTxt)"
             } else {
-                "Selected fastest: ${bestTested.name} (${bestTested.pingMs}ms)"
+                "Selected most stable & fastest: ${bestTested.name} ($pingTxt)"
             }
             return
         }
@@ -324,15 +532,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pingSelected() {
         val node = store.selectedNode() ?: return
         viewModelScope.launch {
-            val ms = LatencyTester.tcpPing(node.server, node.port)
+            val probe = LatencyTester.tcpPingMulti(node.server, node.port, samples = 3, timeoutMs = 2_600)
+            _tcpProbeResult.value = probe
+            val ms = probe.avgMs
             store.updateNodePing(node.id, ms ?: -1)
             store.persistNow()
-            _toast.value = if (ms != null) {
-                if (isFa()) "پینگ ${node.name}: ${ms}ms" else "${node.name}: ${ms}ms"
+            _toast.value = if (probe.ok && ms != null) {
+                if (isFa()) "TCP ${node.name}: ${ms}ms (جیتر ${probe.jitterMs ?: 0}ms · افت ${probe.lossPct}٪)"
+                else "TCP ${node.name}: ${ms}ms (jitter ${probe.jitterMs ?: 0}ms, loss ${probe.lossPct}%)"
             } else {
                 if (isFa()) "سرور پاسخ نداد (Timeout)" else "Server timed out"
             }
         }
+    }
+
+    fun httpPingSelected() {
+        if (_speedTestBusy.value) return
+        val s = settings.value
+        val connected = tunnelState.value.phase == TunnelPhase.CONNECTED
+        val proxyPort = if (connected && s.localProxyEnabled) s.mixedPort else null
+        _speedTestBusy.value = true
+        viewModelScope.launch {
+            val ms = LatencyTester.httpRealDelay(proxyPort, timeoutMs = 6_000)
+            val exitIp = if (ms != null) LatencyTester.fetchExitIp(proxyPort, timeoutMs = 5_000) else ""
+            _speedTestResult.value = (_speedTestResult.value ?: SpeedTestResult(ok = ms != null, viaProxy = proxyPort != null, routeLabel = if (proxyPort != null) "SOCKS5 :$proxyPort" else "Direct")).copy(
+                ok = ms != null,
+                viaProxy = proxyPort != null,
+                routeLabel = if (proxyPort != null) "SOCKS5 :$proxyPort" else "Direct",
+                httpPingMs = ms,
+                exitIp = exitIp.ifBlank { _speedTestResult.value?.exitIp.orEmpty() },
+                phase = "done",
+                error = if (ms != null) "" else (if (isFa()) "پینگ HTTP برقرار نشد" else "HTTP probe failed")
+            )
+            _speedTestBusy.value = false
+            _toast.value = if (ms != null) {
+                if (isFa()) "پینگ واقعی HTTP: ${ms}ms" + (if (exitIp.isNotBlank()) " · IP: $exitIp" else "")
+                else "HTTP Real Ping: ${ms}ms" + (if (exitIp.isNotBlank()) " · $exitIp" else "")
+            } else {
+                if (isFa()) "تست پینگ واقعی HTTP ناموفق بود" else "HTTP real ping failed"
+            }
+        }
+    }
+
+    fun runSpeedTest(useTunnelIfConnected: Boolean = true) {
+        if (_speedTestBusy.value) return
+        val s = settings.value
+        val node = store.selectedNode()
+        val connected = tunnelState.value.phase == TunnelPhase.CONNECTED
+        val proxyPort = if (useTunnelIfConnected && connected && s.localProxyEnabled) s.mixedPort else null
+        _speedTestBusy.value = true
+        viewModelScope.launch {
+            val res = LatencyTester.runSpeedTest(
+                nodeHost = node?.server.orEmpty(),
+                nodePort = node?.port ?: 0,
+                proxyPort = proxyPort,
+                onProgress = { prog -> _speedTestResult.value = prog }
+            )
+            _speedTestResult.value = res
+            if (node != null && res.tcpMs != null) {
+                store.updateNodePing(node.id, res.tcpMs)
+                store.persistNow()
+            }
+            _speedTestBusy.value = false
+            _toast.value = if (res.ok) {
+                val dl = String.format(Locale.US, "%.1f", res.downloadMbps)
+                val ul = String.format(Locale.US, "%.1f", res.uploadMbps)
+                if (isFa()) "تست سرعت تمام شد: ↓$dl Mbps · ↑$ul Mbps" else "Speed Test: ↓$dl · ↑$ul Mbps"
+            } else {
+                res.error.ifBlank { if (isFa()) "تست سرعت ناموفق بود" else "Speed test failed" }
+            }
+        }
+    }
+
+    fun addVpnGateRelay(relay: VpnGateRelay) {
+        val node = FreeConfigHarvester.vpnGateRelayToNode(relay)
+        val added = store.addNodes(listOf(node))
+        store.updateSettings { it.copy(selectedNodeId = node.id) }
+        _toast.value = if (added > 0) {
+            if (isFa()) "رله VPNGate [${relay.countryShort}] به لیست سرورها اضافه شد" else "Added VPNGate [${relay.countryShort}] to Servers"
+        } else {
+            if (isFa()) "این رله قبلاً در لیست سرورها موجود است" else "Relay already in Servers list"
+        }
+    }
+
+    fun addAllVpnGateRelays(limit: Int = 5) {
+        val relays = _vpnGateRelays.value.take(limit)
+        if (relays.isEmpty()) return
+        val added = store.addNodes(relays.map { FreeConfigHarvester.vpnGateRelayToNode(it) })
+        _toast.value = if (isFa()) "$added رله VPNGate به لیست سرورها اضافه شد" else "Added $added VPNGate relays to Servers"
+    }
+
+    fun addRiseupGateway(gw: RiseupGateway) {
+        val node = FreeConfigHarvester.riseupGatewayToNode(gw)
+        val added = store.addNodes(listOf(node))
+        store.updateSettings { it.copy(selectedNodeId = node.id) }
+        _toast.value = if (added > 0) {
+            if (isFa()) "دروازه RiseupVPN «${gw.location}» به لیست سرورها اضافه شد" else "Added RiseupVPN ${gw.location} to Servers"
+        } else {
+            if (isFa()) "این دروازه قبلاً در لیست سرورها موجود است" else "Gateway already in Servers list"
+        }
+    }
+
+    fun addAllRiseupGateways(limit: Int = 8) {
+        val gws = _riseupResult.value?.gateways.orEmpty().take(limit)
+        if (gws.isEmpty()) return
+        val added = store.addNodes(gws.map { FreeConfigHarvester.riseupGatewayToNode(it) })
+        _toast.value = if (isFa()) "$added دروازه RiseupVPN به لیست سرورها اضافه شد" else "Added $added RiseupVPN gateways to Servers"
     }
 
     fun addSubscription(name: String, url: String) {
@@ -533,20 +838,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         enableTrojan: Boolean,
         enableCover: Boolean,
         ports: List<Int>,
-        importNodes: Boolean
+        importNodes: Boolean,
+        utlsFp: String = "chrome",
+        alpn: String = "http/1.1",
+        fragment: SayebanFragmentConfig = SayebanFragmentConfig(),
+        egressLabel: String = "",
+        fragmentHint: Boolean = true
     ) {
         val cleanList = cleanIpsText.split(',', '\n', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
+        val proxyList = proxyIp.split(',', '\n', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
         val bundle = SayebanCloudPanel.generateBundle(
             workerName = workerName,
             workerHost = workerHost,
             cleanIps = cleanList,
-            proxyIp = proxyIp,
+            proxyIp = proxyList.firstOrNull().orEmpty(),
+            proxyIps = proxyList,
             themeId = themeId,
+            utlsFp = utlsFp,
+            alpn = alpn,
+            fragment = fragment,
+            egressLabel = egressLabel,
             enableVless = enableVless,
             enableTrojan = enableTrojan,
             enableCoverPage = enableCover,
             defaultLang = if (isFa()) "fa" else "en",
-            ports = ports
+            ports = ports,
+            fragmentHint = fragmentHint
         )
         _cloudPanelBundle.value = bundle
         if (importNodes) {
@@ -555,7 +872,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 store.addNodes(nodes)
             }
         }
-        _toast.value = if (isFa()) "اسکریپت پنل اختصاصی سایه‌بان تولید شد" else "Sayeban Cloud Panel script generated"
+        _toast.value = if (isFa()) "اسکریپت پنل حرفه‌ای سایه‌بان v4.2 تولید شد" else "Sayeban Cloud Panel Pro v4.2 generated"
+    }
+
+    fun probeCloudPanelHealth(healthUrl: String) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "cloud-health"
+        viewModelScope.launch {
+            val res = SayebanCloudPanel.probeHealth(healthUrl)
+            _toolBusy.value = null
+            _toast.value = if (res.ok) {
+                if (isFa()) "سالم! ${res.rttMs}ms · KV: ${if (res.kvBound) "متصل" else "خاموش"} · کاربران: ${res.usersCount}"
+                else "Healthy! ${res.rttMs}ms · KV: ${if (res.kvBound) "Yes" else "No"} · Users: ${res.usersCount}"
+            } else {
+                res.error.ifBlank { "HTTP ${res.status}" }
+            }
+        }
+    }
+
+    fun pushCloudPanelLiveKv(panelUrl: String, adminToken: String, settingsJson: org.json.JSONObject) {
+        if (_toolBusy.value != null) return
+        _toolBusy.value = "cloud-push-kv"
+        viewModelScope.launch {
+            val res = SayebanCloudPanel.pushLiveSettings(panelUrl, adminToken, settingsJson)
+            _toolBusy.value = null
+            _toast.value = if (res.ok) {
+                if (isFa()) "تنظیمات زنده KV بدون استقرار مجدد ذخیره شد" else "Live KV settings updated"
+            } else {
+                res.error.ifBlank { if (isFa()) "ارسال به KV ناموفق بود" else "KV push failed" }
+            }
+        }
     }
 
     fun verifyCloudPanel(accountId: String, apiToken: String) {
@@ -635,7 +981,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     appCtx.contentResolver.openInputStream(uri)?.use { input ->
                         dest.outputStream().use { out -> input.copyTo(out) }
                     } ?: error("Cannot open selected file")
-                    dest.setExecutable(true, true)
+                    dest.setReadable(true, false)
+                    dest.setExecutable(true, false)
+                    ExtraCoresManager.saveManualImportMeta(appCtx, id, dest)
                     dest.absolutePath
                 }
             } else {
@@ -721,58 +1069,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshAllSidecars()
     }
 
-    fun addLocalSocksBridgeNode(name: String, port: Int) {
-        val node = SidecarTools.buildLocalSocksNode(name, port)
+    fun addLocalSocksBridgeNode(name: String, port: Int, host: String = "127.0.0.1") {
+        val node = SidecarTools.buildLocalSocksNode(name, port, host)
         store.addNodes(listOf(node))
         store.updateSettings { it.copy(selectedNodeId = node.id) }
-        _toast.value = if (isFa()) "سرور محلی «$name» اضافه و انتخاب شد" else "Added local node $name"
+        _toast.value = if (isFa()) "سرور «$name» (${node.server}:$port) اضافه و انتخاب شد" else "Added node $name (${node.server}:$port)"
     }
 
-    fun refreshFirefox(dashboardPort: Int, localToken: String) {
+    fun refreshFirefox(dashboardPort: Int, localToken: String, host: String = "127.0.0.1") {
         if (_toolBusy.value != null) return
         _toolBusy.value = "firefox"
         viewModelScope.launch {
-            _firefoxStatus.value = SidecarTools.fetchFirefoxCoreStatus(dashboardPort, localToken)
-            _firefoxLocations.value = SidecarTools.fetchFirefoxLocations(dashboardPort, localToken)
+            _firefoxStatus.value = SidecarTools.fetchFirefoxCoreStatus(dashboardPort, localToken, host)
+            _firefoxLocations.value = SidecarTools.fetchFirefoxLocations(dashboardPort, localToken, host)
             _toolBusy.value = null
             _toast.value = if (_firefoxStatus.value.reachable) {
-                if (isFa()) "متصل به هسته محلی Firefox VPN" else "Connected to local Firefox VPN core"
+                if (isFa()) "متصل به هسته Firefox VPN روی $host:$dashboardPort" else "Connected to Firefox VPN core ($host:$dashboardPort)"
             } else {
-                if (isFa()) "فهرست سرورهای موزیلا بارگذاری شد (هسته محلی آفلاین)" else "Loaded Mozilla locations (local core offline)"
+                if (isFa()) "فهرست موزیلا بارگذاری شد (هسته روی $host:$dashboardPort آفلاین است)" else "Loaded Mozilla locations (core offline)"
             }
         }
     }
 
-    fun firefoxPower(dashboardPort: Int, on: Boolean, localToken: String) {
+    fun firefoxPower(dashboardPort: Int, on: Boolean, localToken: String, host: String = "127.0.0.1") {
         viewModelScope.launch {
-            SidecarTools.firefoxPower(dashboardPort, on, localToken)
+            SidecarTools.firefoxPower(dashboardPort, on, localToken, host)
                 .onSuccess {
                     _toast.value = if (on) {
                         if (isFa()) "اتصال Firefox VPN فعال شد" else "Firefox VPN turned ON"
                     } else {
                         if (isFa()) "اتصال Firefox VPN قطع شد" else "Firefox VPN turned OFF"
                     }
-                    refreshFirefox(dashboardPort, localToken)
+                    refreshFirefox(dashboardPort, localToken, host)
                 }.onFailure { _toast.value = it.message ?: "Firefox VPN error" }
         }
     }
 
-    fun firefoxSelectLocation(dashboardPort: Int, code: String, localToken: String) {
+    fun firefoxSelectLocation(dashboardPort: Int, code: String, localToken: String, host: String = "127.0.0.1") {
+        if (!_firefoxStatus.value.reachable) {
+            _toast.value = if (isFa()) "ابتدا هسته Firefox VPN را روی کامپیوتر یا Termux اجرا و Sync بزنید." else "Start the Firefox VPN core (PC or Termux) and tap Sync first."
+            return
+        }
         viewModelScope.launch {
-            SidecarTools.firefoxSelectLocation(dashboardPort, code, localToken)
+            SidecarTools.firefoxSelectLocation(dashboardPort, code, localToken, host)
                 .onSuccess {
                     _toast.value = if (isFa()) "موقعیت به ${code.uppercase()} تغییر کرد" else "Location set to ${code.uppercase()}"
-                    refreshFirefox(dashboardPort, localToken)
+                    refreshFirefox(dashboardPort, localToken, host)
                 }.onFailure { _toast.value = it.message ?: "Location error" }
         }
     }
 
-    fun firefoxDeleteAccount(dashboardPort: Int, accountId: String, localToken: String) {
+    fun firefoxDeleteAccount(dashboardPort: Int, accountId: String, localToken: String, host: String = "127.0.0.1") {
         viewModelScope.launch {
-            SidecarTools.firefoxDeleteAccount(dashboardPort, accountId, localToken)
+            SidecarTools.firefoxDeleteAccount(dashboardPort, accountId, localToken, host)
                 .onSuccess {
                     _toast.value = if (isFa()) "اکانت حذف شد" else "Account deleted"
-                    refreshFirefox(dashboardPort, localToken)
+                    refreshFirefox(dashboardPort, localToken, host)
                 }.onFailure { _toast.value = it.message ?: "Delete error" }
         }
     }
@@ -785,17 +1137,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDarkTheme(dark: Boolean) {
         store.updateSettings {
-            it.copy(
-                darkTheme = dark,
-                themeId = if (dark && it.themeId == "daylight-crisp") "midnight-teal"
-                else if (!dark && it.themeId == "midnight-teal") "daylight-crisp"
-                else it.themeId
-            )
+            val nextTheme = when {
+                dark && it.themeId == "sayeban-air" -> "sayeban-air-dark"
+                !dark && it.themeId == "sayeban-air-dark" -> "sayeban-air"
+                dark && it.themeId == "daylight-crisp" -> "midnight-teal"
+                !dark && it.themeId == "midnight-teal" -> "daylight-crisp"
+                else -> it.themeId
+            }
+            it.copy(darkTheme = dark, themeId = nextTheme)
         }
     }
 
     fun setThemePreset(themeId: String) {
-        val preset = SAYEBAN_THEME_PRESETS.firstOrNull { it.id == themeId } ?: return
+        val preset = (SAYEBAN_AIR_PRESETS + SAYEBAN_THEME_PRESETS).firstOrNull { it.id == themeId } ?: return
         store.updateSettings {
             it.copy(
                 themeId = preset.id,
@@ -852,6 +1206,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.updateSettings { it.copy(splitDns = cfg) }
     }
 
+    fun setGeoRulesEnabled(enabled: Boolean) {
+        store.updateSettings { it.copy(geoRulesEnabled = enabled) }
+    }
+
     fun setIpv6(enabled: Boolean) {
         store.updateSettings { it.copy(ipv6Enabled = enabled) }
     }
@@ -870,6 +1228,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFragmentEnabled(enabled: Boolean) {
         store.updateSettings { it.copy(fragmentEnabled = enabled) }
+    }
+
+    fun setBlockQuic(enabled: Boolean) {
+        store.updateSettings { it.copy(blockQuic = enabled) }
+    }
+
+    fun refreshAutoBackups() {
+        _autoBackups.value = store.listAutoBackups()
+    }
+
+    fun createAutoBackupSnapshot(reason: String = "manual") {
+        val entry = store.createAutoBackup(reason)
+        _autoBackups.value = store.listAutoBackups()
+        _toast.value = if (entry != null) {
+            if (isFa()) "اسنپ‌شات خودکار ذخیره شد" else "Auto-backup snapshot saved"
+        } else {
+            if (isFa()) "ذخیره اسنپ‌شات ناموفق بود" else "Failed to save snapshot"
+        }
+    }
+
+    fun restoreAutoBackupSnapshot(fileName: String) {
+        store.restoreAutoBackup(fileName).onSuccess { (n, s) ->
+            _autoBackups.value = store.listAutoBackups()
+            _toast.value = if (isFa()) "بازیابی انجام شد ($n سرور، $s اشتراک)" else "Restored ($n servers, $s subs)"
+        }.onFailure { err ->
+            _toast.value = if (isFa()) "خطای بازیابی: ${err.message}" else "Restore failed: ${err.message}"
+        }
+    }
+
+    fun deleteAutoBackupSnapshot(fileName: String) {
+        if (store.deleteAutoBackup(fileName)) {
+            _autoBackups.value = store.listAutoBackups()
+            _toast.value = if (isFa()) "اسنپ‌شات حذف شد" else "Snapshot deleted"
+        }
     }
 
     fun setAutoConnectOnBoot(enabled: Boolean) {
@@ -898,6 +1290,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!next.add(pkg)) next.remove(pkg)
             current.copy(splitTunnelApps = next)
         }
+    }
+
+    fun selectIranBanksAndLocalPreset() {
+        val keywords = listOf(
+            "shaparak", "bank", "melli", "mellat", "saderat", "tejarat", "sepah",
+            "parsian", "pasargad", "saman", "keshavarzi", "maskan", "refah", "blu",
+            "ap.ir", "sadad", "snapp", "tapsi", "divar", "digikala", "torob", "aparat",
+            "balad", "neshan", "rubika", "eitaa", "bale", "soroush", "sheypoor", "asanpardakht"
+        )
+        val matched = _installedApps.value
+            .map { it.packageName }
+            .filter { pkg ->
+                val low = pkg.lowercase()
+                keywords.any { kw -> low.contains(kw) }
+            }
+            .toSet()
+        if (matched.isEmpty()) {
+            _toast.value = if (isFa()) "اپ بانکی/ایرانی مطابق یافت نشد" else "No matching local/bank apps found"
+            return
+        }
+        store.updateSettings { cur ->
+            cur.copy(splitTunnelApps = cur.splitTunnelApps + matched)
+        }
+        _toast.value = if (isFa()) "${matched.size} اپ بانکی و داخلی اضافه شد" else "Added ${matched.size} local/bank apps"
+    }
+
+    fun exportEncryptedSync(password: String): Result<String> = runCatching {
+        CryptoSync.encrypt(store.exportBackupJson(), password)
+    }
+
+    fun importEncryptedSync(payload: String, password: String): Result<Unit> = runCatching {
+        val json = CryptoSync.decodeEncryptedQrPayload(payload, password)
+        importBackupJson(json)
+    }
+
+    fun exportEncryptedQrFrames(password: String): Result<Pair<String, List<String>>> = runCatching {
+        CryptoSync.buildEncryptedQrFrames(store.exportBackupJson(), password)
+    }
+
+    private val collectedQrFrames = mutableListOf<CryptoSync.QrSyncFrame>()
+
+    /**
+     * Collects scanned `SYBQR1:` encrypted QR frames. Returns the full reassembled encrypted
+     * envelope once all parts are scanned, or null while still waiting for more frames.
+     */
+    fun handleScannedQrFrame(raw: String): String? {
+        val frame = CryptoSync.parseQrFrame(raw) ?: return null
+        if (collectedQrFrames.isNotEmpty() &&
+            (collectedQrFrames.first().sessionId != frame.sessionId || collectedQrFrames.first().total != frame.total)
+        ) {
+            collectedQrFrames.clear()
+        }
+        collectedQrFrames.removeAll { it.index == frame.index }
+        collectedQrFrames.add(frame)
+        val done = CryptoSync.reassembleQrFrames(collectedQrFrames)
+        if (done != null) {
+            val total = frame.total
+            collectedQrFrames.clear()
+            _toast.value = if (isFa()) "تمام $total بخش QR دریافت شد — گذرواژه را وارد کنید"
+            else "All $total QR parts scanned — enter passphrase"
+            return done
+        }
+        _toast.value = if (isFa()) "بخش ${collectedQrFrames.size} از ${frame.total} اسکن شد — بخش بعدی را اسکن کنید"
+        else "Scanned ${collectedQrFrames.size} of ${frame.total} parts — scan next frame"
+        return null
+    }
+
+    fun resetQrFrameCollector() {
+        collectedQrFrames.clear()
+    }
+
+    fun applyScenarioPreset(presetId: String) {
+        val preset = ir.sayeban.vpn.model.SAYEBAN_SCENARIO_PRESETS.firstOrNull { it.id == presetId } ?: return
+        store.updateSettings { cur ->
+            cur.copy(
+                dnsServer = preset.dnsServer,
+                domesticDns = preset.domesticDns,
+                bootstrapDns = preset.bootstrapDns,
+                routingMode = preset.routingMode,
+                geoRulesEnabled = preset.geoRulesEnabled,
+                fragmentEnabled = preset.fragmentEnabled,
+                usageProfile = preset.usageProfile
+            )
+        }
+        if (preset.applyIranBanksBypass) {
+            if (_installedApps.value.isEmpty()) loadInstalledApps()
+            selectIranBanksAndLocalPreset()
+        }
+        _toast.value = if (isFa()) "پیش‌تنظیم «${preset.labelFa}» اعمال شد" else "Applied preset: ${preset.labelEn}"
+    }
+
+    fun buildSafeDiagnosticReport(): String {
+        val s = store.settings.value
+        val t = tunnelState.value
+        val header = buildString {
+            appendLine("Sayeban Android Diagnostics (Redacted)")
+            appendLine("Version: ${ir.sayeban.vpn.BuildConfig.VERSION_NAME}")
+            appendLine("Engine: ${t.engineVersion.ifBlank { "n/a" }} (available=${t.engineAvailable})")
+            appendLine("Phase: ${t.phase.name}")
+            appendLine("Routing: ${s.routingMode.name}, GeoRules=${s.geoRulesEnabled}, Fragment=${s.fragmentEnabled}, IPv6=${s.ipv6Enabled}")
+            appendLine("DNS: remote=${s.dnsServer}, domestic=${s.domesticDns}, bootstrap=${s.bootstrapDns}")
+            appendLine("MTU: ${s.mtu}, LocalProxy=${s.localProxyEnabled}:${s.mixedPort}")
+            appendLine("Nodes: ${store.nodes.value.size}, Subs: ${store.subscriptions.value.size}")
+            appendLine("--- Logs (last 60 lines) ---")
+            logs.value.takeLast(60).forEach { appendLine(it) }
+        }
+        return CryptoSync.redactDiagnostics(header)
     }
 
     fun selectAllUserApps() {
@@ -1107,6 +1606,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshExtraCores()
     }
 
+    fun deleteExtraCore(id: String) {
+        val ok = ExtraCoresManager.deleteCore(appCtx, id)
+        _toast.value = if (ok) {
+            if (isFa()) "باینری $id حذف شد" else "Deleted $id binary"
+        } else {
+            if (isFa()) "فایلی برای حذف پیدا نشد" else "No local binary to delete"
+        }
+        refreshExtraCores()
+    }
+
+    fun exportExtraCoreConfig(id: String): String {
+        val spec = ExtraCoresManager.CATALOG.firstOrNull { it.id == id }
+        val port = spec?.defaultPort ?: 10818
+        val node = store.selectedNode()
+        return when (id) {
+            "xray" -> if (node != null) ConfigLabTools.exportXrayJson(node, settings.value.copy(mixedPort = port)) else ExtraCoresManager.buildTermuxCommand(id, port)
+            "mihomo" -> if (node != null) ConfigLabTools.exportMihomoYaml(node, settings.value.copy(mixedPort = port)) else ExtraCoresManager.buildTermuxCommand(id, port)
+            "hysteria" -> if (node != null) ConfigLabTools.exportHysteria2Yaml(node, port) else ExtraCoresManager.buildTermuxCommand(id, port)
+            "gost" -> if (node != null) "gost " + ConfigLabTools.exportGostArgs(node, port).joinToString(" ") else ExtraCoresManager.buildTermuxCommand(id, port)
+            else -> ExtraCoresManager.buildTermuxCommand(id, port)
+        }
+    }
+
+    fun shareText(title: String, payload: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, payload)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            appCtx.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            _toast.value = it.message ?: "Share failed"
+        }
+    }
+
     fun importNapsternet(raw: String, password: String) {
         ConfigLabTools.importNapsternet(raw, password)
             .onSuccess { list ->
@@ -1197,6 +1733,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoFailoverEnabled(enabled: Boolean) {
         store.updateSettings { it.copy(autoFailoverEnabled = enabled) }
+    }
+
+    fun setAutoSwitchOperatorProfile(enabled: Boolean) {
+        store.updateSettings { it.copy(autoSwitchOperatorProfile = enabled) }
     }
 
     fun setSubAutoRefreshHours(hours: Int) {

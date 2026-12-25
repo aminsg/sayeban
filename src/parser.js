@@ -510,9 +510,71 @@ function parseAnyTls(line) {
     password,
     tls: buildTls(params, host, { security: 'tls', forceUtls: Boolean(params.get('fp')) }),
   };
+  const paddingRaw = params.get('padding_scheme') || params.get('padding') || '';
+  if (paddingRaw) {
+    const lines = safeDecode(paddingRaw).split(/\r?\n|;/).map((l) => l.trim()).filter(Boolean).slice(0, 16);
+    if (lines.length) out.padding_scheme = lines;
+  }
+  const idleCheck = params.get('idle_session_check_interval');
+  if (idleCheck) out.idle_session_check_interval = idleCheck;
+  const idleTimeout = params.get('idle_session_timeout');
+  if (idleTimeout) out.idle_session_timeout = idleTimeout;
+  const minIdle = Number(params.get('min_idle_session'));
+  if (Number.isInteger(minIdle) && minIdle >= 0 && minIdle <= 64) out.min_idle_session = minIdle;
   return {
     protocol: 'anytls',
     name: nameFrom(url, `AnyTLS ${host}:${port}`),
+    host,
+    port,
+    outbound: out,
+  };
+}
+
+function parseShadowTls(line) {
+  const { url, host, port, params } = parseUriHostPort(line);
+  let password = safeDecode(url.username);
+  if (url.password) password += `:${safeDecode(url.password)}`;
+  const version = Number(params.get('version') || params.get('v') || 3);
+  if (![1, 2, 3].includes(version)) throw new Error('نسخه ShadowTLS باید 1، 2 یا 3 باشد');
+  if (version >= 2 && !password) throw new Error('رمز در لینک ShadowTLS v2/v3 وجود ندارد');
+  const out = {
+    type: 'shadowtls',
+    server: host,
+    server_port: port,
+    version,
+    ...(password ? { password } : {}),
+    tls: buildTls(params, host, { security: 'tls', forceUtls: true }),
+  };
+  return {
+    protocol: 'shadowtls',
+    name: nameFrom(url, `ShadowTLS ${host}:${port}`),
+    host,
+    port,
+    outbound: out,
+  };
+}
+
+function parseHysteriaV1(line) {
+  const { url, host, port, params } = parseUriHostPort(line);
+  const auth = params.get('auth') || safeDecode(url.username) || '';
+  const upMbps = Number(params.get('upmbps') || params.get('up') || 0);
+  const downMbps = Number(params.get('downmbps') || params.get('down') || 0);
+  const obfs = params.get('obfsParam') || params.get('obfs') || '';
+  const protocol = params.get('protocol') || 'udp';
+  const out = {
+    type: 'hysteria',
+    server: host,
+    server_port: port,
+    protocol: ['udp', 'wechat-video', 'faketcp'].includes(protocol) ? protocol : 'udp',
+    ...(auth ? { auth_str: auth } : {}),
+    ...(upMbps > 0 ? { up_mbps: upMbps } : {}),
+    ...(downMbps > 0 ? { down_mbps: downMbps } : {}),
+    ...(obfs ? { obfs } : {}),
+    tls: buildTls(params, host, { security: 'tls' }),
+  };
+  return {
+    protocol: 'hysteria',
+    name: nameFrom(url, `Hysteria ${host}:${port}`),
     host,
     port,
     outbound: out,
@@ -576,8 +638,10 @@ function parseShareLink(input) {
   else if (lower.startsWith('trojan://')) parsed = parseTrojan(line);
   else if (lower.startsWith('ss://')) parsed = parseShadowsocks(line);
   else if (lower.startsWith('hysteria2://') || lower.startsWith('hy2://')) parsed = parseHysteria2(line);
+  else if (lower.startsWith('hysteria://')) parsed = parseHysteriaV1(line);
   else if (lower.startsWith('tuic://')) parsed = parseTuic(line);
   else if (lower.startsWith('anytls://')) parsed = parseAnyTls(line);
+  else if (lower.startsWith('shadowtls://')) parsed = parseShadowTls(line);
   else if (lower.startsWith('wireguard://') || lower.startsWith('wg://')) parsed = parseWireGuardLink(line);
   else if (/^(socks5?|socks4a?|https?|http\+tls):\/\//i.test(line)) parsed = parseUserPassProxy(line);
   else throw new Error('پروتکل لینک پشتیبانی نمی‌شود');
@@ -585,7 +649,7 @@ function parseShareLink(input) {
   if (!parsed.outbound || !parsed.outbound.server || !parsed.outbound.server_port) {
     throw new Error('اطلاعات سرور در لینک کامل نیست');
   }
-  if (!['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'hysteria2', 'tuic', 'anytls', 'wireguard'].includes(parsed.outbound.type)) {
+  if (!['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'shadowtls', 'wireguard'].includes(parsed.outbound.type)) {
     throw new Error('نوع پروتکل پشتیبانی نمی‌شود');
   }
   return {

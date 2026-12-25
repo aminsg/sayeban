@@ -441,6 +441,17 @@
       '#ffm-isolated-url': 'Dedicated local SOCKS5 address for Firefox VPN — isolated from your main Sayeban proxy port.',
       '#ffm-copy-isolated': 'Copy the isolated socks5://127.0.0.1:<port> address for any app or browser.',
       '#ffm-test-isolated': 'Test TCP & SOCKS5 handshake reachability directly on the isolated Firefox VPN port.',
+      // v4.1.0 Sayeban Cloud Panel Pro (EN)
+      '#scp-use-scanned-btn': 'Auto-fill clean IPs from your latest Cloudflare Clean IP scanner results.',
+      '#scp-utls-fp': 'Choose the uTLS ClientHello fingerprint used in generated links and subscriptions.',
+      '#scp-alpn': 'Select ALPN negotiation order for TLS connections (http/1.1, h2+http/1.1, or h3).',
+      '#scp-egress-label': 'Optional prefix added to generated node remarks (e.g. Frankfurt Edge).',
+      '#scp-frag-preset': 'Apply a tuned TLS Fragment preset (balanced, aggressive, or stealth) for DPI bypass.',
+      '#scp-frag-packets': 'Packet selector for TLS Fragment (e.g. tlshello or 1-3).',
+      '#scp-frag-length': 'Chunk byte length range for TLS Fragment (e.g. 100-200).',
+      '#scp-frag-interval': 'Delay interval in milliseconds between fragmented packets (e.g. 10-20).',
+      '#scp-health-btn': 'Probe the deployed Worker /health endpoint to verify latency, KV binding, and user count.',
+      '#scp-push-kv-btn': 'Push updated Clean IPs, ProxyIPs, uTLS, ALPN, and Fragment settings live to SAYEBAN_KV without redeploying.',
     },
   };
 
@@ -601,6 +612,17 @@
     '#ffm-isolated-url': 'آدرس اختصاصی SOCKS5 برای Firefox VPN — کاملاً مجزا از پورت پروکسی اصلی سایه‌بان.',
     '#ffm-copy-isolated': 'کپی سریع آدرس socks5://127.0.0.1:<port> برای استفاده در مرورگر یا برنامه‌های دیگر.',
     '#ffm-test-isolated': 'تست زنده اتصال TCP و هندشیک SOCKS5 روی پورت مجزای Firefox VPN.',
+    // قابلیت‌های نسخه 4.1.0 (پنل ابری حرفه‌ای سایه‌بان پرو)
+    '#scp-use-scanned-btn': 'درج خودکار بهترین IPهای تمیز از آخرین نتیجه اسکنر کلودفلیر.',
+    '#scp-utls-fp': 'انتخاب اثرانگشت uTLS برای شبیه‌سازی هندشیک مرورگر در لینک‌های اشتراک.',
+    '#scp-alpn': 'انتخاب ترتیب پروتکل ALPN برای اتصالات TLS (مانند http/1.1 یا h2).',
+    '#scp-egress-label': 'برچسب اختیاری برای ابتدای نام نودهای تولیدشده (مثلاً لبه فرانکفورت).',
+    '#scp-frag-preset': 'اعمال سریع پیش‌تنظیم‌های آماده TLS Fragment (متعادل، تهاجمی یا مخفی) برای عبور از DPI.',
+    '#scp-frag-packets': 'بازه بسته‌های TLS Fragment (مثلاً tlshello یا 1-3).',
+    '#scp-frag-length': 'بازه طول قطعات Fragment بر حسب بایت (مثلاً 100-200).',
+    '#scp-frag-interval': 'فاصله زمانی بین ارسال قطعات Fragment بر حسب میلی‌ثانیه.',
+    '#scp-health-btn': 'بررسی زنده مسیر /health روی Worker مستقرشده (تست پینگ، وضعیت KV و تعداد کاربران).',
+    '#scp-push-kv-btn': 'ارسال فوری تغییرات (IPهای تمیز، ProxyIP، uTLS و Fragment) به SAYEBAN_KV بدون نیاز به Deploy مجدد.',
   });
 
   const MEDIUM_SELECTORS = [
@@ -627,6 +649,7 @@
     '#dash-firefox-vpn-btn', '#dash-aether-btn', '#dash-riseup-btn',
     '#ace-usage-profile', '#ace-predictive-failover', '#cfg-smart-groups', '#privacy-dashboard-btn',
     '#scp-deploy-btn', '#scp-verify-btn', '#scp-gen-btn', '#scp-proxy-ip', '#scp-clean-ips',
+    '#scp-use-scanned-btn', '#scp-health-btn', '#scp-push-kv-btn', '#scp-frag-preset',
     '#ffm-test-isolated', '#ffm-copy-isolated',
   ];
 

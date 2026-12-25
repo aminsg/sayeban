@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-4.0.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-4.2.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-28%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-188%20passed%20%7C%202%20skipped-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-189%20passed%20%7C%202%20skipped-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>
@@ -24,7 +24,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 ## Table of Contents
 
 - [Overview](#overview)
-- [What's New in v4.0](#whats-new-in-v40)
+- [What's New in v4.1](#whats-new-in-v41)
 - [ACE — Adaptive Connectivity Engine](#ace--adaptive-connectivity-engine)
 - [Multi-Core Engine Matrix](#multi-core-engine-matrix)
 - [Connection & Routing Modes](#connection--routing-modes)
@@ -37,7 +37,6 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 - [Building for Windows & Packaging](#building-for-windows--packaging)
 - [Project Architecture](#project-architecture)
 - [Testing](#testing)
-- [Roadmap](#roadmap)
 - [License](#license)
 
 ---
@@ -57,6 +56,14 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 - **Safe local operation** — Built-in SSRF/DNS-rebinding guards, Origin checks on mutating routes, Tor cookie authentication, AES-256-GCM encrypted vault, and redacted diagnostic exports.
 
 ---
+
+## What's New in v4.1
+
+| Area | Highlights |
+| --- | --- |
+| **Sayeban Cloud Panel Pro (6-Tab Worker Dashboard)** | Upgrades the embedded Cloudflare Worker dashboard to **6 tabs** (*Overview*, *Users & Quotas*, *Subscriptions*, *Fragment / TLS*, *Telegram Bot*, *Backup & Restore*) with all **28 Sayeban themes**, pure-JS **SHA-224** inside the Worker, multi-user hit/expiry quotas via `SAYEBAN_KV`, rotating `ProxyIP` fallback pool, `uTLS`/`ALPN`/`Fragment` presets, **6 subscription formats** (`URI` / `Base64` / `sing-box` / `Clash` / `Fragment` / `WARP`), optional Telegram webhook, live `/health` probe, no-redeploy **Push Live KV**, and 1-click **Use Scanned Clean IPs**. |
+| **Android v4.1 Routing, Sync & Diagnostics** | Adds optional remote **GeoIP/GeoSite (`.srs`)** & ad-block rule-sets (`download_detour: "proxy"`), pure-JVM **E2E Encrypted Sync** (`AES-256-GCM` + `PBKDF2-HMAC-SHA256`), **Iran Banks & Local** Split-Tunnel preset, DNS quick presets (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, Shecan, 403, AliDNS), **Doze battery optimization** shortcut, **Copy Safe Diagnostics** (redacts UUIDs/tokens/URIs), and honest probe logging when Local Mixed Proxy is disabled. |
+| **libbox v1.12 & Clean Build** | Upgrades default `sing_box_ref` in Android & Release CI workflows to **`v1.12.0`** (enabling native `TLS Fragment` in `libbox`), resolves Kotlin deprecations (`TileService` API 34+ `PendingIntent` & `AutoMirrored` icons), and syncs complete FA/EN translations and tooltips across Web and Android. |
 
 ## What's New in v4.0
 
@@ -137,7 +144,7 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 | **E2E Encrypted Cloud Sync** | Locally encrypt (`AES-256-GCM + scrypt`) your nodes, rules, and themes for file export, WebDAV, or private GitHub Gist sync. |
 | **Multi-OS CI/CD & GitHub Kit** | Automated `win32-x64`, `linux-x64`, `darwin-arm64`, and `darwin-x64` release builds with `SHA256SUMS.txt`, bilingual issue forms, PR checklist, `CONTRIBUTING.md`, `SECURITY.md`, and `docs/GITHUB_DISCOVERABILITY.md`. |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v4.0.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the full release history from `v1.0.0` to `v4.1.0`.
 
 ---
 
@@ -384,20 +391,7 @@ Run the entire automated test suite with zero external test runner dependencies:
 npm test
 ```
 
-Latest verified suite run: **190 tests total — 188 passed, 0 failed, 2 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, Sayeban Cloud Panel v4.0 generation & Cloudflare multipart deploy, 28 themes with persistent structural layout, Firefox VPN Windows asset filtering & isolated local SOCKS5 port probing, SlipNet URI/DNS scanner/supervised runners with auto-restart backoff, auto-chain detour cycle guards, SHA-256 binary backup & rollback, GeoIP/GeoSite Loyalsoldier updater, sidecar binary path resolution, multi-source GitHub free feeds with scheduled auto-refresh/prune, 10,000-node bulk filtering, live OS NIC bandwidth monitoring, daily/monthly bandwidth quota rules & auto-disconnect, Windows global hotkeys validation, 1-click IPv6/DNS/WebRTC leak audit endpoint, ISO/IEC 18004 QR code Reed-Solomon & UTF-8 round-trip verification (Versions 1–20), Auto-Healing Watchdog, encrypted portable full-profile bundles, 24-hour stability comparison, traffic flow normalization/DNS enrichment/quick-rules, PattNG, NapsternetV, Google 403 checks, ACE Intelligence v2 (hierarchical learning, 7 usage profiles, predictive failover), honest 0–100 node quality scoring, smart server groups, subscription diffing, privacy audit, calibrated censorship detection, outbound URL guards, secret vault, Tor authentication, hardened process supervision (circuit breaker, jittered backoff, PID-independent health checks), real throughput probing, node secret masking, bilingual FA/EN i18n+tooltip parity, and end-to-end HTTP integration tests.
-
----
-
-## Roadmap
-
-Planned ideas for upcoming **Sayeban 3.2+** releases:
-
-- **Bootstrap DNS Hardening** — Dedicated local bootstrap resolver routing for `dns-local` across every core to eliminate cold-start resolution loops.
-- **Richer Desktop Tray Actions** — Live server/core quick-switch, AutoPilot toggle, and one-click Google 403 status right from the OS tray menu.
-- **Side-by-Side Core Benchmark Chart** — Compare latency, throughput, and stability across `sing-box`, `Xray`, `Mihomo`, `Hysteria2`, and `GoST` on the same node.
-- **Encrypted Cloud Sync** — Optional end-to-end encrypted profile & server sync via WebDAV or private GitHub Gist.
-- **Rule Conflict Linter** — Visual detector flagging overlapping direct/proxy/GFW rules before applying changes.
-- **Automated Multi-OS Release Pipeline** — Matrix builds for Windows, Linux, and macOS with SHA-256 checksums and signed release artifacts.
+Latest verified suite run: **191 tests total — 189 passed, 0 failed, 2 skipped** covering parsing, multi-core config generation, bootstrap DNS hardening, rule conflict linting, per-site split-tunnel profiles, QUIC/HTTP3 & 5-core benchmarking, E2E encrypted cloud sync, Sayeban Cloud Panel Pro v4.1 (6-tab Worker dashboard, 28 themes, SHA-224, multi-user KV quotas, rotating ProxyIP pool, Telegram webhook, backup/restore, `/health` probe, live KV push, Cloudflare multipart deploy), 28 themes with persistent structural layout, Firefox VPN Windows asset filtering & isolated local SOCKS5 port probing, SlipNet URI/DNS scanner/supervised runners with auto-restart backoff, auto-chain detour cycle guards, SHA-256 binary backup & rollback, GeoIP/GeoSite Loyalsoldier updater, sidecar binary path resolution, multi-source GitHub free feeds with scheduled auto-refresh/prune, 10,000-node bulk filtering, live OS NIC bandwidth monitoring, daily/monthly bandwidth quota rules & auto-disconnect, Windows global hotkeys validation, 1-click IPv6/DNS/WebRTC leak audit endpoint, ISO/IEC 18004 QR code Reed-Solomon & UTF-8 round-trip verification (Versions 1–20), Auto-Healing Watchdog, encrypted portable full-profile bundles, 24-hour stability comparison, traffic flow normalization/DNS enrichment/quick-rules, PattNG, NapsternetV, Google 403 checks, ACE Intelligence v2 (hierarchical learning, 7 usage profiles, predictive failover), honest 0–100 node quality scoring, smart server groups, subscription diffing, privacy audit, calibrated censorship detection, outbound URL guards, secret vault, Tor authentication, hardened process supervision (circuit breaker, jittered backoff, PID-independent health checks), real throughput probing, node secret masking, bilingual FA/EN i18n+tooltip parity, and end-to-end HTTP integration tests.
 
 ---
 

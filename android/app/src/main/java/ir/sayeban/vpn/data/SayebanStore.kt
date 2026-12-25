@@ -10,16 +10,26 @@ import ir.sayeban.vpn.model.SayebanSettings
 import ir.sayeban.vpn.model.SplitDnsConfig
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.SubscriptionItem
+import ir.sayeban.vpn.model.computeStabilityScore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
+
+data class AutoBackupEntry(
+    val fileName: String,
+    val createdAtMs: Long,
+    val sizeBytes: Long
+)
 
 class SayebanStore(private val context: Context) {
 
     private val storageFile = File(context.filesDir, "sayeban_state_v1.json")
+    private val autoBackupDir = File(context.filesDir, "auto_backups")
+    private val safeIdRegex = Regex("^[A-Za-z0-9._-]+$")
 
     private val _nodes = MutableStateFlow<List<NodeItem>>(emptyList())
     val nodes: StateFlow<List<NodeItem>> = _nodes.asStateFlow()
@@ -34,12 +44,24 @@ class SayebanStore(private val context: Context) {
         load()
     }
 
+    private fun ensureUniqueNodeId(candidate: NodeItem, usedIds: MutableSet<String>): NodeItem {
+        val raw = candidate.id.trim()
+        val safe = if (raw.isNotEmpty() && safeIdRegex.matches(raw) && raw !in usedIds) {
+            raw
+        } else {
+            UUID.randomUUID().toString()
+        }
+        usedIds.add(safe)
+        return if (safe == candidate.id) candidate else candidate.copy(id = safe)
+    }
+
     @Synchronized
     fun addNodes(newNodes: List<NodeItem>, replaceSubId: String? = null): Int {
         val current = _nodes.value.toMutableList()
         if (replaceSubId != null) {
             current.removeAll { it.subscriptionId == replaceSubId }
         }
+        val usedIds = current.mapTo(mutableSetOf()) { it.id }
         var added = 0
         for (n in newNodes) {
             val dup = current.any {
@@ -51,7 +73,7 @@ class SayebanStore(private val context: Context) {
                     it.name == n.name
             }
             if (!dup) {
-                current.add(n)
+                current.add(ensureUniqueNodeId(n, usedIds))
                 added++
             }
         }
@@ -111,6 +133,7 @@ class SayebanStore(private val context: Context) {
         val alive = before.filterNot { it.pingMs != null && it.pingMs <= 0 }
         val removed = before.size - alive.size
         if (removed > 0) {
+            createAutoBackup("pre_remove_dead")
             _nodes.value = alive
             if (_settings.value.selectedNodeId != null && alive.none { it.id == _settings.value.selectedNodeId }) {
                 _settings.value = _settings.value.copy(selectedNodeId = alive.firstOrNull()?.id)
@@ -122,14 +145,22 @@ class SayebanStore(private val context: Context) {
 
     @Synchronized
     fun updateNodePing(id: String, pingMs: Int?) {
-        _nodes.value = _nodes.value.map { if (it.id == id) it.copy(pingMs = pingMs) else it }
+        val sample = if (pingMs != null && pingMs > 0) pingMs else -1
+        _nodes.value = _nodes.value.map { node ->
+            if (node.id == id) {
+                val nextHistory = (node.pingHistory + sample).takeLast(12)
+                node.copy(pingMs = pingMs, pingHistory = nextHistory)
+            } else {
+                node
+            }
+        }
     }
 
     @Synchronized
     fun sortNodesByPing() {
         _nodes.value = _nodes.value.sortedWith(
-            compareBy<NodeItem> { it.pingMs == null || it.pingMs <= 0 }
-                .thenBy { it.pingMs ?: Int.MAX_VALUE }
+            compareBy<NodeItem> { computeStabilityScore(it) == Int.MAX_VALUE }
+                .thenBy { computeStabilityScore(it) }
                 .thenBy { it.name.lowercase() }
         )
         save()
@@ -139,11 +170,12 @@ class SayebanStore(private val context: Context) {
     fun trimTopNodes(keepCount: Int): Int {
         val safeKeep = keepCount.coerceAtLeast(1)
         val sorted = _nodes.value.sortedWith(
-            compareBy<NodeItem> { it.pingMs == null || it.pingMs <= 0 }
-                .thenBy { it.pingMs ?: Int.MAX_VALUE }
+            compareBy<NodeItem> { computeStabilityScore(it) == Int.MAX_VALUE }
+                .thenBy { computeStabilityScore(it) }
                 .thenBy { it.name.lowercase() }
         )
         if (sorted.size <= safeKeep) return 0
+        createAutoBackup("pre_trim")
         val kept = sorted.take(safeKeep)
         val removed = sorted.size - kept.size
         _nodes.value = kept
@@ -227,8 +259,54 @@ class SayebanStore(private val context: Context) {
     }
 
     @Synchronized
+    fun createAutoBackup(reason: String = "manual"): AutoBackupEntry? = runCatching {
+        if (!autoBackupDir.exists()) autoBackupDir.mkdirs()
+        val safeReason = reason.lowercase().replace(Regex("[^a-z0-9_-]"), "_").take(20).ifBlank { "snap" }
+        val ts = System.currentTimeMillis()
+        val fileName = "sayeban_${ts}_${safeReason}.json"
+        val file = File(autoBackupDir, fileName)
+        file.writeText(exportBackupJson())
+        // Rotate: keep only the 5 newest snapshots
+        val files = autoBackupDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        if (files.size > 5) {
+            files.drop(5).forEach { runCatching { it.delete() } }
+        }
+        AutoBackupEntry(fileName = fileName, createdAtMs = file.lastModified(), sizeBytes = file.length())
+    }.getOrNull()
+
+    @Synchronized
+    fun listAutoBackups(): List<AutoBackupEntry> {
+        if (!autoBackupDir.exists()) return emptyList()
+        return autoBackupDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.take(5)
+            ?.map { AutoBackupEntry(fileName = it.name, createdAtMs = it.lastModified(), sizeBytes = it.length()) }
+            .orEmpty()
+    }
+
+    @Synchronized
+    fun restoreAutoBackup(fileName: String): Result<Pair<Int, Int>> = runCatching {
+        val cleanName = File(fileName).name
+        val target = File(autoBackupDir, cleanName)
+        require(target.exists() && target.isFile) { "Backup snapshot not found" }
+        importBackupJson(target.readText()).getOrThrow()
+    }
+
+    @Synchronized
+    fun deleteAutoBackup(fileName: String): Boolean {
+        val cleanName = File(fileName).name
+        val target = File(autoBackupDir, cleanName)
+        return target.exists() && target.isFile && target.delete()
+    }
+
+    @Synchronized
     fun importBackupJson(raw: String): Result<Pair<Int, Int>> = runCatching {
         val root = JSONObject(raw.trim())
+        if (_nodes.value.isNotEmpty()) {
+            createAutoBackup("pre_import")
+        }
         val loadedNodes = mutableListOf<NodeItem>()
         root.optJSONArray("nodes")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -293,9 +371,11 @@ class SayebanStore(private val context: Context) {
             val root = JSONObject(storageFile.readText())
             root.optJSONObject("settings")?.let { _settings.value = decodeSettings(it) }
             val nodesArr = root.optJSONArray("nodes") ?: JSONArray()
+            val usedIds = mutableSetOf<String>()
             val loadedNodes = buildList {
                 for (i in 0 until nodesArr.length()) {
-                    runCatching { decodeNode(nodesArr.getJSONObject(i)) }.getOrNull()?.let(::add)
+                    val decoded = runCatching { decodeNode(nodesArr.getJSONObject(i)) }.getOrNull() ?: continue
+                    add(ensureUniqueNodeId(decoded, usedIds))
                 }
             }
             _nodes.value = loadedNodes
@@ -334,8 +414,10 @@ class SayebanStore(private val context: Context) {
         put("mixedPort", s.mixedPort)
         put("localProxyEnabled", s.localProxyEnabled)
         put("fragmentEnabled", s.fragmentEnabled)
+        put("blockQuic", s.blockQuic)
         put("autoConnectOnBoot", s.autoConnectOnBoot)
         put("autoFailoverEnabled", s.autoFailoverEnabled)
+        put("autoSwitchOperatorProfile", s.autoSwitchOperatorProfile)
         put("subAutoRefreshHours", s.subAutoRefreshHours)
         put("dailyQuotaMb", s.dailyQuotaMb)
         put("monthlyQuotaMb", s.monthlyQuotaMb)
@@ -355,6 +437,8 @@ class SayebanStore(private val context: Context) {
                 })
             }
         })
+        put("favoriteNodeIds", JSONArray(s.favoriteNodeIds.toList()))
+        put("geoRulesEnabled", s.geoRulesEnabled)
         put("customDirectDomains", s.customDirectDomains)
         put("customProxyDomains", s.customProxyDomains)
         put("customBlockDomains", s.customBlockDomains)
@@ -366,6 +450,10 @@ class SayebanStore(private val context: Context) {
     private fun decodeSettings(o: JSONObject): SayebanSettings {
         val apps = buildSet {
             val arr = o.optJSONArray("splitTunnelApps") ?: JSONArray()
+            for (i in 0 until arr.length()) add(arr.optString(i))
+        }
+        val favs = buildSet {
+            val arr = o.optJSONArray("favoriteNodeIds") ?: JSONArray()
             for (i in 0 until arr.length()) add(arr.optString(i))
         }
         val profiles = buildList {
@@ -388,21 +476,21 @@ class SayebanStore(private val context: Context) {
             }
         }
         val sd = o.optJSONObject("splitDns")
-        val dark = o.optBoolean("darkTheme", true)
+        val dark = o.optBoolean("darkTheme", false)
         return SayebanSettings(
             language = o.optString("language", "fa"),
             darkTheme = dark,
-            themeId = o.optString("themeId", if (dark) "midnight-teal" else "daylight-crisp"),
+            themeId = o.optString("themeId", if (dark) "sayeban-air-dark" else "sayeban-air"),
             customAccentHex = o.optString("customAccentHex", ""),
-            cardStyle = o.optString("cardStyle", "glass"),
-            cornerStyle = o.optString("cornerStyle", "balanced"),
+            cardStyle = o.optString("cardStyle", "solid"),
+            cornerStyle = o.optString("cornerStyle", "soft"),
             density = o.optString("density", "normal"),
             activeCore = EngineCore.fromId(o.optString("activeCore", "sing-box")),
             routingMode = runCatching { RoutingMode.valueOf(o.optString("routingMode")) }
                 .getOrDefault(RoutingMode.BYPASS_LAN_AND_IR),
             dnsServer = o.optString("dnsServer", "https://1.1.1.1/dns-query"),
-            domesticDns = o.optString("domesticDns", "223.5.5.5"),
-            bootstrapDns = o.optString("bootstrapDns", "223.5.5.5"),
+            domesticDns = o.optString("domesticDns", "1.1.1.1"),
+            bootstrapDns = o.optString("bootstrapDns", "1.1.1.1"),
             splitDns = if (sd != null) SplitDnsConfig(
                 enabled = sd.optBoolean("enabled", false),
                 aiDns = sd.optString("aiDns", "https://1.0.0.1/dns-query"),
@@ -410,13 +498,16 @@ class SayebanStore(private val context: Context) {
                 workDns = sd.optString("workDns", "https://9.9.9.9/dns-query"),
                 workDomains = sd.optString("workDomains", "")
             ) else SplitDnsConfig(),
+            geoRulesEnabled = o.optBoolean("geoRulesEnabled", false),
             ipv6Enabled = o.optBoolean("ipv6Enabled", false),
             mtu = o.optInt("mtu", 1400).coerceIn(1200, 1500),
             mixedPort = o.optInt("mixedPort", 10808).coerceIn(1024, 65535),
             localProxyEnabled = o.optBoolean("localProxyEnabled", true),
             fragmentEnabled = o.optBoolean("fragmentEnabled", false),
+            blockQuic = o.optBoolean("blockQuic", false),
             autoConnectOnBoot = o.optBoolean("autoConnectOnBoot", false),
             autoFailoverEnabled = o.optBoolean("autoFailoverEnabled", true),
+            autoSwitchOperatorProfile = o.optBoolean("autoSwitchOperatorProfile", true),
             subAutoRefreshHours = o.optInt("subAutoRefreshHours", 0).coerceIn(0, 72),
             dailyQuotaMb = o.optInt("dailyQuotaMb", 0).coerceAtLeast(0),
             monthlyQuotaMb = o.optInt("monthlyQuotaMb", 0).coerceAtLeast(0),
@@ -425,6 +516,7 @@ class SayebanStore(private val context: Context) {
             usageProfile = o.optString("usageProfile", "balanced").ifBlank { "balanced" },
             batteryAwareAutoPilot = o.optBoolean("batteryAwareAutoPilot", true),
             operatorProfiles = profiles,
+            favoriteNodeIds = favs.filter { it.isNotBlank() }.toSet(),
             customDirectDomains = o.optString("customDirectDomains", ""),
             customProxyDomains = o.optString("customProxyDomains", ""),
             customBlockDomains = o.optString("customBlockDomains", ""),
@@ -444,6 +536,7 @@ class SayebanStore(private val context: Context) {
         put("rawUri", n.rawUri)
         if (n.subscriptionId != null) put("subscriptionId", n.subscriptionId)
         if (n.pingMs != null) put("pingMs", n.pingMs)
+        if (n.pingHistory.isNotEmpty()) put("pingHistory", JSONArray(n.pingHistory.takeLast(12)))
         put("uuid", n.uuid)
         put("password", n.password)
         put("username", n.username)
@@ -467,6 +560,7 @@ class SayebanStore(private val context: Context) {
         put("obfsType", n.obfsType)
         put("obfsPassword", n.obfsPassword)
         put("congestionControl", n.congestionControl)
+        put("paddingScheme", n.paddingScheme)
         put("privateKey", n.privateKey)
         put("peerPublicKey", n.peerPublicKey)
         put("preSharedKey", n.preSharedKey)
@@ -474,6 +568,7 @@ class SayebanStore(private val context: Context) {
         put("reserved", JSONArray(n.reserved))
         put("mtu", n.mtu)
         put("chainViaNodeId", n.chainViaNodeId)
+        if (n.ovpnConfig.isNotBlank()) put("ovpnConfig", n.ovpnConfig)
     }
 
     private fun decodeNode(o: JSONObject): NodeItem {
@@ -494,6 +589,7 @@ class SayebanStore(private val context: Context) {
             rawUri = o.optString("rawUri"),
             subscriptionId = o.optString("subscriptionId").takeIf { it.isNotBlank() },
             pingMs = if (o.has("pingMs") && !o.isNull("pingMs")) o.optInt("pingMs") else null,
+            pingHistory = intList("pingHistory").takeLast(12),
             uuid = o.optString("uuid"),
             password = o.optString("password"),
             username = o.optString("username"),
@@ -517,13 +613,15 @@ class SayebanStore(private val context: Context) {
             obfsType = o.optString("obfsType"),
             obfsPassword = o.optString("obfsPassword"),
             congestionControl = o.optString("congestionControl"),
+            paddingScheme = o.optString("paddingScheme"),
             privateKey = o.optString("privateKey"),
             peerPublicKey = o.optString("peerPublicKey"),
             preSharedKey = o.optString("preSharedKey"),
             localAddresses = strList("localAddresses"),
             reserved = intList("reserved"),
             mtu = o.optInt("mtu", 1280),
-            chainViaNodeId = o.optString("chainViaNodeId")
+            chainViaNodeId = o.optString("chainViaNodeId"),
+            ovpnConfig = o.optString("ovpnConfig")
         )
     }
 

@@ -9,33 +9,57 @@ const http = require('http');
 
 const {
   CLOUDFLARE_TLS_PORTS,
+  UTLS_FINGERPRINTS,
+  ALPN_OPTIONS,
+  FRAGMENT_PRESETS,
+  THEME_ACCENTS,
   generateSayebanCloudPanelBundle,
   buildMultipartWorkerBody,
   verifyCloudflareCredentials,
   deployWorkerToCloudflare,
+  probeWorkerHealth,
+  pushWorkerLiveSettings,
 } = require('../src/sayeban-cloud-panel');
 const { buildSidecarDownloadSpec, selectReleaseAsset } = require('../src/tools');
 const { createApp } = require('../src/server');
 
-test('Sayeban Cloud Panel v4.0: generates full branded multi-protocol bundle without Zeus references', () => {
+test('Sayeban Cloud Panel Pro v4.1: generates full 6-tab branded bundle with 28 themes and zero Zeus references', () => {
+  assert.equal(Object.keys(THEME_ACCENTS).length, 28);
+  assert.ok(UTLS_FINGERPRINTS.includes('chrome'));
+  assert.ok(ALPN_OPTIONS.includes('http/1.1'));
+  assert.ok(FRAGMENT_PRESETS.balanced && FRAGMENT_PRESETS.aggressive && FRAGMENT_PRESETS.stealth);
+
   const b = generateSayebanCloudPanelBundle({
     workerName: 'my-sayeban-edge',
     workerHost: 'edge.example.com',
     cleanIps: ['104.16.132.229', '172.64.150.1'],
-    proxyIp: 'proxy.example.net',
+    proxyIps: ['proxy1.example.net', 'proxy2.example.net'],
+    utlsFp: 'firefox',
+    alpn: 'h2,http/1.1',
+    fragment: FRAGMENT_PRESETS.stealth,
+    egressLabel: 'FRA',
     themeId: 'crimson-ops',
     enableVless: true,
     enableTrojan: true,
     enableCoverPage: true,
     ports: [443, 2053, 8443, 99999],
   });
+  assert.equal(b.version, '4.2.0');
   assert.equal(b.brand, 'Sayeban Cloud Panel');
   assert.deepEqual(b.ports, [443, 2053, 8443]);
-  assert.ok(b.workerScript.includes('Sayeban Cloud Panel v4.0'));
+  assert.deepEqual(b.proxyIps, ['proxy1.example.net', 'proxy2.example.net']);
+  assert.equal(b.utlsFp, 'firefox');
+  assert.equal(b.alpn, 'h2,http/1.1');
+  assert.deepEqual(b.fragment, FRAGMENT_PRESETS.stealth);
+  assert.ok(b.workerScript.includes('Sayeban Cloud Panel Pro v4.2'));
   assert.ok(b.workerScript.includes('parseVlessHeader'));
   assert.ok(b.workerScript.includes('parseTrojanHeader'));
+  assert.ok(b.workerScript.includes('sha224Hex'));
   assert.ok(b.workerScript.includes('SAYEBAN_KV'));
   assert.ok(b.workerScript.includes('/health'));
+  assert.ok(b.workerScript.includes('tg-webhook'));
+  assert.ok(b.workerScript.includes("ep === 'users'"));
+  assert.ok(b.workerScript.includes("ep === 'backup'"));
   assert.ok(!b.workerScript.toLowerCase().includes('zeus'));
   assert.ok(!b.guideFa.toLowerCase().includes('zeus'));
   assert.ok(!b.guideEn.toLowerCase().includes('zeus'));
@@ -44,9 +68,45 @@ test('Sayeban Cloud Panel v4.0: generates full branded multi-protocol bundle wit
   assert.equal(b.allLinks.length, 2 * 3 * 2);
   assert.ok(b.panelUrl.startsWith('https://edge.example.com/'));
   assert.ok(b.subscriptionUrl.startsWith('https://edge.example.com/'));
+  assert.ok(b.subBase64Url.endsWith('?b64=1'));
   assert.ok(b.subSingboxUrl.endsWith('?format=singbox'));
   assert.ok(b.subClashUrl.endsWith('?format=clash'));
+  assert.ok(b.subFragmentUrl.endsWith('?format=fragment'));
+  assert.ok(b.subWireguardUrl.endsWith('?format=wireguard'));
+  assert.ok(b.healthUrl.endsWith('/health'));
   assert.equal(CLOUDFLARE_TLS_PORTS.includes(8443), true);
+});
+
+test('Sayeban Cloud Panel Pro v4.1: probeWorkerHealth and pushWorkerLiveSettings handle mocked Worker API', async () => {
+  const health = await probeWorkerHealth({
+    healthUrl: 'https://edge.example.com/health',
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, colo: 'FRA', kvBound: true, users: 3 }),
+    }),
+  });
+  assert.equal(health.ok, true);
+  assert.equal(health.status, 200);
+  assert.equal(health.data.colo, 'FRA');
+  assert.equal(health.data.users, 3);
+
+  let capturedAuth = '';
+  let capturedBody = '';
+  const pushed = await pushWorkerLiveSettings({
+    panelUrl: 'https://edge.example.com/panel-abc',
+    adminToken: 'tok-test-123',
+    settings: { cleanIps: ['104.16.132.229'], utlsFp: 'chrome' },
+    fetchFn: async (url, opts) => {
+      assert.equal(url, 'https://edge.example.com/panel-abc/api/settings');
+      capturedAuth = opts.headers.authorization;
+      capturedBody = opts.body;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, config: JSON.parse(opts.body) }) };
+    },
+  });
+  assert.equal(pushed.ok, true);
+  assert.equal(capturedAuth, 'Bearer tok-test-123');
+  assert.ok(capturedBody.includes('104.16.132.229'));
 });
 
 test('Sayeban Cloud Panel v4.0: multipart builder, verify, and 1-click deploy work cleanly with mocked API', async () => {
@@ -149,13 +209,18 @@ test('Themes v4.0: 28 presets on Web & Android and layout skin preserved on ever
   assert.ok(!kt.toLowerCase().includes('zeus'));
 });
 
-test('i18n & tooltips v4.0: complete bilingual coverage for Cloud Panel and isolated Firefox VPN', () => {
+test('i18n & tooltips v4.1: complete bilingual coverage for Cloud Panel Pro and isolated Firefox VPN', () => {
   const i18n = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'i18n.js'), 'utf8');
   const tips = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'tooltips.js'), 'utf8');
-  assert.ok(i18n.includes('v4.0.0 Pro'));
-  assert.ok(i18n.includes('۴.۰.۰'));
+  assert.ok(i18n.includes('v4.2.0 Pro'));
+  assert.ok(i18n.includes('۴.۲.۰'));
   assert.equal((i18n.match(/cloudPanel:/g) || []).length, 2);
-  for (const sel of ['#scp-deploy-btn', '#scp-verify-btn', '#scp-gen-btn', '#scp-proxy-ip', '#scp-clean-ips', '#ffm-isolated-url', '#ffm-test-isolated']) {
+  for (const sel of [
+    '#scp-deploy-btn', '#scp-verify-btn', '#scp-gen-btn', '#scp-proxy-ip', '#scp-clean-ips',
+    '#scp-use-scanned-btn', '#scp-utls-fp', '#scp-alpn', '#scp-egress-label',
+    '#scp-frag-preset', '#scp-health-btn', '#scp-push-kv-btn',
+    '#ffm-isolated-url', '#ffm-test-isolated',
+  ]) {
     assert.equal((tips.match(new RegExp(`'${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}':`, 'g')) || []).length, 2, `Expected FA+EN tooltip for ${sel}`);
   }
 });
@@ -197,6 +262,11 @@ test('HTTP v4.0 endpoints: cloud-panel meta/generate and firefox isolated-port s
     const meta = await reqJson('GET', '/api/v3/cloud-panel/meta');
     assert.equal(meta.status, 200);
     assert.equal(meta.json.brand, 'Sayeban Cloud Panel');
+    assert.equal(meta.json.version, '4.2.0');
+    assert.equal(meta.json.themes.length, 28);
+    assert.ok(Array.isArray(meta.json.utlsFingerprints) && meta.json.utlsFingerprints.includes('chrome'));
+    assert.ok(Array.isArray(meta.json.alpnOptions) && meta.json.alpnOptions.includes('http/1.1'));
+    assert.ok(meta.json.fragmentPresets && meta.json.fragmentPresets.balanced);
 
     const gen = await reqJson('POST', '/api/v3/cloud-panel/generate', {
       workerName: 'http-edge-test',
@@ -206,7 +276,7 @@ test('HTTP v4.0 endpoints: cloud-panel meta/generate and firefox isolated-port s
     });
     assert.equal(gen.status, 200);
     assert.equal(gen.json.importedNodes.length, 2);
-    assert.ok(gen.json.workerScript.includes('Sayeban Cloud Panel v4.0'));
+    assert.ok(gen.json.workerScript.includes('Sayeban Cloud Panel Pro v4.2'));
 
     const status = await reqJson('GET', '/api/v3/configless/status');
     assert.equal(status.status, 200);

@@ -43,7 +43,9 @@ data class CoreBinaryStatus(
     val running: Boolean,
     val portOpen: Boolean,
     val version: String,
-    val sha256: String = ""
+    val sha256: String = "",
+    val fromNativeLib: Boolean = false,
+    val execRestrictedByAndroid: Boolean = false
 )
 
 object ExtraCoresManager {
@@ -151,6 +153,93 @@ object ExtraCoresManager {
         return File(binDir(context), spec?.binName ?: id)
     }
 
+    fun nativeLibFile(context: Context, binName: String): File? {
+        val dir = context.applicationInfo?.nativeLibraryDir ?: return null
+        val candidates = listOf(
+            File(dir, "lib${binName}.so"),
+            File(dir, "lib${binName.replace('-', '_')}.so")
+        )
+        return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 1024L }
+    }
+
+    fun resolveExecutable(context: Context, id: String): Pair<File, Boolean> {
+        val spec = CATALOG.firstOrNull { it.id == id }
+        val binName = spec?.binName ?: id
+        val native = nativeLibFile(context, binName)
+        if (native != null) return native to true
+        return File(binDir(context), binName) to false
+    }
+
+    fun isAndroidWxRestricted(context: Context, fromNativeLib: Boolean): Boolean {
+        if (fromNativeLib) return false
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            context.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.Q
+    }
+
+    fun saveManualImportMeta(context: Context, id: String, file: File) {
+        val sha = runCatching { sha256File(file) }.getOrDefault("")
+        saveVersion(context, id, "imported (${deviceAbi()})")
+        if (sha.isNotBlank()) saveHash(context, id, sha)
+    }
+
+    fun deleteCore(context: Context, id: String): Boolean {
+        stop(id)
+        val f = binaryFile(context, id)
+        val deleted = if (f.exists()) f.delete() else false
+        runCatching {
+            val v = loadVersions(context)
+            v.remove(id)
+            versionsFile(context).writeText(v.toString())
+        }
+        runCatching {
+            val h = loadHashes(context)
+            h.remove(id)
+            hashesFile(context).writeText(h.toString())
+        }
+        SayebanVpnService.appendLog("INFO: Deleted core binary $id (deleted=$deleted)")
+        return deleted
+    }
+
+    fun buildTermuxCommand(id: String, port: Int): String = when (id) {
+        "xray" -> "pkg install xray && xray run -c ~/sayeban-xray.json"
+        "mihomo" -> "pkg install mihomo && mihomo -f ~/sayeban-mihomo.yaml"
+        "hysteria" -> "hysteria client -c ~/sayeban-hy2.yaml"
+        "gost" -> "gost -L socks5://127.0.0.1:$port"
+        "psiphon" -> "psiphon-tunnel-core -config ~/psiphon.config"
+        "i2pd" -> "pkg install i2pd && i2pd --httpproxy.enabled=true --socksproxy.enabled=true"
+        else -> "$id # port $port"
+    }
+
+    fun buildFullTermuxSetupScript(id: String, port: Int): String = when (id) {
+        "xray" -> """
+            pkg update -y && pkg install -y curl unzip
+            # Install Xray-core inside Termux and start on 127.0.0.1:$port
+            pkg install -y xray || true
+            echo "Put your exported config in ~/sayeban-xray.json and run:"
+            echo "xray run -c ~/sayeban-xray.json"
+        """.trimIndent()
+        "mihomo" -> """
+            pkg update -y && pkg install -y curl
+            pkg install -y mihomo || true
+            echo "Put your exported config in ~/sayeban-mihomo.yaml and run:"
+            echo "mihomo -f ~/sayeban-mihomo.yaml"
+        """.trimIndent()
+        "gost" -> """
+            pkg update -y && pkg install -y golang
+            go install github.com/go-gost/gost/cmd/gost@latest
+            ~/go/bin/gost -L socks5://127.0.0.1:$port
+        """.trimIndent()
+        "i2pd" -> """
+            pkg update -y && pkg install -y i2pd
+            i2pd --httpproxy.enabled=true --httpproxy.port=4444 --socksproxy.enabled=true --socksproxy.port=4447
+        """.trimIndent()
+        "tor" -> """
+            pkg update -y && pkg install -y tor
+            tor --SocksPort $port
+        """.trimIndent()
+        else -> buildTermuxCommand(id, port)
+    }
+
     fun isRunning(id: String): Boolean {
         val p = procs[id] ?: return false
         return runCatching { p.exitValue(); false }.getOrDefault(true)
@@ -167,7 +256,7 @@ object ExtraCoresManager {
         val meta = loadVersions(context)
         val hashes = loadHashes(context)
         CATALOG.map { spec ->
-            val f = File(binDir(context), spec.binName)
+            val (f, fromNative) = resolveExecutable(context, spec.id)
             val installed = f.exists() && f.isFile && f.length() > 1024L
             val open = LatencyTester.tcpPing("127.0.0.1", spec.defaultPort, 300) != null
             CoreBinaryStatus(
@@ -176,8 +265,10 @@ object ExtraCoresManager {
                 sizeBytes = if (installed) f.length() else 0L,
                 running = isRunning(spec.id),
                 portOpen = open,
-                version = meta.optString(spec.id),
-                sha256 = hashes.optString(spec.id)
+                version = meta.optString(spec.id).ifBlank { if (fromNative) "bundled" else "" },
+                sha256 = hashes.optString(spec.id),
+                fromNativeLib = fromNative,
+                execRestrictedByAndroid = installed && isAndroidWxRestricted(context, fromNative)
             )
         }
     }
@@ -328,11 +419,14 @@ object ExtraCoresManager {
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val spec = CATALOG.firstOrNull { it.id == id } ?: error("هسته نامعتبر: $id")
-            val bin = binaryFile(context, id)
+            val (bin, fromNative) = resolveExecutable(context, id)
             require(bin.exists() && bin.length() > 1024L) {
                 "باینری ${spec.titleEn} نصب نیست. ابتدا آن را دانلود یا ایمپورت کنید."
             }
-            bin.setExecutable(true, true)
+            if (!fromNative) {
+                runCatching { bin.setReadable(true, false) }
+                runCatching { bin.setExecutable(true, false) }
+            }
             val work = coreWorkDir(context, id)
             val port = spec.defaultPort
 
@@ -356,7 +450,7 @@ object ExtraCoresManager {
                 else -> error("برای این سرویس از دکمه اختصاصی خودش استفاده کنید")
             }
 
-            launchProc(id, bin, args, work)
+            launchProc(id, bin, args, work, fromNative)
             port
         }
     }
@@ -367,11 +461,14 @@ object ExtraCoresManager {
         socksPort: Int = 10824
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val bin = binaryFile(context, "psiphon")
+            val (bin, fromNative) = resolveExecutable(context, "psiphon")
             require(bin.exists() && bin.length() > 1024L) {
                 "باینری Psiphon نصب نیست. می‌توانید دانلود کنید یا از اپ رسمی سایفون استفاده کنید."
             }
-            bin.setExecutable(true, true)
+            if (!fromNative) {
+                runCatching { bin.setReadable(true, false) }
+                runCatching { bin.setExecutable(true, false) }
+            }
             val work = coreWorkDir(context, "psiphon")
             val cfg = File(work, "psiphon.config")
             val json = JSONObject().apply {
@@ -384,7 +481,7 @@ object ExtraCoresManager {
                 put("ClientVersion", "1")
             }
             cfg.writeText(json.toString(2))
-            launchProc("psiphon", bin, listOf("-config", cfg.absolutePath), work)
+            launchProc("psiphon", bin, listOf("-config", cfg.absolutePath), work, fromNative)
             socksPort
         }
     }
@@ -392,11 +489,14 @@ object ExtraCoresManager {
     suspend fun startI2pd(context: Context, httpPort: Int = 4444, socksPort: Int = 4447): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val bin = binaryFile(context, "i2pd")
+                val (bin, fromNative) = resolveExecutable(context, "i2pd")
                 require(bin.exists() && bin.length() > 1024L) {
                     "باینری i2pd نصب نیست. می‌توانید دانلود یا ایمپورت کنید."
                 }
-                bin.setExecutable(true, true)
+                if (!fromNative) {
+                    runCatching { bin.setReadable(true, false) }
+                    runCatching { bin.setExecutable(true, false) }
+                }
                 val work = coreWorkDir(context, "i2pd")
                 val args = listOf(
                     "--datadir=${work.absolutePath}",
@@ -407,17 +507,28 @@ object ExtraCoresManager {
                     "--socksproxy.address=127.0.0.1",
                     "--socksproxy.port=$socksPort"
                 )
-                launchProc("i2pd", bin, args, work)
+                launchProc("i2pd", bin, args, work, fromNative)
                 socksPort
             }
         }
 
-    private fun launchProc(id: String, bin: File, args: List<String>, workDir: File) {
+    private fun launchProc(id: String, bin: File, args: List<String>, workDir: File, fromNative: Boolean) {
         stop(id)
         val pb = ProcessBuilder(listOf(bin.absolutePath) + args)
             .directory(workDir)
             .redirectErrorStream(true)
-        val proc = pb.start()
+        val proc = try {
+            pb.start()
+        } catch (t: Throwable) {
+            val msg = t.message.orEmpty()
+            val isPermission = msg.contains("error=13", true) || msg.contains("Permission denied", true) || msg.contains("EACCES", true)
+            if (isPermission && !fromNative && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                throw IllegalStateException(
+                    "محدودیت امنیتی اندروید ۱۰+ (W^X / SELinux) اجازه اجرای باینری دانلودشده از حافظه برنامه را نمی‌دهد. برای اتصال مستقیم از هسته داخلی sing-box (libbox) استفاده کنید یا با دکمه «خروجی کانفیگ / Termux» هسته $id را در Termux اجرا و به پورت محلی آن متصل شوید."
+                )
+            }
+            throw t
+        }
         procs[id] = proc
         SayebanVpnService.appendLog("INFO: Started $id ${args.joinToString(" ")}")
         Thread {
@@ -449,7 +560,7 @@ object ExtraCoresManager {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 9_000
             readTimeout = 12_000
-            setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+            setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
             setRequestProperty("Accept", "application/vnd.github+json")
         }
         try {
@@ -468,7 +579,7 @@ object ExtraCoresManager {
             connectTimeout = 12_000
             readTimeout = 60_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+            setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
         }
         try {
             if (conn.responseCode !in 200..299) return@runCatching null

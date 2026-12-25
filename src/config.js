@@ -265,8 +265,13 @@ function validateOutboundForSingBox(node) {
   if ((type === 'vless' || type === 'vmess' || type === 'tuic') && !UUID_RE.test(String(ob.uuid || '').trim())) {
     return { ok: false, reason: 'invalid or missing UUID' };
   }
-  if (type === 'trojan' && !String(ob.password || '').trim()) {
+  if ((type === 'trojan' || type === 'anytls') && !String(ob.password || '').trim()) {
     return { ok: false, reason: 'missing password' };
+  }
+  if (type === 'shadowtls') {
+    const ver = Number(ob.version || 3);
+    if (![1, 2, 3].includes(ver)) return { ok: false, reason: 'invalid shadowtls version' };
+    if (ver >= 2 && !String(ob.password || '').trim()) return { ok: false, reason: 'missing shadowtls password' };
   }
   if (type === 'shadowsocks') {
     const method = String(ob.method || '').trim().toLowerCase();
@@ -536,6 +541,14 @@ function buildConfig(state, opts) {
         ob.tls.record_fragment = true;
       }
     }
+    if (ob.type === 'anytls' && (settings.fragmentEnabled || settings.recordFragment) && !Array.isArray(ob.padding_scheme)) {
+      ob.padding_scheme = [
+        'stop=8',
+        '0=30-30',
+        '1=100-400',
+        '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000',
+      ];
+    }
 
     // Multiplexing (only valid on non-Vision TCP outbounds)
     const useMux = (node.mux && node.mux.enabled) || Boolean(settings.muxEnabled);
@@ -618,6 +631,10 @@ function buildConfig(state, opts) {
   const routeRules = [{ action: 'sniff' }];
   if (mode === 'tun') {
     routeRules.push({ protocol: 'dns', action: 'hijack-dns' });
+  }
+  if (settings.blockQuic) {
+    // Reject UDP/443 so browsers fall back to TCP+TLS where fragment/padding anti-DPI works cleanly.
+    routeRules.push({ network: 'udp', port: 443, action: 'reject' });
   }
   const blockedLan = Array.isArray(settings.blockedLanIps) ? settings.blockedLanIps : [];
   const blockedLanCidrs = blockedLan

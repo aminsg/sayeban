@@ -48,7 +48,16 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
@@ -56,17 +65,25 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.ui.platform.LocalContext
+import ir.sayeban.vpn.data.SpeedTestResult
+import ir.sayeban.vpn.data.TcpProbeResult
+import ir.sayeban.vpn.model.SAYEBAN_SCENARIO_PRESETS
+import ir.sayeban.vpn.tools.CryptoSync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -121,13 +138,22 @@ import ir.sayeban.vpn.model.SplitDnsConfig
 import ir.sayeban.vpn.model.SplitTunnelMode
 import ir.sayeban.vpn.model.SubscriptionItem
 import ir.sayeban.vpn.model.TunnelPhase
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Wifi
 import ir.sayeban.vpn.model.TunnelState
 import ir.sayeban.vpn.ui.theme.ACCENT_SWATCHES
+import ir.sayeban.vpn.ui.theme.AirAmber
+import ir.sayeban.vpn.ui.theme.AirCyan
+import ir.sayeban.vpn.ui.theme.AirEmerald
+import ir.sayeban.vpn.ui.theme.AirSlatePill
 import ir.sayeban.vpn.ui.theme.AmberWarn
 import ir.sayeban.vpn.ui.theme.CyanAccent
 import ir.sayeban.vpn.ui.theme.GreenOk
 import ir.sayeban.vpn.ui.theme.LocalSayebanStyle
 import ir.sayeban.vpn.ui.theme.RedErr
+import ir.sayeban.vpn.ui.theme.SAYEBAN_AIR_PRESETS
 import ir.sayeban.vpn.ui.theme.SAYEBAN_THEME_PRESETS
 import ir.sayeban.vpn.ui.theme.TealAccent
 import ir.sayeban.vpn.ui.theme.parseHexColor
@@ -146,14 +172,23 @@ fun HomeScreen(
     fastestPingMs: Int?,
     routingMode: RoutingMode,
     busyTesting: Boolean,
+    speedTestBusy: Boolean = false,
+    speedTestResult: SpeedTestResult? = null,
+    tcpProbeResult: TcpProbeResult? = null,
+    benchmarkBusy: Boolean = false,
+    benchmarkResults: List<NodeBenchmarkResult> = emptyList(),
     fa: Boolean,
     onToggleConnect: () -> Unit,
     onPingSelected: () -> Unit,
+    onHttpPing: () -> Unit = {},
+    onRunSpeedTest: () -> Unit = {},
+    onRunTopBenchmark: () -> Unit = {},
     onSelectFastest: () -> Unit,
     onImportClipboard: () -> Unit,
     onGoNodes: () -> Unit,
     onGoSubs: () -> Unit,
     onGoLogs: () -> Unit,
+    onApplyScenarioPreset: (String) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -238,170 +273,207 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // Top status strip: connection badge + libbox version
+        // Top IP & Engine Strip (inspired by modern airy VPN reference)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Column {
+                Text(
+                    text = if (fa) "آدرس IP شما" else "Your IP address",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = tunnel.exitIp.ifBlank { speedTestResult?.exitIp.orEmpty() }.ifBlank {
+                        if (tunnel.phase == TunnelPhase.CONNECTED) (if (fa) "در حال بررسی..." else "Resolving...") else "—"
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = ringColor.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, ringColor.copy(alpha = 0.45f))
+                shape = RoundedCornerShape(999.dp),
+                color = AirCyan.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AirCyan.copy(alpha = 0.4f)),
+                modifier = Modifier.clickable(onClick = onGoLogs)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(ringColor)
                     )
                     Text(
-                        text = when (tunnel.phase) {
-                            TunnelPhase.CONNECTED -> if (fa) "متصل" else "Connected"
-                            TunnelPhase.CONNECTING -> if (fa) "در حال اتصال" else "Connecting"
-                            TunnelPhase.ERROR -> if (fa) "خطای اتصال" else "Error"
-                            TunnelPhase.DISCONNECTED -> if (fa) "آماده اتصال" else "Ready"
-                        },
-                        color = ringColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                modifier = Modifier.clickable(onClick = onGoLogs)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Terminal,
-                        contentDescription = null,
-                        tint = if (tunnel.engineAvailable) CyanAccent else AmberWarn,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
                         text = if (tunnel.engineAvailable) tunnel.engineVersion.ifBlank { "libbox" } else "No Core",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (style.isLight) Color(0xFF0E7490) else AirCyan,
                         fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // Glowing multi-ring animated power button
-        Box(
-            modifier = Modifier.size(220.dp),
-            contentAlignment = Alignment.Center
+        // Top Download / Upload Mbps Header (matching reference speed screen)
+        val liveDlMbps = if (speedTestBusy || (speedTestResult?.downloadMbps ?: 0.0) > 0.05) {
+            speedTestResult?.downloadMbps ?: 0.0
+        } else {
+            (tunnel.rxSpeedBps * 8.0) / 1_000_000.0
+        }
+        val liveUlMbps = if (speedTestBusy || (speedTestResult?.uploadMbps ?: 0.0) > 0.05) {
+            speedTestResult?.uploadMbps ?: 0.0
+        } else {
+            (tunnel.txSpeedBps * 8.0) / 1_000_000.0
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(204.dp)
-                    .graphicsLayer {
-                        scaleX = pulseScale
-                        scaleY = pulseScale
-                        alpha = pulseAlpha
-                    }
-                    .clip(CircleShape)
-                    .background(ringColor)
-            )
-            Box(
-                modifier = Modifier
-                    .size(182.dp)
-                    .clip(CircleShape)
-                    .border(1.5.dp, ringColor.copy(alpha = 0.35f), CircleShape)
-            )
-            Box(
-                modifier = Modifier
-                    .size(164.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                ringColor.copy(alpha = 0.28f),
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    )
-                    .border(3.dp, ringColor.copy(alpha = 0.8f), CircleShape)
-                    .clickable(onClick = onToggleConnect),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (tunnel.phase == TunnelPhase.CONNECTING) {
-                        CircularProgressIndicator(
-                            color = ringColor,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(44.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = ringColor,
-                            modifier = Modifier.size(52.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularIconBadge(icon = Icons.Rounded.ArrowDownward, tint = AirEmerald, size = 34.dp, iconSize = 17.dp)
+                Column {
+                    Text(if (fa) "دانلود" else "Download", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        text = when (tunnel.phase) {
-                            TunnelPhase.CONNECTED -> if (fa) "قطع اتصال" else "Disconnect"
-                            TunnelPhase.CONNECTING -> if (fa) "صبر کنید" else "Connecting"
-                            else -> if (fa) "اتصال" else "Connect"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        text = "${String.format(Locale.US, "%.2f", liveDlMbps)} Mbps",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (tunnel.phase == TunnelPhase.CONNECTED && tunnel.connectedSinceMs > 0L) {
-                        Text(
-                            text = formatDuration((nowMs - tunnel.connectedSinceMs).coerceAtLeast(0L) / 1000L),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = GreenOk
-                        )
-                    }
+                }
+            }
+            Box(modifier = Modifier.width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularIconBadge(icon = Icons.Rounded.ArrowUpward, tint = AirCyan, size = 34.dp, iconSize = 17.dp)
+                Column {
+                    Text(if (fa) "آپلود" else "Upload", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "${String.format(Locale.US, "%.2f", liveUlMbps)} Mbps",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
 
-        // Live real delay & exit IP readout when connected
-        if (tunnel.phase == TunnelPhase.CONNECTED && (tunnel.realDelayMs != null || tunnel.exitIp.isNotBlank())) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (tunnel.realDelayMs != null) {
-                    InfoTag(
-                        label = "${tunnel.realDelayMs} ms",
-                        color = pingBadgeColor(tunnel.realDelayMs),
-                        icon = Icons.Rounded.Speed
-                    )
-                }
-                if (tunnel.exitIp.isNotBlank()) {
-                    InfoTag(
-                        label = tunnel.exitIp,
-                        color = CyanAccent,
-                        icon = Icons.Rounded.Public
-                    )
+        Spacer(Modifier.height(4.dp))
+
+        // Animated Canvas Semicircular Speedometer Gauge (Tap to Connect/Disconnect)
+        val gaugeSubtitle = when {
+            speedTestBusy && speedTestResult?.phase == "download" -> "${String.format(Locale.US, "%.1f", liveDlMbps)} Mbps ↓"
+            speedTestBusy && speedTestResult?.phase == "upload" -> "${String.format(Locale.US, "%.1f", liveUlMbps)} Mbps ↑"
+            speedTestBusy -> if (fa) "در حال سنجش..." else "Testing..."
+            tunnel.phase == TunnelPhase.CONNECTED && tunnel.connectedSinceMs > 0L ->
+                formatDuration((nowMs - tunnel.connectedSinceMs).coerceAtLeast(0L) / 1000L)
+            tunnel.phase == TunnelPhase.CONNECTING -> if (fa) "در حال اتصال..." else "Connecting..."
+            (speedTestResult?.downloadMbps ?: 0.0) > 0.05 -> "${String.format(Locale.US, "%.1f", speedTestResult!!.downloadMbps)} Mbps"
+            else -> if (fa) "برای اتصال لمس کنید" else "Tap to Connect"
+        }
+
+        SayebanSpeedometerGauge(
+            phase = tunnel.phase,
+            displayMbps = maxOf(liveDlMbps, liveUlMbps),
+            centerTitle = if (fa) "سایه‌بان" else "Sayeban",
+            centerSubtitle = gaugeSubtitle,
+            onClick = onToggleConnect
+        )
+
+        // Centered Status Check Row
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val statusColor = when {
+                tunnel.phase == TunnelPhase.CONNECTED -> AirEmerald
+                tunnel.phase == TunnelPhase.ERROR -> RedErr
+                speedTestResult?.ok == true -> AirEmerald
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            if (tunnel.phase == TunnelPhase.CONNECTED || speedTestResult?.ok == true) {
+                Box(
+                    modifier = Modifier.size(18.dp).clip(CircleShape).background(AirEmerald),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
                 }
             }
+            Text(
+                text = when {
+                    tunnel.phase == TunnelPhase.CONNECTED -> if (fa) "تونل امن متصل است · مصرف نشست ${formatBytes(tunnel.totalSessionRx + tunnel.totalSessionTx)}" else "Connected · Session ${formatBytes(tunnel.totalSessionRx + tunnel.totalSessionTx)}"
+                    tunnel.phase == TunnelPhase.CONNECTING -> if (fa) "در حال برقراری تونل امن..." else "Establishing encrypted tunnel..."
+                    tunnel.phase == TunnelPhase.ERROR -> if (fa) "خطا در برقراری اتصال" else "Connection error"
+                    speedTestResult?.ok == true -> if (fa) "تست سرعت کامل شد" else "Test Completed"
+                    else -> if (fa) "آماده اتصال به امن‌ترین سرور" else "Ready to connect securely"
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = statusColor
+            )
         }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Bold Warm Amber Primary Pill CTA Button (matching reference screen)
+        Button(
+            onClick = onToggleConnect,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            shape = RoundedCornerShape(999.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = when (tunnel.phase) {
+                    TunnelPhase.CONNECTED -> AirEmerald
+                    TunnelPhase.ERROR -> RedErr
+                    else -> AirAmber
+                },
+                contentColor = Color.White
+            ),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+        ) {
+            if (tunnel.phase == TunnelPhase.CONNECTING) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            } else {
+                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = when (tunnel.phase) {
+                    TunnelPhase.CONNECTED -> if (fa) "قطع اتصال" else "Disconnect"
+                    TunnelPhase.CONNECTING -> if (fa) "لطفاً صبر کنید..." else "Connecting..."
+                    else -> if (fa) "اتصال امن" else "Connect Now"
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Bottom Rounded Telemetry Tray: Packet Loss | Latency | Jitter (matching reference!)
+        MetricTelemetryTray(
+            packetLossPct = tcpProbeResult?.lossPct ?: speedTestResult?.lossPct,
+            latencyMs = tunnel.realDelayMs ?: speedTestResult?.httpPingMs ?: tcpProbeResult?.avgMs ?: selectedNode?.pingMs,
+            jitterMs = speedTestResult?.jitterMs ?: tcpProbeResult?.jitterMs,
+            fa = fa
+        )
 
         // Copyable real error card when Connect fails
         if (tunnel.phase == TunnelPhase.ERROR && tunnel.message.isNotBlank()) {
@@ -516,6 +588,10 @@ fun HomeScreen(
                         )
                     }
                     if (selectedNode != null) {
+                        if (selectedNode.pingHistory.size >= 2) {
+                            PingSparkline(selectedNode.pingHistory)
+                            Spacer(Modifier.width(6.dp))
+                        }
                         PingBadge(selectedNode.pingMs)
                     }
                 }
@@ -553,7 +629,34 @@ fun HomeScreen(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+
+        // One-Tap DNS & Routing Scenario Presets
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            SAYEBAN_SCENARIO_PRESETS.forEach { preset ->
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)),
+                    modifier = Modifier.clickable { onApplyScenarioPreset(preset.id) }
+                ) {
+                    Text(
+                        text = if (fa) preset.labelFa else preset.labelEn,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         // Quick Stats 2x2 Grid
         Row(
@@ -598,24 +701,226 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Quick Actions 2x2 Grid
+        // Quality & Speed Test Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             QuickActionButton(
                 modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.ContentPaste,
-                label = if (fa) "وارد کردن" else "Paste URI",
-                onClick = onImportClipboard
+                icon = Icons.Rounded.NetworkCheck,
+                label = if (fa) "تست TCP" else "TCP Probe",
+                enabled = selectedNode != null && !busyTesting,
+                onClick = onPingSelected
             )
             QuickActionButton(
                 modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.NetworkCheck,
-                label = if (fa) "تست پینگ" else "Ping Node",
-                enabled = selectedNode != null,
-                onClick = onPingSelected
+                icon = Icons.Rounded.Timer,
+                label = if (fa) "پینگ واقعی" else "HTTP Ping",
+                enabled = !busyTesting,
+                onClick = onHttpPing
             )
+            QuickActionButton(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Speed,
+                label = if (speedTestBusy) {
+                    if (fa) "در حال تست..." else "Testing..."
+                } else {
+                    if (fa) "تست سرعت" else "Speed Test"
+                },
+                enabled = !speedTestBusy,
+                onClick = onRunSpeedTest
+            )
+        }
+
+        if (speedTestBusy || speedTestResult != null || tcpProbeResult != null) {
+            Spacer(Modifier.height(10.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(style.cornerRadius),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha))
+            ) {
+                Column(
+                    modifier = Modifier.padding(style.cardPadding),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (fa) "سنجش کیفیت، پینگ و سرعت" else "Ping, TCP & Speed Quality",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        val routeBadge = speedTestResult?.routeLabel
+                            ?: if (tunnel.phase == TunnelPhase.CONNECTED) {
+                                if (fa) "از تونل" else "Via Tunnel"
+                            } else {
+                                if (fa) "مستقیم" else "Direct"
+                            }
+                        MiniBadge(routeBadge, if (speedTestResult?.viaProxy == true) GreenOk else CyanAccent)
+                    }
+                    if (speedTestBusy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = CyanAccent
+                        )
+                        val phaseText = when (speedTestResult?.phase) {
+                            "tcp" -> if (fa) "در حال بررسی چندنمونه‌ای TCP..." else "Running multi-sample TCP probe..."
+                            "ping" -> if (fa) "در حال اندازه‌گیری پینگ واقعی HTTP..." else "Measuring real HTTP latency..."
+                            "download" -> if (fa) "در حال تست سرعت دانلود..." else "Measuring download speed..."
+                            "upload" -> if (fa) "در حال تست سرعت آپلود..." else "Measuring upload speed..."
+                            else -> if (fa) "در حال اجرای تست..." else "Running test..."
+                        }
+                        Text(phaseText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    tcpProbeResult?.let { tcp ->
+                        val tcpSummary = if (tcp.ok) {
+                            "TCP ${tcp.host}:${tcp.port}  ·  avg ${tcp.avgMs ?: "—"}ms  ·  jitter ${tcp.jitterMs ?: 0}ms  ·  loss ${tcp.lossPct}%"
+                        } else {
+                            if (fa) "TCP ناموفق (${tcp.host}:${tcp.port} · loss ${tcp.lossPct}%)"
+                            else "TCP failed (${tcp.host}:${tcp.port} · loss ${tcp.lossPct}%)"
+                        }
+                        Text(
+                            text = tcpSummary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (tcp.ok) pingBadgeColor(tcp.avgMs) else RedErr
+                        )
+                    }
+                    speedTestResult?.let { st ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (fa) "دانلود" else "Download", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (st.downloadMbps > 0.0) String.format(Locale.US, "%.2f Mbps", st.downloadMbps) else "—",
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    color = if (st.downloadMbps > 0.0) GreenOk else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (fa) "آپلود" else "Upload", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (st.uploadMbps > 0.0) String.format(Locale.US, "%.2f Mbps", st.uploadMbps) else "—",
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    color = if (st.uploadMbps > 0.0) CyanAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (fa) "پینگ HTTP" else "HTTP Ping", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = st.httpPingMs?.let { "${it}ms" } ?: "—",
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    color = pingBadgeColor(st.httpPingMs)
+                                )
+                            }
+                        }
+                        if (st.jitterMs != null || st.exitIp.isNotBlank() || st.error.isNotBlank()) {
+                            val meta = buildString {
+                                if (st.jitterMs != null) append("Jitter: ${st.jitterMs}ms  ·  Loss: ${st.lossPct}%")
+                                if (st.exitIp.isNotBlank()) {
+                                    if (isNotEmpty()) append("  ·  ")
+                                    append("IP: ${st.exitIp}")
+                                }
+                            }
+                            if (meta.isNotBlank()) {
+                                Text(meta, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (st.error.isNotBlank() && !speedTestBusy) {
+                                Text(st.error, fontSize = 11.sp, color = RedErr)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Quick Navigation & Import Grid
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickActionButton(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Bolt,
+                label = if (benchmarkBusy) {
+                    if (fa) "بنچمارک..." else "Bench..."
+                } else {
+                    if (fa) "بنچمارک ۵ برتر" else "Top-5 Bench"
+                },
+                enabled = nodeCount > 0 && !benchmarkBusy && !busyTesting,
+                onClick = onRunTopBenchmark
+            )
+            QuickActionButton(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.ContentPaste,
+                label = if (fa) "وارد کردن URI" else "Paste URI",
+                onClick = onImportClipboard
+            )
+        }
+        if (benchmarkResults.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(style.cornerRadius),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha))
+            ) {
+                Column(modifier = Modifier.padding(style.cardPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (fa) "رتبه‌بندی بنچمارک ۵ سرور برتر" else "Top-5 Server Benchmark",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    benchmarkResults.forEachIndexed { idx, r ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "#${idx + 1}",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (idx == 0) AirAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = r.name,
+                                modifier = Modifier.weight(1f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            SignalBarsIndicator(r.tcpMs)
+                            Text(
+                                text = "${r.score}/100 · ${r.tcpMs ?: "—"}ms",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = if (idx == 0) AirEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(
@@ -624,10 +929,9 @@ fun HomeScreen(
         ) {
             QuickActionButton(
                 modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Bolt,
-                label = if (fa) "انتخاب سریع‌ترین" else "Smart Best",
-                enabled = nodeCount > 0 && !busyTesting,
-                onClick = onSelectFastest
+                icon = Icons.Rounded.Shield,
+                label = if (fa) "لیست سرورها" else "Servers",
+                onClick = onGoNodes
             )
             QuickActionButton(
                 modifier = Modifier.weight(1f),
@@ -778,27 +1082,34 @@ private fun PingBadge(pingMs: Int?) {
 fun NodesScreen(
     nodes: List<NodeItem>,
     selectedNodeId: String?,
+    favoriteNodeIds: Set<String> = emptySet(),
     busyTesting: Boolean,
+    benchmarkBusy: Boolean = false,
     fa: Boolean,
     onSelect: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
     onSelectAndConnect: (String) -> Unit,
     onRename: (id: String, name: String) -> Unit,
     onUpsertNode: (NodeItem) -> Unit,
     onDelete: (String) -> Unit,
     onRemoveDead: () -> Unit,
     onSelectFastest: () -> Unit,
+    onRunTopBenchmark: () -> Unit = {},
     onPingAll: () -> Unit,
     onImportText: (String) -> Unit,
     onExportNodeJson: (NodeItem) -> String,
     onShowQr: (title: String, payload: String) -> Unit = { _, _ -> },
     onScanQr: () -> Unit = {},
     onTrimTop: (Int) -> Unit = {},
+    onSaveOvpnFile: (filename: String, content: String) -> Unit = { _, _ -> },
+    onShareText: (title: String, payload: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val style = LocalSayebanStyle.current
     var query by remember { mutableStateOf("") }
     var protoFilter by remember { mutableStateOf<ProtocolType?>(null) }
+    var favoritesOnly by remember { mutableStateOf(false) }
     var sortByPing by remember { mutableStateOf(true) }
     var showAddDialog by remember { mutableStateOf(false) }
     var detailNode by remember { mutableStateOf<NodeItem?>(null) }
@@ -806,21 +1117,26 @@ fun NodesScreen(
 
     val deadCount = remember(nodes) { nodes.count { it.pingMs != null && it.pingMs <= 0 } }
 
-    val filtered = remember(nodes, query, protoFilter, sortByPing) {
+    val filtered = remember(nodes, query, protoFilter, favoritesOnly, favoriteNodeIds, sortByPing) {
         val base = nodes.filter { n ->
+            val matchFav = !favoritesOnly || n.id in favoriteNodeIds
             val matchProto = protoFilter == null || n.protocol == protoFilter
             val q = query.trim().lowercase()
             val matchQ = q.isEmpty() || n.name.lowercase().contains(q) || n.server.lowercase().contains(q)
-            matchProto && matchQ
+            matchFav && matchProto && matchQ
         }
         if (sortByPing) {
             base.sortedWith(
-                compareBy<NodeItem> { it.pingMs == null || it.pingMs <= 0 }
+                compareBy<NodeItem> { it.id !in favoriteNodeIds }
+                    .thenBy { it.pingMs == null || it.pingMs <= 0 }
                     .thenBy { it.pingMs ?: Int.MAX_VALUE }
                     .thenBy { it.name.lowercase() }
             )
         } else {
-            base.sortedBy { it.name.lowercase() }
+            base.sortedWith(
+                compareBy<NodeItem> { it.id !in favoriteNodeIds }
+                    .thenBy { it.name.lowercase() }
+            )
         }
     }
 
@@ -894,6 +1210,20 @@ fun NodesScreen(
                 Spacer(Modifier.width(5.dp))
                 Text(if (fa) "بهترین" else "Fastest", fontSize = 12.sp)
             }
+            OutlinedButton(
+                onClick = onRunTopBenchmark,
+                enabled = !busyTesting && !benchmarkBusy && nodes.isNotEmpty(),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                if (benchmarkBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(if (fa) "۵ برتر" else "Top-5", fontSize = 12.sp)
+            }
             FilterChip(
                 selected = sortByPing,
                 onClick = { sortByPing = !sortByPing },
@@ -911,7 +1241,7 @@ fun NodesScreen(
             if (nodes.size > 15) {
                 OutlinedButton(
                     onClick = { onTrimTop(10) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(if (fa) "نگهداری ۱۰ برتر" else "Keep Top 10", fontSize = 12.sp)
@@ -920,7 +1250,7 @@ fun NodesScreen(
             if (deadCount > 0) {
                 OutlinedButton(
                     onClick = onRemoveDead,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RedErr),
                     border = BorderStroke(1.dp, RedErr.copy(alpha = 0.5f)),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -932,27 +1262,74 @@ fun NodesScreen(
             }
         }
 
-        // Protocol Filter chips
+        // Reference-inspired Pill Filter Bar (All | Favorites | Protocols)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(
-                selected = protoFilter == null,
-                onClick = { protoFilter = null },
-                label = { Text(if (fa) "همه (${nodes.size})" else "All (${nodes.size})", fontSize = 12.sp) }
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (!favoritesOnly && protoFilter == null) AirSlatePill else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)),
+                modifier = Modifier.clickable {
+                    favoritesOnly = false
+                    protoFilter = null
+                }
+            ) {
+                Text(
+                    text = if (fa) "همه (${nodes.size})" else "All (${nodes.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (!favoritesOnly && protoFilter == null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (favoritesOnly) AirAmber else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (favoritesOnly) AirAmber else MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)),
+                modifier = Modifier.clickable { favoritesOnly = !favoritesOnly }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (favoritesOnly) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = null,
+                        tint = if (favoritesOnly) Color.White else AirAmber,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (fa) "منتخب (${favoriteNodeIds.size})" else "Favorite (${favoriteNodeIds.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (favoritesOnly) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             ProtocolType.entries.forEach { proto ->
                 val count = nodes.count { it.protocol == proto }
                 if (count > 0) {
-                    FilterChip(
-                        selected = protoFilter == proto,
-                        onClick = { protoFilter = if (protoFilter == proto) null else proto },
-                        label = { Text("${proto.label} ($count)", fontSize = 12.sp) }
-                    )
+                    val active = protoFilter == proto
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) AirSlatePill else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)),
+                        modifier = Modifier.clickable { protoFilter = if (active) null else proto }
+                    ) {
+                        Text(
+                            text = "${proto.label} ($count)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }
@@ -986,6 +1363,7 @@ fun NodesScreen(
             ) {
                 items(filtered, key = { it.id }) { node ->
                     val selected = node.id == selectedNodeId
+                    val isFav = node.id in favoriteNodeIds
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -993,36 +1371,44 @@ fun NodesScreen(
                         shape = RoundedCornerShape(style.cornerRadius),
                         colors = CardDefaults.cardColors(
                             containerColor = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                AirEmerald.copy(alpha = if (style.isLight) 0.08f else 0.12f)
                             } else {
                                 MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)
                             }
                         ),
-                        border = if (selected || style.borderWidth > 0.dp) {
-                            BorderStroke(
-                                if (selected) 1.5.dp else style.borderWidth,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)
-                            )
-                        } else null
+                        border = BorderStroke(
+                            if (selected) 1.5.dp else 1.dp,
+                            if (selected) AirEmerald else MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)
+                        )
                     ) {
                         Column(modifier = Modifier.padding(horizontal = style.cardPadding, vertical = 12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (selected) {
+                                IconButton(
+                                    onClick = { onToggleFavorite(node.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
                                     Icon(
-                                        Icons.Rounded.CheckCircle,
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = if (isFav) AirAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Spacer(Modifier.width(8.dp))
                                 }
+                                CircularIconBadge(
+                                    icon = if (node.protocol == ProtocolType.OPENVPN) Icons.Rounded.VpnKey else Icons.Rounded.Public,
+                                    tint = if (selected) AirEmerald else AirCyan,
+                                    size = 34.dp,
+                                    iconSize = 17.dp
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = node.name,
                                         fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1035,7 +1421,27 @@ fun NodesScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (node.pingHistory.size >= 2) {
+                                    PingSparkline(node.pingHistory)
+                                }
+                                SignalBarsIndicator(node.pingMs)
                                 PingBadge(node.pingMs)
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) AirEmerald else Color.Transparent)
+                                        .border(
+                                            width = 1.5.dp,
+                                            color = if (selected) AirEmerald else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(
@@ -1241,22 +1647,85 @@ fun NodesScreen(
                             }
                         }
                     }
+                    if (node.protocol == ProtocolType.OPENVPN && node.ovpnConfig.isNotBlank()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = AmberWarn.copy(alpha = 0.12f)),
+                            border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (fa) {
+                                        "این نود یک پروفایل کامل OpenVPN (.ovpn) است. هسته داخلی libbox فقط پروتکل‌های VLESS/VMess/Trojan/SS/Hysteria2/TUIC/WireGuard را اجرا می‌کند؛ برای اتصال، فایل .ovpn را ذخیره کرده یا در OpenVPN Connect باز کنید."
+                                    } else {
+                                        "This node is a complete OpenVPN (.ovpn) profile. Built-in libbox runs VLESS/VMess/Trojan/SS/Hysteria2/TUIC/WireGuard; save or share this .ovpn file into OpenVPN Connect to connect."
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val safeName = node.name.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').ifBlank { "sayeban" }
+                                            onSaveOvpnFile("$safeName.ovpn", node.ovpnConfig)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(".ovpn", fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(node.ovpnConfig))
+                                            onNotify(if (fa) "پروفایل .ovpn کپی شد" else ".ovpn copied")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(if (fa) "کپی" else "Copy", fontSize = 11.sp)
+                                    }
+                                    Button(
+                                        onClick = { onShareText("${node.name}.ovpn", node.ovpnConfig) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(if (fa) "اشتراک" else "Share", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                val json = onExportNodeJson(buildEditedNode())
-                                clipboard.setText(AnnotatedString(json))
-                                onNotify(if (fa) "کانفیگ JSON کپی شد" else "sing-box JSON copied")
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("JSON", fontSize = 12.sp)
+                        if (node.protocol != ProtocolType.OPENVPN) {
+                            OutlinedButton(
+                                onClick = {
+                                    val json = onExportNodeJson(buildEditedNode())
+                                    clipboard.setText(AnnotatedString(json))
+                                    onNotify(if (fa) "کانفیگ JSON کپی شد" else "sing-box JSON copied")
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("JSON", fontSize = 12.sp)
+                            }
                         }
                         if (node.rawUri.isNotBlank()) {
                             OutlinedButton(
@@ -1276,13 +1745,22 @@ fun NodesScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val edited = buildEditedNode()
-                    onUpsertNode(edited)
-                    onSelectAndConnect(edited.id)
-                    detailNode = null
-                }) {
-                    Text(if (fa) "ذخیره و اتصال" else "Save & Connect")
+                if (node.protocol == ProtocolType.OPENVPN && node.ovpnConfig.isNotBlank()) {
+                    Button(onClick = {
+                        onShareText("${node.name}.ovpn", node.ovpnConfig)
+                        detailNode = null
+                    }) {
+                        Text(if (fa) "باز کردن در OpenVPN" else "Share to OpenVPN")
+                    }
+                } else {
+                    Button(onClick = {
+                        val edited = buildEditedNode()
+                        onUpsertNode(edited)
+                        onSelectAndConnect(edited.id)
+                        detailNode = null
+                    }) {
+                        Text(if (fa) "ذخیره و اتصال" else "Save & Connect")
+                    }
                 }
             },
             dismissButton = {
@@ -1617,6 +2095,7 @@ fun LogsScreen(
     logs: List<String>,
     fa: Boolean,
     onClear: () -> Unit,
+    onBuildSafeDiagnostics: (() -> String)? = null,
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -1636,14 +2115,30 @@ fun LogsScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = if (fa) "گزارش زنده هسته (${logs.size})" else "Core Logs (${logs.size})",
+                text = if (fa) "گزارش زنده (${logs.size})" else "Core Logs (${logs.size})",
                 fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 modifier = Modifier.weight(1f)
             )
+            OutlinedButton(
+                onClick = {
+                    val report = onBuildSafeDiagnostics?.invoke()
+                        ?: CryptoSync.redactDiagnostics(logs.joinToString("\n"))
+                    if (report.isNotBlank()) {
+                        clipboard.setText(AnnotatedString(report))
+                        onNotify(if (fa) "گزارش ایمن (بدون کلید/توکن) کپی شد" else "Safe redacted diagnostics copied")
+                    }
+                },
+                enabled = logs.isNotEmpty() || onBuildSafeDiagnostics != null,
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(if (fa) "گزارش ایمن" else "Safe Diag", fontSize = 11.sp)
+            }
             OutlinedButton(
                 onClick = {
                     if (logs.isNotEmpty()) {
@@ -1652,11 +2147,11 @@ fun LogsScreen(
                     }
                 },
                 enabled = logs.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 10.dp)
+                contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (fa) "کپی" else "Copy", fontSize = 12.sp)
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(if (fa) "کپی" else "Copy", fontSize = 11.sp)
             }
             IconButton(onClick = onClear, enabled = logs.isNotEmpty()) {
                 Icon(Icons.Rounded.DeleteSweep, contentDescription = null)
@@ -1743,6 +2238,8 @@ fun SettingsScreen(
     onExportBackupJson: () -> String,
     onImportBackupJson: (String) -> Unit,
     onAutoFailover: (Boolean) -> Unit = {},
+    onAutoSwitchOperatorProfile: (Boolean) -> Unit = {},
+    currentNetworkLabel: String = "",
     onSubAutoRefreshHours: (Int) -> Unit = {},
     onDailyQuotaMb: (Int) -> Unit = {},
     onMonthlyQuotaMb: (Int) -> Unit = {},
@@ -1754,15 +2251,30 @@ fun SettingsScreen(
     onExportBackupFile: () -> Unit = {},
     onImportBackupFile: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
+    onGeoRulesEnabled: (Boolean) -> Unit = {},
+    onSelectIranBanksPreset: () -> Unit = {},
+    onExportEncryptedSync: ((String) -> Result<String>)? = null,
+    onImportEncryptedSync: ((String, String) -> Result<Unit>)? = null,
+    onExportEncryptedQrFrames: ((String) -> Result<Pair<String, List<String>>>)? = null,
+    onShowEncryptedQr: ((envelope: String, frames: List<String>) -> Unit)? = null,
+    onScanEncryptedQr: (() -> Unit)? = null,
+    onApplyScenarioPreset: (String) -> Unit = {},
+    onBlockQuic: (Boolean) -> Unit = {},
+    autoBackups: List<ir.sayeban.vpn.data.AutoBackupEntry> = emptyList(),
+    onCreateAutoBackup: () -> Unit = {},
+    onRestoreAutoBackup: (String) -> Unit = {},
+    onDeleteAutoBackup: (String) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val style = LocalSayebanStyle.current
     var showAppPicker by remember { mutableStateOf(false) }
     var showDnsDialog by remember { mutableStateOf(false) }
     var showDomesticDnsDialog by remember { mutableStateOf(false) }
     var showSplitDnsDialog by remember { mutableStateOf(false) }
     var showCustomDomainsDialog by remember { mutableStateOf(false) }
+    var showEncryptedSyncDialog by remember { mutableStateOf(false) }
     var showPortDialog by remember { mutableStateOf(false) }
     var mtuSlider by remember(settings.mtu) { mutableFloatStateOf(settings.mtu.toFloat()) }
 
@@ -1773,8 +2285,60 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(style.sectionGap)
     ) {
-        // Appearance, 20-Theme Studio & Language
-        SettingsSection(if (fa) "استودیو ظاهر (۲۰ تم) و زبان" else "20-Theme Studio & Language") {
+        // Modern Hero Status & Profile Card (inspired by reference right screen)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)),
+            shadowElevation = if (style.isLight) 3.dp else 0.dp
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularIconBadge(icon = Icons.Rounded.Shield, tint = AirCyan, size = 48.dp, iconSize = 24.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (fa) "سایه‌بان موبایل v${BuildConfig.VERSION_NAME}" else "Sayeban Mobile v${BuildConfig.VERSION_NAME}",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = if (tunnel.phase == TunnelPhase.CONNECTED) {
+                                if (fa) "متصل به ${tunnel.activeNodeName}" else "Connected to ${tunnel.activeNodeName}"
+                            } else {
+                                if (fa) "هسته: ${if (tunnel.engineAvailable) tunnel.engineVersion.ifBlank { "libbox" } else "No Core"}" else "Engine: ${if (tunnel.engineAvailable) tunnel.engineVersion.ifBlank { "libbox" } else "No Core"}"
+                            },
+                            fontSize = 12.sp,
+                            color = if (tunnel.phase == TunnelPhase.CONNECTED) AirEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (currentNetworkLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AirAmber.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Wifi, contentDescription = null, tint = AirAmber, modifier = Modifier.size(13.dp))
+                                Text(currentNetworkLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AirAmber)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Appearance, Sayeban Air Signature & 28 Classic Themes + Language
+        SettingsSection(if (fa) "استودیو ظاهر (سایه‌بان ایر + ۲۸ تم) و زبان" else "Appearance (Sayeban Air + 28 Themes)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1804,12 +2368,32 @@ fun SettingsScreen(
                 checked = settings.darkTheme,
                 onCheckedChange = onDarkTheme
             )
+            Text(if (fa) "تم ویژه موبایل (الهام‌گرفته از طراحی مدرن):" else "Featured Mobile Theme:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = AirCyan)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SAYEBAN_AIR_PRESETS.forEach { preset ->
+                    val sel = settings.themeId == preset.id
+                    FilterChip(
+                        selected = sel,
+                        onClick = { onThemePreset(preset.id) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.accent)
+                                    .border(1.5.dp, preset.secondary, CircleShape)
+                            )
+                        },
+                        label = { Text(if (fa) preset.labelFa else preset.labelEn, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(if (fa) "انتخاب تم (${SAYEBAN_THEME_PRESETS.size} قالب)" else "Theme Preset (${SAYEBAN_THEME_PRESETS.size})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                Text(if (fa) "سایر تم‌ها (${SAYEBAN_THEME_PRESETS.size} قالب کلاسیک)" else "Classic Presets (${SAYEBAN_THEME_PRESETS.size})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = onRandomTheme) {
                     Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -1896,6 +2480,35 @@ fun SettingsScreen(
 
         // Routing & Custom Domains
         SettingsSection(if (fa) "مسیریابی و دامنه‌های سفارشی" else "Routing & Custom Domains") {
+            Text(
+                text = if (fa) "پیش‌تنظیم تک‌لمسی DNS و مسیریابی:" else "One-Tap DNS & Routing Presets:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SAYEBAN_SCENARIO_PRESETS.forEach { preset ->
+                    val isMatched = settings.dnsServer == preset.dnsServer &&
+                        settings.domesticDns == preset.domesticDns &&
+                        settings.routingMode == preset.routingMode &&
+                        settings.fragmentEnabled == preset.fragmentEnabled
+                    FilterChip(
+                        selected = isMatched,
+                        onClick = { onApplyScenarioPreset(preset.id) },
+                        label = {
+                            Text(
+                                text = if (fa) preset.labelFa else preset.labelEn,
+                                fontSize = 11.sp
+                            )
+                        }
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             listOf(
                 RoutingMode.BYPASS_LAN_AND_IR to (if (fa) "عبور مستقیم LAN و دامنه‌های .ir" else "Bypass LAN & .ir domains"),
                 RoutingMode.BYPASS_LAN to (if (fa) "فقط عبور مستقیم شبکه محلی" else "Bypass LAN only"),
@@ -1912,6 +2525,11 @@ fun SettingsScreen(
                     Text(title, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            ToggleRow(
+                label = if (fa) "استفاده از قوانین GeoIP/GeoSite (.srs) و مسدودسازی تبلیغات" else "Enable GeoIP/GeoSite (.srs) & ad-block rule-sets",
+                checked = settings.geoRulesEnabled,
+                onCheckedChange = onGeoRulesEnabled
+            )
             OutlinedButton(
                 onClick = { showCustomDomainsDialog = true },
                 modifier = Modifier.fillMaxWidth()
@@ -2035,6 +2653,11 @@ fun SettingsScreen(
                 onCheckedChange = onFragmentEnabled
             )
             ToggleRow(
+                label = if (fa) "مسدودسازی QUIC (UDP 443) برای عبور از DPI" else "Block QUIC (UDP 443) for TCP+Fragment Fallback",
+                checked = settings.blockQuic,
+                onCheckedChange = onBlockQuic
+            )
+            ToggleRow(
                 label = if (fa) "فعال‌سازی IPv6 در تونل" else "Enable IPv6 in Tunnel",
                 checked = settings.ipv6Enabled,
                 onCheckedChange = onIpv6
@@ -2101,7 +2724,12 @@ fun SettingsScreen(
                 onCheckedChange = onQuotaAutoDisconnect
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-            Button(onClick = onSaveOperatorProfile, modifier = Modifier.fillMaxWidth()) {
+            ToggleRow(
+                label = if (fa) "سوئیچ خودکار پروفایل هنگام تغییر شبکه (Wi-Fi ↔ 4G/5G)" else "Auto-switch profile on Wi-Fi / Mobile Data change",
+                checked = settings.autoSwitchOperatorProfile,
+                onCheckedChange = onAutoSwitchOperatorProfile
+            )
+            Button(onClick = onSaveOperatorProfile, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(999.dp)) {
                 Text(if (fa) "ذخیره تنظیمات فعلی برای شبکه/اپراتور کنونی" else "Save Profile for Current Network")
             }
             if (settings.operatorProfiles.isNotEmpty()) {
@@ -2187,6 +2815,51 @@ fun SettingsScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (fa) "اسنپ‌شات‌های خودکار (۵ نسخه آخر)" else "Auto-Backups (last 5 snapshots)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = onCreateAutoBackup) {
+                    Text(if (fa) "ذخیره فوری" else "Snapshot Now", fontSize = 11.sp)
+                }
+            }
+            if (autoBackups.isNotEmpty()) {
+                val snapFmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US) }
+                autoBackups.forEach { snap ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                snap.fileName.removePrefix("sayeban_").removeSuffix(".json"),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${snapFmt.format(java.util.Date(snap.createdAtMs))} · ${snap.sizeBytes / 1024} KB",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onRestoreAutoBackup(snap.fileName) }) {
+                            Text(if (fa) "بازیابی" else "Restore", fontSize = 11.sp)
+                        }
+                        IconButton(onClick = { onDeleteAutoBackup(snap.fileName) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
@@ -2216,6 +2889,43 @@ fun SettingsScreen(
                     Spacer(Modifier.width(4.dp))
                     Text(if (fa) "بازیابی متن" else "Paste JSON", fontSize = 11.sp)
                 }
+            }
+            OutlinedButton(
+                onClick = { showEncryptedSyncDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (fa) "همگام‌سازی رمزنگاری‌شده (AES-256-GCM)" else "Encrypted Sync (AES-256-GCM)")
+            }
+            OutlinedButton(
+                onClick = {
+                    val pm = context.getSystemService(PowerManager::class.java)
+                    val pkg = context.packageName
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm?.isIgnoringBatteryOptimizations(pkg) == true) {
+                        onNotify(if (fa) "معافیت بهینه‌سازی باتری از قبل فعال است" else "Battery optimization already ignored")
+                    } else {
+                        val launched = runCatching {
+                            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:$pkg")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(i)
+                        }.isSuccess
+                        if (!launched) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.onFailure {
+                                onNotify(if (fa) "تنظیمات باتری باز نشد" else "Could not open battery settings")
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (fa) "معافیت از بهینه‌سازی باتری (Doze)" else "Ignore Battery Optimizations (Doze)")
             }
             Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -2319,20 +3029,24 @@ fun SettingsScreen(
                         value = dns,
                         onValueChange = { dns = it },
                         singleLine = true,
-                        placeholder = { Text("223.5.5.5") },
+                        placeholder = { Text("1.1.1.1") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    listOf(
-                        "AliDNS (پایدار)" to "223.5.5.5",
-                        "Shecan IP" to "178.22.122.100",
-                        "403 IP" to "10.202.10.202",
-                        "Radar Game" to "10.202.10.10"
-                    ).forEach { (label, value) ->
-                        FilterChip(
-                            selected = dns.trim() == value,
-                            onClick = { dns = value },
-                            label = { Text("$label · $value", fontSize = 11.sp) }
-                        )
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "1.1.1.1" to "1.1.1.1",
+                            "8.8.8.8" to "8.8.8.8",
+                            "9.9.9.9" to "9.9.9.9",
+                            "Shecan" to "178.22.122.100",
+                            "403" to "10.202.10.202",
+                            "AliDNS" to "223.5.5.5"
+                        ).forEach { (label, value) ->
+                            FilterChip(
+                                selected = dns.trim() == value,
+                                onClick = { dns = value },
+                                label = { Text("$label · $value", fontSize = 11.sp) }
+                            )
+                        }
                     }
                 }
             },
@@ -2417,6 +3131,18 @@ fun SettingsScreen(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(boot, { boot = it }, singleLine = true, label = { Text("Bootstrap DNS IP") }, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "1.1.1.1" to "1.1.1.1",
+                            "8.8.8.8" to "8.8.8.8",
+                            "9.9.9.9" to "9.9.9.9",
+                            "Shecan" to "178.22.122.100",
+                            "403" to "10.202.10.202",
+                            "AliDNS" to "223.5.5.5"
+                        ).forEach { (label, value) ->
+                            FilterChip(selected = boot.trim() == value, onClick = { boot = value }, label = { Text(label, fontSize = 10.sp) })
+                        }
+                    }
                     OutlinedTextField(aiDns, { aiDns = it }, singleLine = true, label = { Text("AI DNS (DoH)") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(streamDns, { streamDns = it }, singleLine = true, label = { Text("Streaming DNS (DoH)") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(workDns, { workDns = it }, singleLine = true, label = { Text("Work DNS (DoH)") }, modifier = Modifier.fillMaxWidth())
@@ -2485,14 +3211,17 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        TextButton(onClick = onSelectIranBanksPreset) {
+                            Text(if (fa) "بانک‌های ایرانی و داخلی" else "Iran Banks & Local", fontSize = 11.sp, color = CyanAccent)
+                        }
                         TextButton(onClick = onSelectAllUserApps) {
-                            Text(if (fa) "انتخاب اپ‌های کاربری" else "User Apps", fontSize = 12.sp)
+                            Text(if (fa) "اپ‌های کاربری" else "User Apps", fontSize = 11.sp)
                         }
                         TextButton(onClick = onClearSplitApps) {
-                            Text(if (fa) "پاک کردن همه" else "Clear All", fontSize = 12.sp, color = RedErr)
+                            Text(if (fa) "پاک کردن" else "Clear All", fontSize = 11.sp, color = RedErr)
                         }
                     }
                     if (installedApps.isEmpty()) {
@@ -2530,6 +3259,106 @@ fun SettingsScreen(
             confirmButton = {
                 Button(onClick = { showAppPicker = false }) {
                     Text(if (fa) "تایید" else "Done")
+                }
+            }
+        )
+    }
+
+    if (showEncryptedSyncDialog) {
+        var pass by remember { mutableStateOf("") }
+        var statusMsg by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showEncryptedSyncDialog = false },
+            title = { Text(if (fa) "همگام‌سازی رمزنگاری‌شده" else "Encrypted Sync (AES-256-GCM)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (fa) "یک گذرواژه حداقل ۶ کاراکتری برای رمزگذاری یا رمزگشایی نسخه پشتیبان کامل (نودها، اشتراک‌ها، قوانین و تم‌ها) وارد کنید."
+                        else "Enter a passphrase (6+ chars) to encrypt or decrypt a full backup (nodes, subscriptions, rules, themes).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it },
+                        singleLine = true,
+                        label = { Text(if (fa) "گذرواژه رمزنگاری" else "Passphrase") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (statusMsg.isNotBlank()) {
+                        Text(statusMsg, fontSize = 11.sp, color = CyanAccent)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                val res = onExportEncryptedSync?.invoke(pass)
+                                if (res == null) {
+                                    statusMsg = if (fa) "در دسترس نیست" else "Unavailable"
+                                } else {
+                                    res.onSuccess { enc ->
+                                        clipboard.setText(AnnotatedString(enc))
+                                        onNotify(if (fa) "پشتیبان رمزنگاری‌شده در کلیپ‌بورد کپی شد" else "Encrypted backup copied")
+                                        showEncryptedSyncDialog = false
+                                    }.onFailure { statusMsg = it.message ?: "Error" }
+                                }
+                            },
+                            enabled = pass.length >= 6,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (fa) "خروجی رمز‌شده" else "Export", fontSize = 11.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                val clip = clipboard.getText()?.text.orEmpty()
+                                if (clip.isBlank()) {
+                                    statusMsg = if (fa) "کلیپ‌بورد خالی است" else "Clipboard is empty"
+                                } else {
+                                    val res = onImportEncryptedSync?.invoke(clip, pass)
+                                    res?.onSuccess {
+                                        onNotify(if (fa) "پشتیبان رمزنگاری‌شده بازیابی شد" else "Encrypted backup restored")
+                                        showEncryptedSyncDialog = false
+                                    }?.onFailure { statusMsg = it.message ?: "Decrypt failed" }
+                                }
+                            },
+                            enabled = pass.length >= 6,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (fa) "بازیابی از حافظه" else "Restore", fontSize = 11.sp) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val res = onExportEncryptedQrFrames?.invoke(pass)
+                                if (res == null) {
+                                    statusMsg = if (fa) "در دسترس نیست" else "Unavailable"
+                                } else {
+                                    res.onSuccess { (envelope, frames) ->
+                                        onShowEncryptedQr?.invoke(envelope, frames)
+                                        showEncryptedSyncDialog = false
+                                    }.onFailure { statusMsg = it.message ?: "QR error" }
+                                }
+                            },
+                            enabled = pass.length >= 6 && onExportEncryptedQrFrames != null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (fa) "انتقال با QR" else "Show QR", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showEncryptedSyncDialog = false
+                                onScanEncryptedQr?.invoke()
+                            },
+                            enabled = onScanEncryptedQr != null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (fa) "اسکن QR" else "Scan QR", fontSize = 11.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEncryptedSyncDialog = false }) {
+                    Text(if (fa) "بستن" else "Close")
                 }
             }
         )
@@ -2607,4 +3436,13 @@ private fun formatBytes(bytes: Long): String {
     val gb = bytes / (1024.0 * 1024.0 * 1024.0)
     return if (gb >= 1.0) String.format(Locale.US, "%.2f GB", gb)
     else String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+}
+
+private fun formatSpeedBps(bytesPerSec: Long): String {
+    val v = bytesPerSec.coerceAtLeast(0L).toDouble()
+    return when {
+        v >= 1024.0 * 1024.0 -> String.format(Locale.US, "%.2f MB/s", v / (1024.0 * 1024.0))
+        v >= 1024.0 -> String.format(Locale.US, "%.1f KB/s", v / 1024.0)
+        else -> "${v.toLong()} B/s"
+    }
 }

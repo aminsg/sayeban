@@ -2735,7 +2735,8 @@
 
     const runNodeAction = async (act, node) => {
       if (!node) return;
-      const id = node.id;
+      const id = String(node.id);
+      const encId = encodeURIComponent(id);
       try {
         if (act === 'select') {
           await api('POST', '/api/select', { id });
@@ -2751,10 +2752,10 @@
           );
           renderConfigs();
         } else if (act === 'pin') {
-          await api('PUT', `/api/nodes/${id}/meta`, { pinned: !node.pinned });
+          await api('PUT', `/api/nodes/${encId}/meta`, { pinned: !node.pinned });
           renderConfigs();
         } else if (act === 'unquarantine') {
-          await api('PUT', `/api/nodes/${id}/meta`, { quarantine: false });
+          await api('PUT', `/api/nodes/${encId}/meta`, { quarantine: false });
           refreshAdvisor();
           renderConfigs();
         } else if (act === 'reset-circuit') {
@@ -2762,7 +2763,7 @@
           toast(t('common.success'), 'ok');
           renderConfigs();
         } else if (act === 'fp-audit') {
-          const res = await api('GET', `/api/nodes/${id}/fingerprint-audit`);
+          const res = await api('GET', `/api/nodes/${encId}/fingerprint-audit`);
           openFingerprintAuditModal(node, res.audit);
         } else if (act === 'adapt-tls') {
           openAdaptTlsModal(node);
@@ -2802,7 +2803,7 @@
           }
         } else if (act === 'offline-test') {
           toast(lang === 'en' ? `Testing ${node.name} without VPN...` : `در حال تست بدون VPN برای «${node.name}»...`, 'info');
-          const res = await api('POST', `/api/nodes/${id}/offline-test`, { realDelay: true });
+          const res = await api('POST', `/api/nodes/${encId}/offline-test`, { realDelay: true });
           const r = (res && res.result) || {};
           const parts = [];
           if (r.tcp != null) parts.push(`TCP: ${fmtNum(r.tcp)}ms`);
@@ -2817,7 +2818,7 @@
           await api('POST', '/api/test/tcp', { ids: [id] });
           renderConfigs();
         } else if (act === 'del') {
-          await api('DELETE', `/api/nodes/${id}`);
+          await api('DELETE', `/api/nodes/${encId}`);
           state.selectedNodes.delete(id);
           renderConfigs();
         }
@@ -2911,7 +2912,7 @@
       btn.addEventListener('click', async (e) => {
         const act = btn.dataset.act;
         const id = btn.dataset.id;
-        const node = allNodes.find((x) => x.id === id);
+        const node = allNodes.find((x) => x && String(x.id) === String(id));
         if (!node) return;
         if (act === 'more-menu') {
           e.stopPropagation();
@@ -3209,6 +3210,7 @@
       try {
         const res = await api('POST', '/api/clean-ip/pool/scan', { port: (targetNode && targetNode.port) || 443 });
         state.cdnScan = res.endpoints || [];
+        window.__sayebanLastCfScan = state.cdnScan.map((e) => (typeof e === 'string' ? e : (e.ip || e.host || ''))).filter(Boolean);
         renderBody(false, state.cdnScan, res.pool || []);
       } catch (err) {
         toast(err.message, 'err');
@@ -5847,6 +5849,10 @@
       window.SayebanCloudUI.bindEvents($('#ext-worker-section', root), {
         api,
         toast,
+        getScannedCleanIps: () => {
+          const pool = Array.isArray(state.cdnScan) ? state.cdnScan : [];
+          return pool.map((e) => (typeof e === 'string' ? e : (e.ip || e.host || ''))).filter(Boolean);
+        },
         onProviderChange: (prov) => {
           state.cloudProvider = prov;
           renderExtensions();
@@ -5859,6 +5865,11 @@
             themeId: form.themeId,
             cleanIps: (form.cleanIps || []).join(', '),
             proxyIp: form.proxyIp,
+            proxyIps: (form.proxyIps || []).join(', '),
+            utlsFp: form.utlsFp,
+            alpn: form.alpn,
+            egressLabel: form.egressLabel,
+            fragment: form.fragment,
             ports: form.ports,
             enableVless: form.enableVless,
             enableTrojan: form.enableTrojan,
@@ -7428,7 +7439,7 @@
           const cleanIp = act.ip || act.value;
           const relayTarget = act.detour || act.target;
           if (kind === 'apply_clean_ip' && cleanIp) {
-            await api('POST', `/api/nodes/${encodeURIComponent(report.nodeId)}`, { host: cleanIp });
+            await api('PUT', `/api/nodes/${encodeURIComponent(report.nodeId)}`, { host: cleanIp });
             toast(I18N.getLang() === 'en' ? `Applied Clean IP ${cleanIp}` : `آی‌پی تمیز ${cleanIp} روی سرور اعمال شد`, 'ok');
           } else if (kind === 'enable_https_unlock') {
             await api('POST', '/api/v3/https-unlock', { enabled: true });

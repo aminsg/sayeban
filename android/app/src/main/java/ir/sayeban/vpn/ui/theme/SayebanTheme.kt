@@ -21,6 +21,17 @@ val GreenOk = Color(0xFF22C55E)
 val AmberWarn = Color(0xFFF59E0B)
 val RedErr = Color(0xFFEF4444)
 
+// Signature Mobile Air Palette (inspired by clean airy cyan + warm amber + emerald design)
+val AirBgLight = Color(0xFFF4F7FA)
+val AirSurfaceLight = Color(0xFFFFFFFF)
+val AirSurface2Light = Color(0xFFEBF2F7)
+val AirBorderLight = Color(0xFFE3ECF4)
+val AirAmber = Color(0xFFF7A11A)
+val AirCyan = Color(0xFF1CC2D8)
+val AirEmerald = Color(0xFF2CC990)
+val AirSlatePill = Color(0xFF6D7690)
+val AirSlateMuted = Color(0xFF7D88A3)
+
 data class SayebanThemePreset(
     val id: String,
     val labelFa: String,
@@ -37,22 +48,56 @@ data class SayebanThemePreset(
 )
 
 data class SayebanVisualStyle(
-    val presetId: String = "midnight-teal",
-    val isLight: Boolean = false,
-    val cardStyle: String = "glass",
-    val cornerRadius: Dp = 16.dp,
-    val cardPadding: Dp = 14.dp,
+    val presetId: String = "sayeban-air",
+    val isLight: Boolean = true,
+    val cardStyle: String = "solid",
+    val cornerRadius: Dp = 22.dp,
+    val cardPadding: Dp = 16.dp,
     val sectionGap: Dp = 12.dp,
     val borderWidth: Dp = 1.dp,
-    val borderAlpha: Float = 0.35f,
-    val surfaceAlpha: Float = 0.94f,
-    val bgColor: Color = MidnightBg,
-    val surfaceColor: Color = MidnightSurface,
-    val surface2Color: Color = MidnightSurface2,
-    val accentColor: Color = TealAccent
+    val borderAlpha: Float = 0.85f,
+    val surfaceAlpha: Float = 1f,
+    val bgColor: Color = AirBgLight,
+    val surfaceColor: Color = AirSurfaceLight,
+    val surface2Color: Color = AirSurface2Light,
+    val accentColor: Color = AirAmber,
+    val secondaryColor: Color = AirCyan,
+    val isAirTheme: Boolean = true
 )
 
 val LocalSayebanStyle = staticCompositionLocalOf { SayebanVisualStyle() }
+
+val SAYEBAN_AIR_LIGHT = SayebanThemePreset(
+    id = "sayeban-air",
+    labelFa = "سایه‌بان ایر (روشن)",
+    labelEn = "Sayeban Air (Light)",
+    bg = AirBgLight,
+    surface = AirSurfaceLight,
+    surface2 = AirSurface2Light,
+    accent = AirAmber,
+    secondary = AirCyan,
+    isLight = true,
+    defaultCardStyle = "solid",
+    defaultCornerStyle = "soft",
+    defaultDensity = "normal"
+)
+
+val SAYEBAN_AIR_DARK = SayebanThemePreset(
+    id = "sayeban-air-dark",
+    labelFa = "سایه‌بان ایر (تیره)",
+    labelEn = "Sayeban Air (Dark)",
+    bg = Color(0xFF0A1016),
+    surface = Color(0xFF131C26),
+    surface2 = Color(0xFF1C2836),
+    accent = AirAmber,
+    secondary = Color(0xFF22D3EE),
+    isLight = false,
+    defaultCardStyle = "solid",
+    defaultCornerStyle = "soft",
+    defaultDensity = "normal"
+)
+
+val SAYEBAN_AIR_PRESETS: List<SayebanThemePreset> = listOf(SAYEBAN_AIR_LIGHT, SAYEBAN_AIR_DARK)
 
 val SAYEBAN_THEME_PRESETS: List<SayebanThemePreset> = listOf(
     SayebanThemePreset("midnight-teal", "نیمه‌شب فیروزه‌ای", "Midnight Teal", Color(0xFF050810), Color(0xFF0C121F), Color(0xFF141D31), Color(0xFF2DD4BF), Color(0xFF38BDF8), false, "glass", "balanced", "normal"),
@@ -86,14 +131,15 @@ val SAYEBAN_THEME_PRESETS: List<SayebanThemePreset> = listOf(
 )
 
 val ACCENT_SWATCHES = listOf(
-    "#2DD4BF", "#38BDF8", "#818CF8", "#A78BFA", "#EC4899",
-    "#F43F5E", "#F59E0B", "#22C55E", "#10B981", "#D4AF37"
+    "#F7A11A", "#1CC2D8", "#2CC990", "#2DD4BF", "#38BDF8",
+    "#6366F1", "#A78BFA", "#EC4899", "#F43F5E", "#D4AF37"
 )
 
-fun findThemePreset(themeId: String, darkFallback: Boolean = true): SayebanThemePreset {
+fun findThemePreset(themeId: String, darkFallback: Boolean = false): SayebanThemePreset {
+    if (themeId == "sayeban-air") return SAYEBAN_AIR_LIGHT
+    if (themeId == "sayeban-air-dark") return SAYEBAN_AIR_DARK
     return SAYEBAN_THEME_PRESETS.firstOrNull { it.id == themeId }
-        ?: if (darkFallback) SAYEBAN_THEME_PRESETS.first()
-        else SAYEBAN_THEME_PRESETS.first { it.id == "daylight-crisp" }
+        ?: if (darkFallback) SAYEBAN_AIR_DARK else SAYEBAN_AIR_LIGHT
 }
 
 fun parseHexColor(hex: String): Color? {
@@ -104,33 +150,39 @@ fun parseHexColor(hex: String): Color? {
 }
 
 private fun contrastOn(color: Color): Color =
-    if (color.luminance() > 0.45f) Color(0xFF0B1120) else Color(0xFFF8FAFC)
+    if (color.luminance() > 0.56f) Color(0xFF0F172A) else Color(0xFFFFFFFF)
 
 @Composable
 fun SayebanTheme(
-    darkTheme: Boolean = true,
-    themeId: String = if (darkTheme) "midnight-teal" else "daylight-crisp",
+    darkTheme: Boolean = false,
+    themeId: String = if (darkTheme) "sayeban-air-dark" else "sayeban-air",
     customAccentHex: String = "",
     cardStyle: String = "",
     cornerStyle: String = "",
     density: String = "",
     content: @Composable () -> Unit
 ) {
-    val preset = findThemePreset(themeId, darkTheme)
+    val effectiveId = when {
+        themeId == "sayeban-air" && darkTheme -> "sayeban-air-dark"
+        themeId == "sayeban-air-dark" && !darkTheme -> "sayeban-air"
+        else -> themeId
+    }
+    val preset = findThemePreset(effectiveId, darkTheme)
+    val isAir = preset.id == "sayeban-air" || preset.id == "sayeban-air-dark"
     val effectiveAccent = parseHexColor(customAccentHex) ?: preset.accent
     val effCardStyle = cardStyle.ifBlank { preset.defaultCardStyle }
     val effCorner = cornerStyle.ifBlank { preset.defaultCornerStyle }
     val effDensity = density.ifBlank { preset.defaultDensity }
 
     val radius = when (effCorner) {
-        "sharp" -> 6.dp
+        "sharp" -> 8.dp
         "soft" -> 22.dp
-        else -> 15.dp
+        else -> 16.dp
     }
     val padding = when (effDensity) {
         "compact" -> 10.dp
         "spacious" -> 18.dp
-        else -> 14.dp
+        else -> 15.dp
     }
     val gap = when (effDensity) {
         "compact" -> 8.dp
@@ -142,27 +194,33 @@ fun SayebanTheme(
         "flat" -> 0.dp
         else -> 1.dp
     }
-    val borderA = when (effCardStyle) {
-        "bordered" -> 0.72f
-        "glass" -> 0.42f
-        "solid" -> 0.25f
+    val borderA = when {
+        effCardStyle == "bordered" -> 0.72f
+        effCardStyle == "glass" -> 0.45f
+        effCardStyle == "solid" && isAir -> 0.85f
+        effCardStyle == "solid" -> 0.28f
         else -> 0f
     }
     val surfA = when (effCardStyle) {
-        "glass" -> 0.88f
+        "glass" -> 0.90f
         else -> 1f
     }
 
-    val outlineColor = if (preset.isLight) Color(0xFFCBD5E1) else preset.surface2.copy(alpha = 0.95f)
-    val onText = if (preset.isLight) Color(0xFF0F172A) else Color(0xFFEEF4FF)
-    val onMuted = if (preset.isLight) Color(0xFF475569) else Color(0xFF94A3B8)
+    val outlineColor = when {
+        isAir && preset.isLight -> AirBorderLight
+        isAir && !preset.isLight -> Color(0xFF233041)
+        preset.isLight -> Color(0xFFCBD5E1)
+        else -> preset.surface2.copy(alpha = 0.95f)
+    }
+    val onText = if (preset.isLight) Color(0xFF16202E) else Color(0xFFEEF4FF)
+    val onMuted = if (preset.isLight) Color(0xFF6B7888) else Color(0xFF8FA1B8)
 
     val colorScheme = if (preset.isLight) {
         lightColorScheme(
             primary = effectiveAccent,
-            onPrimary = contrastOn(effectiveAccent),
+            onPrimary = if (isAir) Color.White else contrastOn(effectiveAccent),
             secondary = preset.secondary,
-            onSecondary = contrastOn(preset.secondary),
+            onSecondary = Color.White,
             background = preset.bg,
             onBackground = onText,
             surface = preset.surface,
@@ -175,7 +233,7 @@ fun SayebanTheme(
     } else {
         darkColorScheme(
             primary = effectiveAccent,
-            onPrimary = contrastOn(effectiveAccent),
+            onPrimary = if (isAir) Color(0xFF0E141B) else contrastOn(effectiveAccent),
             secondary = preset.secondary,
             onSecondary = contrastOn(preset.secondary),
             background = preset.bg,
@@ -202,7 +260,9 @@ fun SayebanTheme(
         bgColor = preset.bg,
         surfaceColor = preset.surface,
         surface2Color = preset.surface2,
-        accentColor = effectiveAccent
+        accentColor = effectiveAccent,
+        secondaryColor = preset.secondary,
+        isAirTheme = isAir
     )
 
     CompositionLocalProvider(LocalSayebanStyle provides visualStyle) {

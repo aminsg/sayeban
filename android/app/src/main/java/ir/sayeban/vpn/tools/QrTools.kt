@@ -18,7 +18,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -502,6 +505,86 @@ fun QrCodeDialog(
         confirmButton = {
             Button(onClick = onCopy) {
                 Text(if (fa) "کپی لینک" else "Copy Link")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (fa) "بستن" else "Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun EncryptedQrTransferDialog(
+    title: String,
+    frames: List<String>,
+    fa: Boolean = true,
+    onCopyEnvelope: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val safeFrames = frames.ifEmpty { listOf("") }
+    var index by remember(safeFrames) { mutableIntStateOf(0) }
+    val clampedIndex = index.coerceIn(0, safeFrames.lastIndex)
+    val currentFrame = safeFrames[clampedIndex]
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QrCodeCanvas(content = currentFrame, size = 228.dp)
+                if (safeFrames.size > 1) {
+                    Text(
+                        text = if (fa) "بخش ${clampedIndex + 1} از ${safeFrames.size} — همه را به‌ترتیب اسکن کنید"
+                        else "Part ${clampedIndex + 1} of ${safeFrames.size} — scan each frame in order",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { if (clampedIndex > 0) index = clampedIndex - 1 },
+                            enabled = clampedIndex > 0,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (fa) "قبلی" else "Prev", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { if (clampedIndex < safeFrames.lastIndex) index = clampedIndex + 1 },
+                            enabled = clampedIndex < safeFrames.lastIndex,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (fa) "بعدی" else "Next", fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (fa) "تک‌فریم — آماده اسکن مستقیم روی دستگاه دیگر"
+                        else "Single frame — ready to scan directly",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onCopyEnvelope) {
+                Text(if (fa) "کپی متن رمز‌شده" else "Copy Encrypted")
             }
         },
         dismissButton = {

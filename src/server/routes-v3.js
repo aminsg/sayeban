@@ -14,6 +14,8 @@ const { runPrivacySecurityAudit } = require('../security/privacy-audit');
 const path = require('path');
 const net = require('net');
 const { randomId } = require('../store');
+const { buildEncryptedQrFrames, decodeEncryptedQrPayload, computeStabilityScore } = require('../crypto-qr-sync');
+const { parseAnyContent } = require('../importer');
 const { buildConfig, normalizeDomain } = require('../config');
 const { buildXrayConfig } = require('../xray-config');
 const { buildMihomoConfig } = require('../mihomo-config');
@@ -112,10 +114,15 @@ const {
 } = require('../configless-vpns');
 const {
   CLOUDFLARE_TLS_PORTS,
+  UTLS_FINGERPRINTS,
+  ALPN_OPTIONS,
+  FRAGMENT_PRESETS,
   THEME_ACCENTS,
   generateSayebanCloudPanelBundle,
   verifyCloudflareCredentials,
   deployWorkerToCloudflare,
+  probeWorkerHealth,
+  pushWorkerLiveSettings,
 } = require('../sayeban-cloud-panel');
 
 function probeSocks5Port(port, hostAddr = '127.0.0.1', timeoutMs = 2500) {
@@ -1955,15 +1962,20 @@ function createV3Router({
       return sendJson(res, 200, { ok: true, ...buildPrivacyAuditSummary(st.settings || {}, counts) });
     }
 
-    // ---------- v4.0 Sayeban Cloud Panel (1-Click Cloudflare Worker Serverless Suite) ----------
+    // ---------- v4.1 Sayeban Cloud Panel Pro (1-Click Cloudflare Worker Serverless Suite) ----------
     if (resource === 'v3' && rest[0] === 'cloud-panel') {
       const action = rest[1] || '';
       if (action === 'meta' && method === 'GET') {
         return sendJson(res, 200, {
           ok: true,
+          version: '4.2.0',
           brand: 'Sayeban Cloud Panel',
           ports: CLOUDFLARE_TLS_PORTS,
+          utlsFingerprints: UTLS_FINGERPRINTS,
+          alpnOptions: ALPN_OPTIONS,
+          fragmentPresets: FRAGMENT_PRESETS,
           themes: Object.keys(THEME_ACCENTS),
+          themePalettes: THEME_ACCENTS,
         });
       }
       if (action === 'generate' && method === 'POST') {
@@ -2003,6 +2015,30 @@ function createV3Router({
           return httpError(res, 400, err.message || 'تایید دسترسی کلودفلیر ناموفق بود.');
         }
       }
+      if (action === 'health' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const out = await probeWorkerHealth({
+            healthUrl: body.healthUrl,
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return httpError(res, 400, err.message || 'بررسی سلامت Worker ناموفق بود.');
+        }
+      }
+      if (action === 'push-kv' && method === 'POST') {
+        try {
+          const body = await readBody(req).catch(() => ({}));
+          const out = await pushWorkerLiveSettings({
+            panelUrl: body.panelUrl,
+            adminToken: body.adminToken,
+            settings: body.settings && typeof body.settings === 'object' ? body.settings : {},
+          });
+          return sendJson(res, 200, out);
+        } catch (err) {
+          return httpError(res, 400, err.message || 'ارسال تنظیمات زنده به KV ناموفق بود.');
+        }
+      }
       if (action === 'deploy' && method === 'POST') {
         try {
           const body = await readBody(req).catch(() => ({}));
@@ -2023,6 +2059,7 @@ function createV3Router({
               subPath: body.subPath || '',
               cleanIps: body.cleanIps || (body.cleanIp ? [body.cleanIp] : []),
               proxyIp: body.proxyIp || body.relayHost || '',
+              proxyIps: Array.isArray(body.proxyIps) ? body.proxyIps : (body.proxyIp ? String(body.proxyIp).split(/[\s,;]+/).filter(Boolean) : []),
               themeId: body.themeId || 'midnight-teal',
               enableVless: body.enableVless !== false,
               enableTrojan: body.enableTrojan !== false,
@@ -2030,6 +2067,10 @@ function createV3Router({
               defaultLang: body.defaultLang || 'fa',
               ports: Array.isArray(body.ports) ? body.ports : [443],
               fragmentHint: body.fragmentHint !== false,
+              fragment: body.fragment && typeof body.fragment === 'object' ? body.fragment : null,
+              utlsFp: body.utlsFp || 'chrome',
+              alpn: body.alpn || 'http/1.1',
+              egressLabel: body.egressLabel || '',
               panelTitle: body.panelTitle || 'Sayeban Cloud Panel',
             },
           });
@@ -2054,6 +2095,96 @@ function createV3Router({
           return httpError(res, 400, err.message || 'استقرار روی کلودفلیر ناموفق بود.');
         }
       }
+    }
+
+    // Encrypted multi-frame QR transfer (SYBQR1: compatible with Android CryptoSync.kt)
+    if (resource === 'sync' && rest[0] === 'qr-export' && method === 'POST') {
+      try {
+        const body = await readBody(req).catch(() => ({}));
+        const password = String(body.password || '');
+        if (password.length < 6) {
+          return httpError(res, 400, 'رمز عبور باید حداقل ۶ کاراکتر باشد.');
+        }
+        const rawText = String(body.text || '').trim();
+        let plainPayload = rawText;
+        if (!plainPayload) {
+          const ids = Array.isArray(body.nodeIds) ? body.nodeIds.map(String) : [];
+          const allNodes = store.get().nodes || [];
+          const picked = ids.length ? allNodes.filter((n) => n && ids.includes(String(n.id))) : allNodes.slice(0, 20);
+          if (!picked.length) return httpError(res, 400, 'کانفیگی برای انتقال انتخاب نشده است.');
+          const lines = picked.map((n) => n.raw || '').filter(Boolean);
+          plainPayload = lines.length ? lines.join('\n') : JSON.stringify({
+            app: 'sayeban-desktop',
+            version: 1,
+            nodes: picked.map((n) => ({
+              name: n.name,
+              protocol: n.protocol,
+              host: n.host,
+              port: n.port,
+              outbound: n.outbound,
+              raw: n.raw || '',
+            })),
+          });
+        }
+        const chunkSize = Math.max(80, Math.min(220, Number(body.chunkSize) || 180));
+        const { envelope, frames } = buildEncryptedQrFrames(plainPayload, password, chunkSize);
+        return sendJson(res, 200, { ok: true, envelope, frames, totalFrames: frames.length, chunkSize });
+      } catch (err) {
+        return httpError(res, 400, err.message || 'ساخت کد QR رمزنگاری‌شده ناموفق بود.');
+      }
+    }
+
+    if (resource === 'sync' && rest[0] === 'qr-import' && method === 'POST') {
+      try {
+        const body = await readBody(req).catch(() => ({}));
+        const password = String(body.password || '');
+        if (password.length < 6) {
+          return httpError(res, 400, 'رمز عبور باید حداقل ۶ کاراکتر باشد.');
+        }
+        const payload = Array.isArray(body.frames) && body.frames.length ? body.frames : String(body.payload || body.envelope || '').trim();
+        if (!payload || (Array.isArray(payload) && !payload.length)) {
+          return httpError(res, 400, 'بسته یا فریم‌های رمزنگاری‌شده وارد نشده‌اند.');
+        }
+        const decoded = decodeEncryptedQrPayload(payload, password);
+        let parsedNodes = [];
+        const trimmed = String(decoded || '').trim();
+        if (trimmed.startsWith('{')) {
+          const obj = JSON.parse(trimmed);
+          const candidateText = Array.isArray(obj.nodes)
+            ? obj.nodes.map((n) => n && (n.rawUri || n.raw)).filter(Boolean).join('\n')
+            : '';
+          if (candidateText) {
+            parsedNodes = parseAnyContent(candidateText).nodes || [];
+          } else if (Array.isArray(obj.nodes)) {
+            parsedNodes = obj.nodes.filter((n) => n && n.protocol && n.outbound);
+          }
+        } else {
+          parsedNodes = parseAnyContent(trimmed).nodes || [];
+        }
+        if (!parsedNodes.length) {
+          return sendJson(res, 200, { ok: true, added: 0, text: trimmed, state: publicState() });
+        }
+        const added = store.addNodes(parsedNodes, {});
+        store.save();
+        if (typeof store._migrate === 'function') store._migrate();
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, added: added.length, nodes: added, warning, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message || 'رمزگشایی یا ایمپورت QR ناموفق بود.');
+      }
+    }
+
+    if (resource === 'nodes' && rest[0] === 'stability-scores' && method === 'GET') {
+      const s = store.get();
+      const results = s.results || {};
+      const scores = {};
+      for (const n of (s.nodes || [])) {
+        if (!n || !n.id) continue;
+        const sc = computeStabilityScore(results[n.id]);
+        scores[n.id] = Number.isFinite(sc) ? sc : null;
+      }
+      return sendJson(res, 200, { ok: true, scores });
     }
 
     return httpError(res, 404, 'مسیر v3 یافت نشد.');

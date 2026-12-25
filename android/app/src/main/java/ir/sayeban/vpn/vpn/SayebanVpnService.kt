@@ -18,6 +18,7 @@ import ir.sayeban.vpn.R
 import ir.sayeban.vpn.SayebanApp
 import ir.sayeban.vpn.config.SingBoxConfigBuilder
 import ir.sayeban.vpn.model.NodeItem
+import ir.sayeban.vpn.model.ProtocolType
 import ir.sayeban.vpn.model.SayebanSettings
 import ir.sayeban.vpn.tools.SyncAndStats
 import ir.sayeban.vpn.model.SplitTunnelMode
@@ -49,6 +50,7 @@ class SayebanVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var bridge: LibboxBridge? = null
     private var watchdogJob: Job? = null
+    private var speedMeterJob: Job? = null
     private var currentSettings: SayebanSettings = SayebanSettings()
     private var sessionStartMs: Long = 0L
     private var sessionStartRx: Long = -1L
@@ -63,6 +65,42 @@ class SayebanVpnService : VpnService() {
             ACTION_DISCONNECT -> {
                 stopTunnel(preserveError = false)
                 return START_NOT_STICKY
+            }
+            ACTION_NEXT_SERVER -> {
+                val app = application as SayebanApp
+                val all = app.store.nodes.value.filter { it.protocol != ProtocolType.OPENVPN }
+                if (all.isNotEmpty()) {
+                    val curId = _state.value.activeNodeId ?: app.store.settings.value.selectedNodeId
+                    val curIdx = all.indexOfFirst { it.id == curId }
+                    val nextNode = all[(curIdx + 1) % all.size]
+                    app.store.updateSettings { it.copy(selectedNodeId = nextNode.id) }
+                    startTunnel(nextNode, app.store.settings.value)
+                    return START_STICKY
+                }
+                return START_STICKY
+            }
+            ACTION_CYCLE_PRESET -> {
+                val app = application as SayebanApp
+                val presets = ir.sayeban.vpn.model.SAYEBAN_SCENARIO_PRESETS
+                val curProfile = app.store.settings.value.usageProfile
+                val curIdx = presets.indexOfFirst { it.id == curProfile }
+                val next = presets[(curIdx + 1) % presets.size]
+                app.store.updateSettings {
+                    it.copy(
+                        dnsServer = next.dnsServer,
+                        domesticDns = next.domesticDns,
+                        bootstrapDns = next.bootstrapDns,
+                        routingMode = next.routingMode,
+                        geoRulesEnabled = next.geoRulesEnabled,
+                        fragmentEnabled = next.fragmentEnabled,
+                        usageProfile = next.id
+                    )
+                }
+                val activeNode = app.store.selectedNode()
+                if (activeNode != null && _state.value.phase == TunnelPhase.CONNECTED) {
+                    startTunnel(activeNode, app.store.settings.value)
+                }
+                return START_STICKY
             }
             ACTION_CONNECT, null -> {
                 val app = application as SayebanApp
@@ -89,6 +127,19 @@ class SayebanVpnService : VpnService() {
             if (settings.language == "fa") "در حال اتصال به ${node.name}..." else "Connecting to ${node.name}..."
         )
         startForegroundSafe(notif)
+
+        if (node.protocol == ProtocolType.OPENVPN) {
+            val msg = if (settings.language == "fa") {
+                "کانفیگ OpenVPN (.ovpn) مستقیماً در هسته libbox (sing-box) اجرا نمی‌شود. از جزئیات سرور فایل .ovpn را ذخیره یا در OpenVPN Connect باز کنید."
+            } else {
+                "OpenVPN (.ovpn) profiles cannot run inside libbox (sing-box). Save or open the .ovpn file from Server Details."
+            }
+            appendLog("WARN: $msg")
+            emitState(TunnelPhase.ERROR, nodeId = node.id, nodeName = node.name, message = msg)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return
+        }
 
         appendLog("INFO: Connecting to ${node.name} (${node.protocol.label} ${node.server}:${node.port})")
         emitState(
@@ -172,6 +223,7 @@ class SayebanVpnService : VpnService() {
                     delay(1500L)
                     probeExitAndDelay(settings, node.id, node.name, now, ver)
                 }
+                startSpeedMeter(node.id)
                 startWatchdog(node.id, settings)
             } else {
                 val err = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "Unknown error"
@@ -202,11 +254,11 @@ class SayebanVpnService : VpnService() {
         connectedSinceMs: Long,
         ver: String
     ) {
-        val proxy = if (settings.localProxyEnabled) {
-            Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.mixedPort.coerceIn(1024, 65535)))
-        } else {
-            Proxy.NO_PROXY
+        if (!settings.localProxyEnabled) {
+            appendLog("INFO: Real delay & Exit IP probe skipped because Local Mixed Proxy is disabled (app excludes itself from TUN).")
+            return
         }
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", settings.mixedPort.coerceIn(1024, 65535)))
         val start = System.nanoTime()
         val delayMs = runCatching {
             val conn = (URL("https://cp.cloudflare.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
@@ -239,6 +291,39 @@ class SayebanVpnService : VpnService() {
                 realDelayMs = delayMs ?: _state.value.realDelayMs
             )
             SayebanWidgetProvider.updateAll(applicationContext)
+        }
+    }
+
+    private fun startSpeedMeter(activeNodeId: String) {
+        speedMeterJob?.cancel()
+        speedMeterJob = scope.launch {
+            val uid = Process.myUid()
+            var prevRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+            var prevTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+            val baseRx = prevRx
+            val baseTx = prevTx
+            var tick = 0
+            while (isActive && _state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == activeNodeId) {
+                delay(1_000L)
+                val curRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+                val curTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+                val rxRate = (curRx - prevRx).coerceAtLeast(0L)
+                val txRate = (curTx - prevTx).coerceAtLeast(0L)
+                prevRx = curRx
+                prevTx = curTx
+                if (_state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == activeNodeId) {
+                    _state.value = _state.value.copy(
+                        rxSpeedBps = rxRate,
+                        txSpeedBps = txRate,
+                        totalSessionRx = (curRx - baseRx).coerceAtLeast(0L),
+                        totalSessionTx = (curTx - baseTx).coerceAtLeast(0L)
+                    )
+                    tick++
+                    if (tick % 3 == 0) {
+                        SayebanWidgetProvider.updateAll(applicationContext)
+                    }
+                }
+            }
         }
     }
 
@@ -419,6 +504,8 @@ class SayebanVpnService : VpnService() {
     private fun stopTunnel(preserveError: Boolean = false) {
         watchdogJob?.cancel()
         watchdogJob = null
+        speedMeterJob?.cancel()
+        speedMeterJob = null
         flushSessionUsage()
         runCatching { bridge?.stop() }
         bridge = null
@@ -476,6 +563,19 @@ class SayebanVpnService : VpnService() {
             Intent(this, SayebanVpnService::class.java).apply { action = ACTION_DISCONNECT },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val nextIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, SayebanVpnService::class.java).apply { action = ACTION_NEXT_SERVER },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val presetIntent = PendingIntent.getService(
+            this,
+            3,
+            Intent(this, SayebanVpnService::class.java).apply { action = ACTION_CYCLE_PRESET },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val isFa = currentSettings.language == "fa"
         return NotificationCompat.Builder(this, SayebanApp.CHANNEL_VPN)
             .setSmallIcon(R.drawable.ic_tile_vpn)
             .setContentTitle(getString(R.string.app_name))
@@ -483,6 +583,8 @@ class SayebanVpnService : VpnService() {
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(0, getString(R.string.action_disconnect), stopIntent)
+            .addAction(0, if (isFa) "سرور بعدی" else "Next", nextIntent)
+            .addAction(0, if (isFa) "پروفایل" else "Preset", presetIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
@@ -507,6 +609,8 @@ class SayebanVpnService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "ir.sayeban.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "ir.sayeban.vpn.ACTION_DISCONNECT"
+        const val ACTION_NEXT_SERVER = "ir.sayeban.vpn.ACTION_NEXT_SERVER"
+        const val ACTION_CYCLE_PRESET = "ir.sayeban.vpn.ACTION_CYCLE_PRESET"
         const val EXTRA_NODE_ID = "node_id"
         private const val NOTIF_ID = 3701
         private const val MAX_LOGS = 250

@@ -812,6 +812,10 @@ function applySyncPayloadToStore(store, payload) {
       if (['sing-box', 'xray', 'mihomo', 'hysteria', 'gost'].includes(ps.coreType)) s.settings.coreType = ps.coreType;
     }
   });
+  if (typeof store._migrate === 'function') {
+    store._migrate();
+    if (typeof store.save === 'function') store.save();
+  }
 }
 
 module.exports = {

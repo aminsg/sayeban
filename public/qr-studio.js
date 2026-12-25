@@ -342,6 +342,7 @@
           <div class="modal-foot" style="flex-wrap:wrap;gap:8px;justify-content:space-between">
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               ${!node.sybLocked && typeof onOpenPack === 'function' ? `<button type="button" class="btn ghost small" id="qrs-to-pack">${esc(lang === 'en' ? 'Protect as .syb' : 'قفل و ساخت بسته .syb')}</button>` : ''}
+              ${!node.sybLocked ? `<button type="button" class="btn ghost small" id="qrs-encrypted">${esc(lang === 'en' ? 'Encrypted QR (SYBQR1)' : 'QR رمزنگاری‌شده (SYBQR1)')}</button>` : ''}
               <button type="button" class="btn ghost small" id="qrs-copy" ${!link ? 'disabled' : ''}>${esc(lang === 'en' ? 'Copy Link' : 'کپی لینک')}</button>
             </div>
             <div class="modal-foot-btns" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -369,6 +370,10 @@
       close();
       if (typeof onOpenPack === 'function') onOpenPack([node.id]);
     });
+    root.querySelector('#qrs-encrypted')?.addEventListener('click', () => {
+      close();
+      openEncryptedSyncModal({ text: link, nodeName: node.name || 'Sayeban', copyText, toast });
+    });
     root.querySelector('#qrs-dl-svg')?.addEventListener('click', () => {
       if (!lastRendered) return;
       downloadSvg(lastRendered.svg, safeName);
@@ -385,5 +390,128 @@
     });
   }
 
-  window.SayebanQRStudio = { openStudio, buildQrCardSvg, PALETTES };
+  function openEncryptedSyncModal({ text = '', nodeIds = [], nodeName = 'Sayeban', copyText, toast } = {}) {
+    const root = document.getElementById('modal-root');
+    if (!root) return;
+    const lang = (document.documentElement.lang || 'fa').toLowerCase().startsWith('en') ? 'en' : 'fa';
+    let frames = [];
+    let frameIndex = 0;
+
+    const renderFrame = () => {
+      const box = root.querySelector('#sybqr-preview');
+      const meta = root.querySelector('#sybqr-meta');
+      const prevBtn = root.querySelector('#sybqr-prev');
+      const nextBtn = root.querySelector('#sybqr-next');
+      const copyBtn = root.querySelector('#sybqr-copy-frames');
+      if (!box) return;
+      if (!frames.length) {
+        box.innerHTML = `<div class="qr-fallback">${esc(lang === 'en' ? 'Enter a password (min 6 chars) and generate encrypted frames compatible with Sayeban Android.' : 'رمز عبور (حداقل ۶ کاراکتر) را وارد کنید تا فریم‌های رمزنگاری‌شده سازگار با نسخه اندروید سایه‌بان ساخته شوند.')}</div>`;
+        if (meta) meta.textContent = '';
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        if (copyBtn) copyBtn.disabled = true;
+        return;
+      }
+      const cur = frames[frameIndex];
+      const svgRes = buildQrCardSvg(cur, { style: 'classic', shape: 'square', palette: 'mono', showLogo: false, showHeader: false });
+      box.innerHTML = svgRes ? svgRes.svg : `<pre class="ltr" style="font-size:11px;word-break:break-all">${esc(cur)}</pre>`;
+      if (meta) meta.textContent = lang === 'en' ? `Frame ${frameIndex + 1} / ${frames.length}` : `فریم ${frameIndex + 1} از ${frames.length}`;
+      if (prevBtn) prevBtn.disabled = frameIndex <= 0;
+      if (nextBtn) nextBtn.disabled = frameIndex >= frames.length - 1;
+      if (copyBtn) copyBtn.disabled = false;
+    };
+
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="sybqr-backdrop">
+        <div class="modal-card" style="max-width:740px" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>${esc(lang === 'en' ? 'Encrypted QR Transfer (SYBQR1 · E2E)' : 'انتقال رمزنگاری‌شده با QR (SYBQR1)')} — ${esc(nodeName)}</h3>
+            <button type="button" class="icon-btn" id="sybqr-close">✕</button>
+          </div>
+          <div class="modal-body qrs-layout">
+            <div class="qrs-preview-pane">
+              <div id="sybqr-preview" class="qrs-preview-box"></div>
+              <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px">
+                <button type="button" class="btn ghost small" id="sybqr-prev" disabled>${esc(lang === 'en' ? 'Prev' : 'قبلی')}</button>
+                <span id="sybqr-meta" class="ltr" style="font-size:12px;font-weight:700"></span>
+                <button type="button" class="btn ghost small" id="sybqr-next" disabled>${esc(lang === 'en' ? 'Next' : 'بعدی')}</button>
+              </div>
+            </div>
+            <div class="qrs-controls-pane">
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Encryption Password (min 6 chars)' : 'رمز عبور رمزنگاری (حداقل ۶ کاراکتر)')}</span>
+                <input type="password" class="input ltr" id="sybqr-pass" placeholder="••••••" autocomplete="off">
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn primary small" id="sybqr-gen">${esc(lang === 'en' ? 'Generate SYBQR1 Frames' : 'تولید فریم‌های SYBQR1')}</button>
+                <button type="button" class="btn ghost small" id="sybqr-copy-frames" disabled>${esc(lang === 'en' ? 'Copy All Frames' : 'کپی همه فریم‌ها')}</button>
+              </div>
+              <hr style="border:none;border-top:1px solid var(--border,rgba(255,255,255,0.1));margin:10px 0">
+              <label class="field">
+                <span>${esc(lang === 'en' ? 'Import from Android (SYBQR1 frames or JSON envelope)' : 'دریافت از اندروید (فریم‌های SYBQR1 یا بسته رمزنگاری‌شده)')}</span>
+                <textarea class="input ltr" id="sybqr-in" rows="4" placeholder="SYBQR1:1/3:abcdef:..."></textarea>
+              </label>
+              <button type="button" class="btn ghost small" id="sybqr-import">${esc(lang === 'en' ? 'Decrypt & Import' : 'رمزگشایی و ایمپورت')}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    renderFrame();
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    root.querySelector('#sybqr-close')?.addEventListener('click', close);
+    root.querySelector('#sybqr-backdrop')?.addEventListener('click', (e) => { if (e.target && e.target.id === 'sybqr-backdrop') close(); });
+    root.querySelector('#sybqr-prev')?.addEventListener('click', () => { if (frameIndex > 0) { frameIndex -= 1; renderFrame(); } });
+    root.querySelector('#sybqr-next')?.addEventListener('click', () => { if (frameIndex < frames.length - 1) { frameIndex += 1; renderFrame(); } });
+    root.querySelector('#sybqr-copy-frames')?.addEventListener('click', () => {
+      if (frames.length && typeof copyText === 'function') copyText(frames.join('\n'));
+    });
+    root.querySelector('#sybqr-gen')?.addEventListener('click', async () => {
+      const password = String(root.querySelector('#sybqr-pass')?.value || '');
+      if (password.length < 6) {
+        if (typeof toast === 'function') toast(lang === 'en' ? 'Password must be at least 6 characters.' : 'رمز عبور باید حداقل ۶ کاراکتر باشد.', 'err');
+        return;
+      }
+      try {
+        const res = await fetch('/api/v3/sync/qr-export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, text, nodeIds }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed');
+        frames = Array.isArray(data.frames) ? data.frames : [];
+        frameIndex = 0;
+        renderFrame();
+        if (typeof toast === 'function') toast(lang === 'en' ? `Generated ${frames.length} encrypted frame(s)` : `${frames.length} فریم رمزنگاری‌شده ساخته شد`, 'ok');
+      } catch (err) {
+        if (typeof toast === 'function') toast(err.message, 'err');
+      }
+    });
+    root.querySelector('#sybqr-import')?.addEventListener('click', async () => {
+      const password = String(root.querySelector('#sybqr-pass')?.value || '');
+      const payload = String(root.querySelector('#sybqr-in')?.value || '').trim();
+      if (password.length < 6 || !payload) {
+        if (typeof toast === 'function') toast(lang === 'en' ? 'Enter password and encrypted payload.' : 'رمز عبور و متن رمزنگاری‌شده را وارد کنید.', 'err');
+        return;
+      }
+      try {
+        const res = await fetch('/api/v3/sync/qr-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, payload }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed');
+        if (typeof toast === 'function') toast(lang === 'en' ? `Imported ${data.added || 0} config(s)` : `${data.added || 0} کانفیگ با موفقیت وارد شد`, 'ok');
+        close();
+      } catch (err) {
+        if (typeof toast === 'function') toast(err.message, 'err');
+      }
+    });
+  }
+
+  window.SayebanQRStudio = { openStudio, openEncryptedSyncModal, buildQrCardSvg, PALETTES };
 })();

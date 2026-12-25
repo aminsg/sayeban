@@ -74,17 +74,26 @@ class SayebanWidgetProvider : AppWidgetProvider() {
             val statusText = when (st.phase) {
                 TunnelPhase.CONNECTED -> {
                     val ping = st.realDelayMs?.let { " · ${it}ms" } ?: ""
-                    (if (fa) "متصل" else "Connected") + ping
+                    "· " + (if (fa) "متصل" else "Connected") + ping
                 }
-                TunnelPhase.CONNECTING -> if (fa) "در حال اتصال..." else "Connecting..."
-                TunnelPhase.ERROR -> if (fa) "خطای اتصال" else "Error"
-                TunnelPhase.DISCONNECTED -> if (fa) "قطع" else "Disconnected"
+                TunnelPhase.CONNECTING -> "· " + (if (fa) "در حال اتصال..." else "Connecting...")
+                TunnelPhase.ERROR -> "· " + (if (fa) "خطای اتصال" else "Error")
+                TunnelPhase.DISCONNECTED -> "· " + (if (fa) "قطع" else "Disconnected")
             }
 
             val metaText = when {
                 st.phase == TunnelPhase.CONNECTED && st.activeNodeName.isNotBlank() -> st.activeNodeName
-                selected != null -> selected.name
+                selected != null -> {
+                    val p = selected.pingMs?.takeIf { it > 0 }?.let { " · ${it}ms" } ?: ""
+                    selected.name + p
+                }
                 else -> if (fa) "سرور انتخاب نشده" else "No server selected"
+            }
+
+            val speedText = if (st.phase == TunnelPhase.CONNECTED) {
+                "↓ ${formatRate(st.rxSpeedBps)}  ↑ ${formatRate(st.txSpeedBps)}"
+            } else {
+                if (fa) "برای اتصال روی دکمه بزنید" else "Tap button to connect"
             }
 
             val btnLabel = when (st.phase) {
@@ -93,16 +102,21 @@ class SayebanWidgetProvider : AppWidgetProvider() {
             }
 
             val statusColor = when (st.phase) {
-                TunnelPhase.CONNECTED -> 0xFF34D399.toInt()
-                TunnelPhase.CONNECTING -> 0xFFFBBF24.toInt()
-                TunnelPhase.ERROR -> 0xFFF87171.toInt()
-                TunnelPhase.DISCONNECTED -> 0xFF9CA3AF.toInt()
+                TunnelPhase.CONNECTED -> 0xFF2CC990.toInt()
+                TunnelPhase.CONNECTING -> 0xFFF7A11A.toInt()
+                TunnelPhase.ERROR -> 0xFFEF4444.toInt()
+                TunnelPhase.DISCONNECTED -> 0xFF94A3B8.toInt()
             }
 
             views.setTextViewText(R.id.widget_title, if (fa) "سایه‌بان" else "Sayeban")
             views.setTextViewText(R.id.widget_status, statusText)
             views.setTextColor(R.id.widget_status, statusColor)
             views.setTextViewText(R.id.widget_meta, metaText)
+            views.setTextViewText(R.id.widget_speed, speedText)
+            views.setTextColor(
+                R.id.widget_speed,
+                if (st.phase == TunnelPhase.CONNECTED) 0xFF22D3EE.toInt() else 0xFF64748B.toInt()
+            )
             views.setTextViewText(R.id.widget_toggle_btn, btnLabel)
 
             val openIntent = PendingIntent.getActivity(
@@ -121,6 +135,12 @@ class SayebanWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_toggle_btn, toggleIntent)
             return views
+        }
+
+        private fun formatRate(bps: Long): String = when {
+            bps >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB/s", bps / 1_048_576.0)
+            bps >= 1_024L -> String.format(java.util.Locale.US, "%.0f KB/s", bps / 1_024.0)
+            else -> "${bps.coerceAtLeast(0L)} B/s"
         }
     }
 }

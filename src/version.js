@@ -17,6 +17,57 @@ const APP_VERSION = readPackageVersion();
 
 const CHANGELOG = [
   {
+    version: '4.2.0',
+    date: '2026-12-25',
+    titleFa: 'سایه‌بان ۴.۲ — رابط مدرن موبایل Sayeban Air (سرعت‌سنج زنده)، بنچمارک ۵ سرور برتر، تعویض خودکار پروفایل شبکه، ادغام Termux و پنل ابری v4.2',
+    titleEn: 'Sayeban 4.2 — Modern Sayeban Air Mobile UI (Animated Speedometer Gauge), Top-5 Real Benchmark, Auto-Switch Network Profiles, Termux Integration & Cloud Panel v4.2',
+    categories: [
+      { key: 'feat', labelFa: 'ویژگی‌های جدید', labelEn: 'New Features' },
+      { key: 'ui', labelFa: 'ظاهر و تجربه کاربری', labelEn: 'UI & UX' },
+      { key: 'ops', labelFa: 'نسخه‌ها و مستندات', labelEn: 'Docs & Release' },
+    ],
+    changesFa: [
+      '[ui] طراحی مدرن موبایل Sayeban Air (روشن و تیره) با پس‌زمینه آرام #F4F7FA، کارت‌های گرد، دکمه کهربایی، سرعت‌سنج قوسی متحرک Canvas (0..220 MAX)، نوار سه‌تایی Telemetry (Loss / Latency / Jitter)، نشانگر سه‌خطی آنتن، ستاره علاقه‌مندی‌ها، تیک زمردی، کارت Hero در تنظیمات و نوار ناوبری شناور در کنار حفظ هر ۲۸ تم کلاسیک.',
+      '[feat] بنچمارک واقعی ۵ سرور برتر (اسکن TCP ← اندازه‌گیری چندنمونه‌ای Jitter/Loss + پینگ HTTP ← رتبه‌بندی و انتخاب هوشمند سریع‌ترین سرور).',
+      '[feat] تعویض خودکار پروفایل شبکه (Wi-Fi ↔ 4G/5G/اپراتور) با NetworkCallback بومی اندروید و کلید روشن/خاموش در تنظیمات.',
+      '[feat] ادغام تک‌لمسی Termux در تب هسته‌ها برای کپی اسکریپت کامل نصب/اجرا و بازکردن مستقیم Termux.',
+      '[ops] همگام‌سازی کامل نسخه ۴.۲.۰ (40200)، حذف بخش Roadmap از مستندات و به‌روزرسانی پنل ابری و تست‌ها.',
+    ],
+    changesEn: [
+      '[ui] Introduced modern Sayeban Air Light/Dark mobile design (#F4F7FA airy canvas, rounded cards, warm amber pill CTA, animated Canvas semicircular Speedometer Gauge, 3-column Telemetry Tray, 3-bar signal strength indicator, favorite stars, emerald checkmark, hero Settings card, and floating rounded NavigationBar) while preserving all 28 classic theme presets.',
+      '[feat] Added Top-5 Real Benchmark (TCP scan → multi-sample jitter/loss + HTTP latency on top 5 → ranked score & best server selection).',
+      '[feat] Added Smart Network Profile Auto-Switch (Wi-Fi ↔ 4G/5G/operator) via native Android NetworkCallback with a Settings toggle.',
+      '[feat] Added 1-tap Termux integration in the Cores tab to copy the full install/run script and launch Termux directly.',
+      '[ops] Bumped version to 4.2.0 (40200), removed legacy Roadmap sections from READMEs, and updated Cloud Panel headers and tests.',
+    ],
+  },
+  {
+    version: '4.1.0',
+    date: '2026-12-24',
+    titleFa: 'سایه‌بان ۴.۱ — پنل ابری حرفه‌ای ۶ تبی (۲۸ تم، چندکاربره KV، Fragment/uTLS، ربات تلگرام و پشتیبان‌گیری)، قوانین GeoIP/GeoSite، همگام‌سازی رمزنگاری‌شده AES-256 و libbox v1.12',
+    titleEn: 'Sayeban 4.1 — 6-Tab Cloud Panel Pro (28 Themes, KV Multi-User Quotas, Fragment/uTLS, Telegram Bot, Backup), GeoIP/GeoSite Rules, AES-256 Sync & libbox v1.12',
+    categories: [
+      { key: 'feat', labelFa: 'ویژگی‌های جدید', labelEn: 'New Features' },
+      { key: 'sec', labelFa: 'ضدسانسور و امنیت', labelEn: 'Anti-DPI & Security' },
+      { key: 'ops', labelFa: 'بسته‌بندی و ساخت', labelEn: 'Build & Packaging' },
+      { key: 'fix', labelFa: 'پایداری و بهبود', labelEn: 'Stability & Fixes' },
+    ],
+    changesFa: [
+      '[feat] ارتقای «پنل ابری حرفه‌ای سایه‌بان» (Sayeban Cloud Panel Pro v4.1) در وب، بک‌اند و اندروید به داشبورد ۶ تبی (نمای کلی، کاربران و سهمیه، اشتراک‌ها، Fragment/TLS، ربات تلگرام و پشتیبان‌گیری) با هر ۲۸ تم سایه‌بان، چرخش ProxyIP، تنظیم uTLS/ALPN/Fragment، SHA-224 خالص JS داخل Worker، ۶ فرمت اشتراک (URI / Base64 / sing-box / Clash / Fragment / WARP)، تست زنده /health، ارسال زنده تنظیمات به KV بدون Deploy مجدد و اتصال مستقیم به نتایج اسکنر IP تمیز.',
+      '[feat] افزودن پشتیبانی اختیاری قوانین GeoIP/GeoSite (.srs) و مسدودسازی تبلیغات (geosite-ir، geoip-ir، geosite-ads با download_detour: proxy) در هسته sing-box اندروید.',
+      '[feat] افزودن همگام‌سازی رمزنگاری‌شده سرتاسری (AES-256-GCM + PBKDF2-HMAC-SHA256) در اندروید، پیش‌تنظیم «بانک‌های ایرانی و داخلی» در تونل تفکیکی برنامه‌ها، دکمه «معافیت از بهینه‌سازی باتری (Doze)»، پیش‌تنظیم‌های سریع DNS (1.1.1.1، 8.8.8.8، 9.9.9.9، شکن، 403، AliDNS) و دکمه «گزارش ایمن» (حذف خودکار کلید/توکن/UUID).',
+      '[ops] ارتقای پیش‌فرض sing_box_ref در ورک‌فلوهای Android و Release به v1.12.0 برای پشتیبانی بومی TLS Fragment در libbox و رفع هشدارهای deprecation کاتلین (TileService API 34+ و آیکون‌های AutoMirrored).',
+      '[fix] بهبود رفتار probe پینگ و IP خروجی در اندروید هنگام غیرفعال بودن پروکسی محلی و به‌روزرسانی کامل ترجمه‌ها و تولتیپ‌های فارسی و انگلیسی.',
+    ],
+    changesEn: [
+      '[feat] Upgraded Sayeban Cloud Panel Pro v4.1 across Web, API, and Android with a 6-tab embedded Worker dashboard (Overview, Users & Quotas, Subscriptions, Fragment/TLS, Telegram Bot, Backup), all 28 Sayeban themes, rotating ProxyIP pool, uTLS/ALPN/Fragment presets, pure-JS SHA-224 inside Worker, 6 subscription formats (URI / Base64 / sing-box / Clash / Fragment / WARP), live /health probe, no-redeploy KV live push, and direct Clean IP Scanner import.',
+      '[feat] Added optional remote GeoIP/GeoSite (.srs) and ad-block rule-sets (geosite-ir, geoip-ir, geosite-ads via download_detour: proxy) in Android sing-box builder.',
+      '[feat] Added pure-JVM E2E Encrypted Sync (AES-256-GCM + PBKDF2-HMAC-SHA256), Iran Banks & Local Split-Tunnel preset, Doze battery optimization exemption shortcut, DNS quick presets (1.1.1.1, 8.8.8.8, 9.9.9.9, Shecan, 403, AliDNS), and 1-click Copy Safe Diagnostics (redacts UUIDs/tokens/URIs).',
+      '[ops] Upgraded default sing_box_ref in Android and Release GitHub workflows to v1.12.0 (enabling native TLS Fragment in libbox) and resolved Kotlin deprecation warnings (TileService API 34+ PendingIntent & AutoMirrored icons).',
+      '[fix] Improved honest real-delay/exit-IP probe logging when Local Mixed Proxy is disabled on Android, and updated complete FA/EN translations and tooltips.',
+    ],
+  },
+  {
     version: '4.0.0',
     date: '2026-12-24',
     titleFa: 'سایه‌بان ۴.۰ — پنل ابری اختصاصی سایه‌بان (استقرار تک‌کلیک کلودفلیر)، ۲۸ تم با حفظ پوسته، رفع کامل Firefox VPN روی ویندوز و همتایی اندروید',

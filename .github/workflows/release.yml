@@ -29,7 +29,7 @@ on:
       sing_box_ref:
         description: 'SagerNet/sing-box tag/branch for Android libbox.aar'
         required: false
-        default: 'v1.11.4'
+        default: 'v1.12.0'
         type: string
       include_macos:
         description: 'Also build macOS (arm64) package'
@@ -158,11 +158,11 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-libbox-${{ runner.os }}-${{ github.event.inputs.sing_box_ref || 'v1.11.4' }}
+          key: go-libbox-${{ runner.os }}-${{ github.event.inputs.sing_box_ref || 'v1.12.0' }}
 
       - name: Build libbox.aar from SagerNet/sing-box
         env:
-          SING_BOX_REF: ${{ github.event.inputs.sing_box_ref || 'v1.11.4' }}
+          SING_BOX_REF: ${{ github.event.inputs.sing_box_ref || 'v1.12.0' }}
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           mkdir -p android/app/libs

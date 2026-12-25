@@ -31,7 +31,7 @@ object SubscriptionFetcher {
                 connectTimeout = 12_000
                 readTimeout = 15_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Sayeban-Android/4.0.0")
+                setRequestProperty("User-Agent", "Sayeban-Android/4.2.0")
             }
             val code = conn.responseCode
             if (code !in 200..299) {
