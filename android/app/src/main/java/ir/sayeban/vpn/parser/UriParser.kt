@@ -43,14 +43,65 @@ object UriParser {
             ProtocolType.VMESS -> parseVmess(line, subscriptionId)
             ProtocolType.TROJAN -> parseTrojan(line, subscriptionId)
             ProtocolType.SHADOWSOCKS -> parseShadowsocks(line, subscriptionId)
+            ProtocolType.HYSTERIA -> parseHysteriaV1(line, subscriptionId)
             ProtocolType.HYSTERIA2 -> parseHysteria2(line, subscriptionId)
             ProtocolType.TUIC -> parseTuic(line, subscriptionId)
             ProtocolType.ANYTLS -> parseAnyTls(line, subscriptionId)
+            ProtocolType.SHADOWTLS -> parseShadowTls(line, subscriptionId)
             ProtocolType.SOCKS -> parseProxyUri(line, ProtocolType.SOCKS, 1080, subscriptionId)
             ProtocolType.HTTP -> parseProxyUri(line, ProtocolType.HTTP, 8080, subscriptionId)
             ProtocolType.WIREGUARD -> parseWireGuardUri(line, subscriptionId)
             ProtocolType.OPENVPN -> null
         }
+    }
+
+    private fun parseHysteriaV1(raw: String, subscriptionId: String?): NodeItem? {
+        val uri = URI(sanitizeUri(raw))
+        val host = uri.host ?: return null
+        val port = if (uri.port > 0) uri.port else 443
+        val q = parseQuery(uri.rawQuery)
+        val name = decodeComponent(uri.rawFragment).ifBlank { "Hysteria $host:$port" }
+        val auth = q["auth"].orEmpty().ifBlank { q["auth_str"].orEmpty() }.ifBlank { decodeComponent(uri.userInfo.orEmpty()) }
+        return NodeItem(
+            name = name,
+            protocol = ProtocolType.HYSTERIA,
+            server = host,
+            port = port,
+            rawUri = raw,
+            subscriptionId = subscriptionId,
+            password = auth,
+            tls = true,
+            sni = q["peer"].orEmpty().ifBlank { q["sni"].orEmpty() }.ifBlank { host },
+            alpn = q["alpn"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+            insecure = q["insecure"] == "1" || q["insecure"] == "true" || q["allowInsecure"] == "1",
+            obfsType = if (q["obfs"].orEmpty().isNotBlank() || q["obfsParam"].orEmpty().isNotBlank()) "salamander" else "",
+            obfsPassword = q["obfsParam"].orEmpty().ifBlank { q["obfs"].orEmpty() },
+            upMbps = q["upmbps"]?.toIntOrNull()?.coerceIn(1, 2000) ?: 20,
+            downMbps = q["downmbps"]?.toIntOrNull()?.coerceIn(1, 2000) ?: 100
+        )
+    }
+
+    private fun parseShadowTls(raw: String, subscriptionId: String?): NodeItem? {
+        val uri = URI(sanitizeUri(raw))
+        val host = uri.host ?: return null
+        val port = if (uri.port > 0) uri.port else 443
+        val q = parseQuery(uri.rawQuery)
+        val name = decodeComponent(uri.rawFragment).ifBlank { "ShadowTLS $host:$port" }
+        val ver = q["version"]?.toIntOrNull()?.coerceIn(1, 3) ?: 3
+        val password = decodeComponent(uri.userInfo.orEmpty()).ifBlank { q["password"].orEmpty() }
+        return NodeItem(
+            name = name,
+            protocol = ProtocolType.SHADOWTLS,
+            server = host,
+            port = port,
+            rawUri = raw,
+            subscriptionId = subscriptionId,
+            password = password,
+            tls = true,
+            sni = q["sni"].orEmpty().ifBlank { host },
+            fingerprint = q["fp"].orEmpty(),
+            shadowTlsVersion = ver
+        )
     }
 
     private fun parseAnyTls(raw: String, subscriptionId: String?): NodeItem? {
@@ -222,7 +273,9 @@ object UriParser {
             alpn = q["alpn"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
             insecure = q["insecure"] == "1" || q["insecure"] == "true",
             obfsType = q["obfs"].orEmpty(),
-            obfsPassword = q["obfs-password"].orEmpty()
+            obfsPassword = q["obfs-password"].orEmpty(),
+            hopPorts = q["mport"].orEmpty().ifBlank { q["hop-ports"].orEmpty() },
+            hopInterval = q["hop-interval"].orEmpty().ifBlank { if (q["mport"].isNullOrBlank()) "" else "30s" }
         )
     }
 

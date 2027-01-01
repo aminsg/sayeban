@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { parseDomainEntries, cleanPort, resolveBootstrapIp, normalizeSiteProfiles } = require('./config');
+const { pickRotatedFingerprint } = require('./anti-dpi-v43');
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -42,9 +43,12 @@ function buildXrayStreamSettings(ob, pattng, settings, detourTag) {
   const tls = ob.tls && ob.tls.enabled ? ob.tls : null;
   if (tls && tls.reality && tls.reality.enabled) {
     stream.security = 'reality';
-    const fp = (tls.utls && tls.utls.fingerprint && tls.utls.fingerprint !== 'unsafe' && !(pattng && pattng.unsafeFingerprint))
+    const baseFp = (tls.utls && tls.utls.fingerprint && tls.utls.fingerprint !== 'unsafe' && !(pattng && pattng.unsafeFingerprint))
       ? tls.utls.fingerprint
       : 'chrome';
+    const fp = (settings && settings.utlsRotation && !(pattng && pattng.unsafeFingerprint))
+      ? pickRotatedFingerprint(ob.server || '', baseFp)
+      : baseFp;
     stream.realitySettings = {
       serverName: tls.server_name || ob.server,
       publicKey: tls.reality.public_key || '',
@@ -60,7 +64,10 @@ function buildXrayStreamSettings(ob, pattng, settings, detourTag) {
     if (Array.isArray(tls.alpn) && tls.alpn.length) {
       tlsSet.alpn = tls.alpn.slice();
     }
-    const fp = tls.utls && tls.utls.fingerprint;
+    const rawFp = tls.utls && tls.utls.fingerprint;
+    const fp = (settings && settings.utlsRotation && rawFp !== 'unsafe' && !(pattng && pattng.unsafeFingerprint))
+      ? pickRotatedFingerprint(ob.server || '', rawFp || 'chrome')
+      : rawFp;
     if (fp && fp !== 'unsafe' && !(pattng && pattng.unsafeFingerprint)) {
       tlsSet.fingerprint = fp;
     }
@@ -380,11 +387,22 @@ function buildXrayConfig(state, opts = {}) {
   if (hasI2p) addSocksSidecar('i2p', i2pPort);
   if (hasIcmp) addSocksSidecar('icmp', icmpPort);
 
+  const fragPackets = ['tlshello', '1-3', '1-5', '1-1'].includes(String(settings.fragmentPackets || '').trim())
+    ? String(settings.fragmentPackets).trim()
+    : 'tlshello';
+  const fragRangeRe = /^\d{1,4}(?:-\d{1,4})?$/;
+  const fragLength = fragRangeRe.test(String(settings.fragmentLength || '').trim())
+    ? String(settings.fragmentLength).trim()
+    : '10-20';
+  const fragInterval = fragRangeRe.test(String(settings.fragmentInterval || '').trim())
+    ? String(settings.fragmentInterval).trim()
+    : '10-20';
+
   outbounds.push({
     tag: 'frag',
     protocol: 'freedom',
     settings: {
-      fragment: { packets: 'tlshello', length: '10-20', interval: '10-20' },
+      fragment: { packets: fragPackets, length: fragLength, interval: fragInterval },
     },
   });
   outbounds.push({ tag: 'direct', protocol: 'freedom', settings: { domainStrategy: 'UseIPv4' } });
@@ -426,6 +444,10 @@ function buildXrayConfig(state, opts = {}) {
   const adsSeed = readSeedDomains(resourcesDir, 'ads-domains.txt', FALLBACK_ADS);
 
   const routeRules = [];
+  if (settings.blockQuic) {
+    // Reject UDP/443 so browsers fall back to TCP+TLS where fragment/padding anti-DPI works cleanly.
+    routeRules.push({ type: 'field', network: 'udp', port: '443', outboundTag: 'block' });
+  }
   const blockedLan = Array.isArray(settings.blockedLanIps) ? settings.blockedLanIps : [];
   const blockedLanCidrs = blockedLan
     .map((ip) => String(ip || '').trim())

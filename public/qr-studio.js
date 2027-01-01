@@ -403,6 +403,7 @@
       const prevBtn = root.querySelector('#sybqr-prev');
       const nextBtn = root.querySelector('#sybqr-next');
       const copyBtn = root.querySelector('#sybqr-copy-frames');
+      const playBtn = root.querySelector('#sybqr-play');
       if (!box) return;
       if (!frames.length) {
         box.innerHTML = `<div class="qr-fallback">${esc(lang === 'en' ? 'Enter a password (min 6 chars) and generate encrypted frames compatible with Sayeban Android.' : 'رمز عبور (حداقل ۶ کاراکتر) را وارد کنید تا فریم‌های رمزنگاری‌شده سازگار با نسخه اندروید سایه‌بان ساخته شوند.')}</div>`;
@@ -410,6 +411,7 @@
         if (prevBtn) prevBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
         if (copyBtn) copyBtn.disabled = true;
+        if (playBtn) playBtn.disabled = true;
         return;
       }
       const cur = frames[frameIndex];
@@ -419,6 +421,7 @@
       if (prevBtn) prevBtn.disabled = frameIndex <= 0;
       if (nextBtn) nextBtn.disabled = frameIndex >= frames.length - 1;
       if (copyBtn) copyBtn.disabled = false;
+      if (playBtn) playBtn.disabled = frames.length <= 1;
     };
 
     root.hidden = false;
@@ -432,10 +435,16 @@
           <div class="modal-body qrs-layout">
             <div class="qrs-preview-pane">
               <div id="sybqr-preview" class="qrs-preview-box"></div>
-              <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px">
+              <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px;flex-wrap:wrap">
                 <button type="button" class="btn ghost small" id="sybqr-prev" disabled>${esc(lang === 'en' ? 'Prev' : 'قبلی')}</button>
                 <span id="sybqr-meta" class="ltr" style="font-size:12px;font-weight:700"></span>
                 <button type="button" class="btn ghost small" id="sybqr-next" disabled>${esc(lang === 'en' ? 'Next' : 'بعدی')}</button>
+                <button type="button" class="btn ghost small" id="sybqr-play" disabled>${esc(lang === 'en' ? '▶ Play' : '▶ پخش خودکار')}</button>
+                <select class="input select-compact ltr" id="sybqr-speed" style="width:auto;padding:4px 8px;font-size:12px">
+                  <option value="800">0.8s</option>
+                  <option value="1200" selected>1.2s</option>
+                  <option value="2000">2.0s</option>
+                </select>
               </div>
             </div>
             <div class="qrs-controls-pane">
@@ -459,12 +468,36 @@
       </div>
     `;
 
+    let playTimer = null;
+    const stopAutoPlay = () => {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      const playBtn = root.querySelector('#sybqr-play');
+      if (playBtn) playBtn.textContent = lang === 'en' ? '▶ Play' : '▶ پخش خودکار';
+    };
+    const startAutoPlay = () => {
+      if (frames.length <= 1) return;
+      stopAutoPlay();
+      const delayMs = Number(root.querySelector('#sybqr-speed')?.value) || 1200;
+      const playBtn = root.querySelector('#sybqr-play');
+      if (playBtn) playBtn.textContent = lang === 'en' ? '⏸ Pause' : '⏸ توقف';
+      playTimer = setInterval(() => {
+        if (!frames.length) return stopAutoPlay();
+        frameIndex = (frameIndex + 1) % frames.length;
+        renderFrame();
+      }, delayMs);
+    };
+
     renderFrame();
-    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    const close = () => { stopAutoPlay(); root.hidden = true; root.innerHTML = ''; };
     root.querySelector('#sybqr-close')?.addEventListener('click', close);
     root.querySelector('#sybqr-backdrop')?.addEventListener('click', (e) => { if (e.target && e.target.id === 'sybqr-backdrop') close(); });
-    root.querySelector('#sybqr-prev')?.addEventListener('click', () => { if (frameIndex > 0) { frameIndex -= 1; renderFrame(); } });
-    root.querySelector('#sybqr-next')?.addEventListener('click', () => { if (frameIndex < frames.length - 1) { frameIndex += 1; renderFrame(); } });
+    root.querySelector('#sybqr-prev')?.addEventListener('click', () => { stopAutoPlay(); if (frameIndex > 0) { frameIndex -= 1; renderFrame(); } });
+    root.querySelector('#sybqr-next')?.addEventListener('click', () => { stopAutoPlay(); if (frameIndex < frames.length - 1) { frameIndex += 1; renderFrame(); } });
+    root.querySelector('#sybqr-play')?.addEventListener('click', () => { if (playTimer) stopAutoPlay(); else startAutoPlay(); });
+    root.querySelector('#sybqr-speed')?.addEventListener('change', () => { if (playTimer) startAutoPlay(); });
     root.querySelector('#sybqr-copy-frames')?.addEventListener('click', () => {
       if (frames.length && typeof copyText === 'function') copyText(frames.join('\n'));
     });

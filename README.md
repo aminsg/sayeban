@@ -10,11 +10,11 @@ Multi-core proxy/VPN client, evidence-based censorship diagnostics lab, and resi
 
 [**English**](README.md) · [**فارسی (Persian)**](README.fa.md) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md) · [**GitHub Launch Kit**](docs/GITHUB_DISCOVERABILITY.md)
 
-![Version](https://img.shields.io/badge/version-4.2.0-2dd4bf?style=flat-square&labelColor=0f172a)
+![Version](https://img.shields.io/badge/version-4.3.0-2dd4bf?style=flat-square&labelColor=0f172a)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-22d3ee?style=flat-square&labelColor=0f172a)
 ![Engines](https://img.shields.io/badge/cores-5%20engines-818cf8?style=flat-square&labelColor=0f172a)
 ![Themes](https://img.shields.io/badge/themes-28%20presets%20%2B%20random-f472b6?style=flat-square&labelColor=0f172a)
-![Tests](https://img.shields.io/badge/tests-189%20passed%20%7C%202%20skipped-10b981?style=flat-square&labelColor=0f172a)
+![Tests](https://img.shields.io/badge/tests-215%20passed%20%7C%202%20skipped-10b981?style=flat-square&labelColor=0f172a)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-64748b?style=flat-square&labelColor=0f172a)
 
 </div>

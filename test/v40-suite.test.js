@@ -44,7 +44,7 @@ test('Sayeban Cloud Panel Pro v4.1: generates full 6-tab branded bundle with 28 
     enableCoverPage: true,
     ports: [443, 2053, 8443, 99999],
   });
-  assert.equal(b.version, '4.2.0');
+  assert.equal(b.version, '4.3.0');
   assert.equal(b.brand, 'Sayeban Cloud Panel');
   assert.deepEqual(b.ports, [443, 2053, 8443]);
   assert.deepEqual(b.proxyIps, ['proxy1.example.net', 'proxy2.example.net']);
@@ -212,8 +212,8 @@ test('Themes v4.0: 28 presets on Web & Android and layout skin preserved on ever
 test('i18n & tooltips v4.1: complete bilingual coverage for Cloud Panel Pro and isolated Firefox VPN', () => {
   const i18n = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'i18n.js'), 'utf8');
   const tips = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'tooltips.js'), 'utf8');
-  assert.ok(i18n.includes('v4.2.0 Pro'));
-  assert.ok(i18n.includes('۴.۲.۰'));
+  assert.ok(i18n.includes('v4.3.0 Pro'));
+  assert.ok(i18n.includes('۴.۳.۰'));
   assert.equal((i18n.match(/cloudPanel:/g) || []).length, 2);
   for (const sel of [
     '#scp-deploy-btn', '#scp-verify-btn', '#scp-gen-btn', '#scp-proxy-ip', '#scp-clean-ips',
@@ -262,7 +262,7 @@ test('HTTP v4.0 endpoints: cloud-panel meta/generate and firefox isolated-port s
     const meta = await reqJson('GET', '/api/v3/cloud-panel/meta');
     assert.equal(meta.status, 200);
     assert.equal(meta.json.brand, 'Sayeban Cloud Panel');
-    assert.equal(meta.json.version, '4.2.0');
+    assert.equal(meta.json.version, '4.3.0');
     assert.equal(meta.json.themes.length, 28);
     assert.ok(Array.isArray(meta.json.utlsFingerprints) && meta.json.utlsFingerprints.includes('chrome'));
     assert.ok(Array.isArray(meta.json.alpnOptions) && meta.json.alpnOptions.includes('http/1.1'));

@@ -6,6 +6,13 @@ const net = require('net');
 const { domainToASCII } = require('url');
 const { ensureDir } = require('./paths');
 const { BLACKOUT_ESSENTIAL_DOMAINS, BLACKOUT_BLOCK_DOMAINS } = require('./circumvention-extra');
+const {
+  pickRotatedFingerprint,
+  buildAnyTlsPaddingScheme,
+  normalizeHopPorts,
+  normalizeHopInterval,
+  buildDnsPoolServers,
+} = require('./anti-dpi-v43');
 
 function resolveBootstrapIp(settings) {
   const raw = String((settings && settings.bootstrapDns) || '').trim();
@@ -513,6 +520,11 @@ function buildConfig(state, opts) {
     if (ob.tls && ob.tls.enabled) {
       if ((ob.tls.utls && ob.tls.utls.fingerprint === 'unsafe') || (pattng && pattng.unsafeFingerprint)) {
         delete ob.tls.utls;
+      } else if (settings.utlsRotation) {
+        ob.tls.utls = {
+          enabled: true,
+          fingerprint: pickRotatedFingerprint(node.id || ob.server || '', (ob.tls.utls && ob.tls.utls.fingerprint) || 'chrome'),
+        };
       }
       if (pattng && Array.isArray(pattng.cipherSuites) && pattng.cipherSuites.length) {
         const SINGBOX_CIPHERS = new Set([
@@ -526,6 +538,13 @@ function buildConfig(state, opts) {
         ]);
         const validSuites = pattng.cipherSuites.filter((c) => SINGBOX_CIPHERS.has(c));
         if (validSuites.length) ob.tls.cipher_suites = validSuites;
+      }
+      const rawEch = node.echConfig || (pattng && pattng.ech) || '';
+      if (rawEch && !(ob.tls.reality && ob.tls.reality.enabled)) {
+        const cleanEch = String(rawEch).trim().replace(/^["']|["']$/g, '').replace(/\s+/g, '');
+        if (/^[A-Za-z0-9+/=_-]{24,}$/.test(cleanEch)) {
+          ob.tls.ech = { enabled: true, config: [cleanEch] };
+        }
       }
     }
 
@@ -541,13 +560,16 @@ function buildConfig(state, opts) {
         ob.tls.record_fragment = true;
       }
     }
-    if (ob.type === 'anytls' && (settings.fragmentEnabled || settings.recordFragment) && !Array.isArray(ob.padding_scheme)) {
-      ob.padding_scheme = [
-        'stop=8',
-        '0=30-30',
-        '1=100-400',
-        '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000',
-      ];
+    if (ob.type === 'anytls' && (settings.fragmentEnabled || settings.recordFragment || settings.paddingProfile) && !Array.isArray(ob.padding_scheme)) {
+      ob.padding_scheme = buildAnyTlsPaddingScheme(settings.paddingProfile || 'balanced');
+    }
+    if (ob.type === 'hysteria2' && (ob.server_ports || node.hopPorts)) {
+      const hop = normalizeHopPorts(ob.server_ports || node.hopPorts);
+      if (hop.singBox.length) {
+        ob.server_ports = hop.singBox;
+        ob.hop_interval = normalizeHopInterval(ob.hop_interval || node.hopInterval || '30s');
+        delete ob.server_port;
+      }
     }
 
     // Multiplexing (only valid on non-Vision TCP outbounds)
@@ -635,6 +657,10 @@ function buildConfig(state, opts) {
   if (settings.blockQuic) {
     // Reject UDP/443 so browsers fall back to TCP+TLS where fragment/padding anti-DPI works cleanly.
     routeRules.push({ network: 'udp', port: 443, action: 'reject' });
+  }
+  if (settings.blockDnsLeakUdp53 || settings.dnsPoolEnabled) {
+    // Block stray plaintext UDP/53 leaks after TUN hijack-dns runs.
+    routeRules.push({ network: 'udp', port: 53, action: 'reject' });
   }
   const blockedLan = Array.isArray(settings.blockedLanIps) ? settings.blockedLanIps : [];
   const blockedLanCidrs = blockedLan
@@ -748,6 +774,16 @@ function buildConfig(state, opts) {
       domain_resolver: bootstrapTag,
     },
   ];
+  if (settings.dnsPoolEnabled) {
+    const poolEntries = buildDnsPoolServers({
+      pool: Array.isArray(settings.dnsPool) && settings.dnsPool.length ? settings.dnsPool : undefined,
+      detour: dnsDetour,
+      bootstrapTag,
+    });
+    for (const pe of poolEntries) {
+      if (!dnsServers.some((s) => s.tag === pe.tag)) dnsServers.push(pe);
+    }
+  }
   const dnsRules = [];
   for (const sp of siteProfiles) {
     if (sp.dns && net.isIP(sp.dns)) {

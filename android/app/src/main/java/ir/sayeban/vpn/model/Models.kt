@@ -7,9 +7,11 @@ enum class ProtocolType(val label: String) {
     VMESS("VMess"),
     TROJAN("Trojan"),
     SHADOWSOCKS("SS"),
+    HYSTERIA("Hysteria"),
     HYSTERIA2("Hysteria2"),
     TUIC("TUIC"),
     ANYTLS("AnyTLS"),
+    SHADOWTLS("ShadowTLS"),
     SOCKS("SOCKS5"),
     HTTP("HTTP"),
     WIREGUARD("WireGuard"),
@@ -21,9 +23,11 @@ enum class ProtocolType(val label: String) {
             "vmess" -> VMESS
             "trojan" -> TROJAN
             "ss", "shadowsocks" -> SHADOWSOCKS
+            "hy", "hysteria" -> HYSTERIA
             "hy2", "hysteria2" -> HYSTERIA2
             "tuic" -> TUIC
             "anytls" -> ANYTLS
+            "shadowtls" -> SHADOWTLS
             "socks", "socks5", "socks5h" -> SOCKS
             "http", "https" -> HTTP
             "wg", "wireguard" -> WIREGUARD
@@ -105,11 +109,16 @@ data class NodeItem(
     val echConfig: String = "",
     val cipherSuites: String = "",
     val fragmentMode: String = "",
-    // Hysteria2 / TUIC / AnyTLS
+    // Hysteria / Hysteria2 / TUIC / AnyTLS / ShadowTLS
     val obfsType: String = "",
     val obfsPassword: String = "",
     val congestionControl: String = "",
     val paddingScheme: String = "",
+    val shadowTlsVersion: Int = 3,
+    val upMbps: Int = 0,
+    val downMbps: Int = 0,
+    val hopPorts: String = "",
+    val hopInterval: String = "",
     // WireGuard
     val privateKey: String = "",
     val peerPublicKey: String = "",
@@ -183,14 +192,19 @@ data class SayebanSettings(
     val bootstrapDns: String = "1.1.1.1",
     val splitDns: SplitDnsConfig = SplitDnsConfig(),
     val geoRulesEnabled: Boolean = false,
+    val fakeIpEnabled: Boolean = false,
     val ipv6Enabled: Boolean = false,
     val mtu: Int = 1400,
     val mixedPort: Int = 10808,
     val localProxyEnabled: Boolean = true,
     val fragmentEnabled: Boolean = false,
     val blockQuic: Boolean = false,
+    val utlsRotation: Boolean = false,
+    val dnsPoolEnabled: Boolean = false,
+    val blockDnsLeakUdp53: Boolean = false,
+    val paddingProfile: String = "balanced",
     val autoConnectOnBoot: Boolean = false,
-    // Reliability, automation & quotas (v4.2.0)
+    // Reliability, automation & quotas (v4.3.0)
     val autoFailoverEnabled: Boolean = true,
     val autoSwitchOperatorProfile: Boolean = true,
     val subAutoRefreshHours: Int = 0, // 0=Off, 6, 12, 24

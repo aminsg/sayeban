@@ -463,6 +463,15 @@ function parseHysteria2(line) {
   if (obfs && obfs !== 'none') {
     out.obfs = { type: obfs, password: params.get('obfs-password') || params.get('obfs_password') || '' };
   }
+  const mport = params.get('mport') || params.get('hop-ports') || params.get('hop_ports') || '';
+  if (mport) {
+    const { normalizeHopPorts, normalizeHopInterval } = require('./anti-dpi-v43');
+    const hop = normalizeHopPorts(mport);
+    if (hop.singBox.length) {
+      out.server_ports = hop.singBox;
+      out.hop_interval = normalizeHopInterval(params.get('hop-interval') || params.get('hop_interval') || '30s');
+    }
+  }
   return {
     protocol: 'hysteria2',
     name: nameFrom(url, `Hysteria2 ${host}:${port}`),

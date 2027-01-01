@@ -547,6 +547,7 @@ function generateSayebanCloudPanelBundle({
   alpn = 'http/1.1',
   egressLabel = '',
   panelTitle = 'Sayeban Cloud Panel',
+  backupDomains = [],
 } = {}) {
   const safeName = SAFE_WORKER_NAME_RE.test(String(workerName || '').trim().toLowerCase())
     ? String(workerName).trim().toLowerCase()
@@ -588,7 +589,7 @@ function generateSayebanCloudPanelBundle({
   };
 
   const defaultConfig = {
-    version: '4.2.0',
+    version: '4.3.0',
     panelTitle: String(panelTitle || 'Sayeban Cloud Panel').slice(0, 64),
     uuid: finalUuid,
     trojanPass: finalTrojanPass,
@@ -612,6 +613,7 @@ function generateSayebanCloudPanelBundle({
     fragment: safeFrag,
     egressLabel: String(egressLabel || '').slice(0, 32),
     coverPage: enableCoverPage !== false,
+    backupDomains: sanitizeHostList(Array.isArray(backupDomains) ? backupDomains : [], [], 8),
   };
 
   const panelHtml = buildWorkerPanelHtml({
@@ -801,54 +803,58 @@ function buildLinks(cfg, originHost, userOverride = null) {
   const wsClientPath = cfg.wsPath + '?ed=2048';
   const trClientPath = cfg.trojanPath + '?ed=2048';
   const targets = cfg.cleanIps.length ? cfg.cleanIps : [originHost];
-  for (const addr of targets) {
+  const sniHosts = Array.from(new Set([originHost, ...(Array.isArray(cfg.backupDomains) ? cfg.backupDomains.filter(Boolean) : [])]));
+  for (const sniHost of sniHosts) {
+   for (const addr of targets) {
     for (const port of cfg.ports) {
-      const label = tagPrefix + '-' + addr.replace(/[^a-zA-Z0-9.-]/g, '') + '-' + port;
+      const relayTag = sniHost === originHost ? '' : '-R';
+      const label = tagPrefix + relayTag + '-' + addr.replace(/[^a-zA-Z0-9.-]/g, '') + '-' + port;
       if (cfg.protocols.vless) {
         const uri = 'vless://' + uId + '@' + addr + ':' + port
-          + '?encryption=none&security=tls&sni=' + encodeURIComponent(originHost)
+          + '?encryption=none&security=tls&sni=' + encodeURIComponent(sniHost)
           + '&fp=' + encodeURIComponent(fp) + '&alpn=' + alpnEnc
-          + '&type=ws&host=' + encodeURIComponent(originHost)
+          + '&type=ws&host=' + encodeURIComponent(sniHost)
           + '&path=' + encodeURIComponent(wsClientPath) + '#' + encodeURIComponent(label + '-VLESS');
         links.push(uri);
         outbounds.push({
           type: 'vless', tag: label + '-VLESS', server: addr, server_port: port, uuid: uId,
-          tls: { enabled: true, server_name: originHost, alpn: alpnList, utls: { enabled: true, fingerprint: fp } },
-          transport: { type: 'ws', path: wsClientPath, headers: { Host: originHost } },
+          tls: { enabled: true, server_name: sniHost, alpn: alpnList, utls: { enabled: true, fingerprint: fp } },
+          transport: { type: 'ws', path: wsClientPath, headers: { Host: sniHost } },
         });
         clashProxies.push({
           name: label + '-VLESS', type: 'vless', server: addr, port, uuid: uId, tls: true,
-          servername: originHost, 'client-fingerprint': fp, alpn: alpnList, network: 'ws',
-          'ws-opts': { path: wsClientPath, headers: { Host: originHost } },
+          servername: sniHost, 'client-fingerprint': fp, alpn: alpnList, network: 'ws',
+          'ws-opts': { path: wsClientPath, headers: { Host: sniHost } },
         });
         fragmentConfigs.push({
           remarks: label + '-VLESS-Frag',
           outbounds: [
             { tag: 'proxy', protocol: 'vless', settings: { vnext: [{ address: addr, port, users: [{ id: uId, encryption: 'none' }] }] },
-              streamSettings: { network: 'ws', security: 'tls', tlsSettings: { serverName: originHost, alpn: alpnList, fingerprint: fp }, wsSettings: { path: wsClientPath, headers: { Host: originHost } }, sockopt: { dialerProxy: 'fragment' } } },
+              streamSettings: { network: 'ws', security: 'tls', tlsSettings: { serverName: sniHost, alpn: alpnList, fingerprint: fp }, wsSettings: { path: wsClientPath, headers: { Host: sniHost } }, sockopt: { dialerProxy: 'fragment' } } },
             { tag: 'fragment', protocol: 'freedom', settings: { fragment: cfg.fragment || { packets: 'tlshello', length: '100-200', interval: '10-20' } } },
           ],
         });
       }
       if (cfg.protocols.trojan) {
         const uri = 'trojan://' + encodeURIComponent(tPass) + '@' + addr + ':' + port
-          + '?security=tls&sni=' + encodeURIComponent(originHost)
+          + '?security=tls&sni=' + encodeURIComponent(sniHost)
           + '&fp=' + encodeURIComponent(fp) + '&alpn=' + alpnEnc
-          + '&type=ws&host=' + encodeURIComponent(originHost)
+          + '&type=ws&host=' + encodeURIComponent(sniHost)
           + '&path=' + encodeURIComponent(trClientPath) + '#' + encodeURIComponent(label + '-Trojan');
         links.push(uri);
         outbounds.push({
           type: 'trojan', tag: label + '-Trojan', server: addr, server_port: port, password: tPass,
-          tls: { enabled: true, server_name: originHost, alpn: alpnList, utls: { enabled: true, fingerprint: fp } },
-          transport: { type: 'ws', path: trClientPath, headers: { Host: originHost } },
+          tls: { enabled: true, server_name: sniHost, alpn: alpnList, utls: { enabled: true, fingerprint: fp } },
+          transport: { type: 'ws', path: trClientPath, headers: { Host: sniHost } },
         });
         clashProxies.push({
           name: label + '-Trojan', type: 'trojan', server: addr, port, password: tPass,
-          sni: originHost, 'client-fingerprint': fp, alpn: alpnList, network: 'ws',
-          'ws-opts': { path: trClientPath, headers: { Host: originHost } },
+          sni: sniHost, 'client-fingerprint': fp, alpn: alpnList, network: 'ws',
+          'ws-opts': { path: trClientPath, headers: { Host: sniHost } },
         });
       }
     }
+   }
   }
   return { links, outbounds, clashProxies, fragmentConfigs };
 }
@@ -1132,7 +1138,7 @@ export default {
   ];
 
   return {
-    version: '4.2.0',
+    version: '4.3.0',
     provider: 'cloudflare',
     brand: 'Sayeban Cloud Panel',
     workerName: safeName,
@@ -1185,7 +1191,7 @@ function cfApiRequest({ method = 'GET', apiPath, apiToken, body = null, contentT
       method,
       headers: {
         Authorization: `Bearer ${apiToken}`,
-        'User-Agent': 'Sayeban-Cloud-Deployer/4.2.0',
+        'User-Agent': 'Sayeban-Cloud-Deployer/4.3.0',
         ...(body ? { 'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body) } : {}),
       },
       timeout: timeoutMs,

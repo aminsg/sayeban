@@ -553,6 +553,24 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onGoLogs = { showLogs = true },
                                         onApplyScenarioPreset = { viewModel.applyScenarioPreset(it) },
+                                        fakeIpEnabled = settings.fakeIpEnabled,
+                                        fragmentEnabled = settings.fragmentEnabled,
+                                        blockQuic = settings.blockQuic,
+                                        geoRulesEnabled = settings.geoRulesEnabled,
+                                        srsCachedLabel = if (fa) "قوانین .srs" else ".srs Cache",
+                                        onToggleFakeIp = {
+                                            viewModel.setFakeIpEnabled(!settings.fakeIpEnabled)
+                                            viewModel.showMessage(if (fa) "وضعیت FakeIP تغییر کرد" else "FakeIP toggled")
+                                        },
+                                        onToggleFragment = {
+                                            viewModel.setFragmentEnabled(!settings.fragmentEnabled)
+                                            viewModel.showMessage(if (fa) "وضعیت Fragment تغییر کرد" else "Fragment toggled")
+                                        },
+                                        onToggleBlockQuic = {
+                                            viewModel.setBlockQuic(!settings.blockQuic)
+                                            viewModel.showMessage(if (fa) "فیلتر QUIC تغییر کرد" else "QUIC block toggled")
+                                        },
+                                        onRefreshSrs = { viewModel.refreshSrsRules(force = true) },
                                         onNotify = { viewModel.showMessage(it) }
                                     )
                                     1 -> Column {
@@ -815,6 +833,9 @@ class MainActivity : ComponentActivity() {
                                         onImportBackupFile = { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                         onCheckUpdates = { viewModel.checkForUpdates() },
                                         onGeoRulesEnabled = { viewModel.setGeoRulesEnabled(it) },
+                                        onFakeIpEnabled = { viewModel.setFakeIpEnabled(it) },
+                                        srsCacheSummary = viewModel.srsCacheSummary(),
+                                        onRefreshSrsRules = { viewModel.refreshSrsRules(force = true) },
                                         onSelectIranBanksPreset = { viewModel.selectIranBanksAndLocalPreset() },
                                         onExportEncryptedSync = { pass -> viewModel.exportEncryptedSync(pass) },
                                         onImportEncryptedSync = { payload, pass -> viewModel.importEncryptedSync(payload, pass) },

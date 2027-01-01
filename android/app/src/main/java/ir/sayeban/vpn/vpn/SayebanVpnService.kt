@@ -68,11 +68,18 @@ class SayebanVpnService : VpnService() {
             }
             ACTION_NEXT_SERVER -> {
                 val app = application as SayebanApp
-                val all = app.store.nodes.value.filter { it.protocol != ProtocolType.OPENVPN }
-                if (all.isNotEmpty()) {
+                val eligible = app.store.nodes.value.filter { it.protocol != ProtocolType.OPENVPN }
+                if (eligible.isNotEmpty()) {
+                    val topStable = eligible
+                        .sortedWith(
+                            compareBy<NodeItem> { ir.sayeban.vpn.model.computeStabilityScore(it) == Int.MAX_VALUE }
+                                .thenBy { ir.sayeban.vpn.model.computeStabilityScore(it) }
+                                .thenBy { it.pingMs ?: Int.MAX_VALUE }
+                        )
+                        .take(3)
                     val curId = _state.value.activeNodeId ?: app.store.settings.value.selectedNodeId
-                    val curIdx = all.indexOfFirst { it.id == curId }
-                    val nextNode = all[(curIdx + 1) % all.size]
+                    val curIdx = topStable.indexOfFirst { it.id == curId }
+                    val nextNode = topStable[(curIdx + 1) % topStable.size]
                     app.store.updateSettings { it.copy(selectedNodeId = nextNode.id) }
                     startTunnel(nextNode, app.store.settings.value)
                     return START_STICKY
@@ -150,9 +157,13 @@ class SayebanVpnService : VpnService() {
         )
 
         scope.launch {
+            val hadPrevious = bridge != null || tunInterface != null
             runCatching { bridge?.stop() }
             runCatching { tunInterface?.close() }
             tunInterface = null
+            if (hadPrevious) {
+                delay(300L)
+            }
 
             val libbox = LibboxBridge(
                 context = applicationContext,
@@ -189,8 +200,32 @@ class SayebanVpnService : VpnService() {
             }
 
             val allNodes = (application as SayebanApp).store.nodes.value
-            val configJson = SingBoxConfigBuilder.build(node, settings, allNodes)
-            val result = libbox.start(configJson)
+            val cachedSrs = ir.sayeban.vpn.tools.SrsRuleSetManager.cachedRuleSetPaths(applicationContext)
+            if (settings.geoRulesEnabled && cachedSrs.size < ir.sayeban.vpn.tools.SrsRuleSetManager.SPECS.size) {
+                val missing = ir.sayeban.vpn.tools.SrsRuleSetManager.missingTags(applicationContext).joinToString(", ")
+                appendLog("INFO: .srs cache incomplete (missing: $missing) — connecting safely with built-in rules and downloading via mirrors in background")
+            }
+            val configJson = SingBoxConfigBuilder.build(node, settings, allNodes, cachedSrs)
+            var result = libbox.start(configJson)
+            if (result.isFailure) {
+                val firstErr = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()
+                if (isTransientTunStartError(firstErr)) {
+                    appendLog("WARN: First TUN start attempt failed ($firstErr); settling 550ms and retrying once...")
+                    emitState(
+                        phase = TunnelPhase.CONNECTING,
+                        nodeId = node.id,
+                        nodeName = node.name,
+                        engineAvailable = true,
+                        engineVersion = ver,
+                        message = if (settings.language == "fa") "در حال تلاش مجدد برای برقراری تونل..." else "Retrying tunnel startup..."
+                    )
+                    runCatching { libbox.stop() }
+                    runCatching { tunInterface?.close() }
+                    tunInterface = null
+                    delay(550L)
+                    result = libbox.start(configJson)
+                }
+            }
             if (result.isSuccess) {
                 val now = System.currentTimeMillis()
                 sessionStartMs = now
@@ -218,10 +253,23 @@ class SayebanVpnService : VpnService() {
                     message = if (settings.language == "fa") "تونل رمزنگاری‌شده فعال است" else "Encrypted tunnel active"
                 )
                 SayebanWidgetProvider.updateAll(applicationContext)
+                SayebanTileService.requestUpdate(applicationContext)
                 // Run background real-delay & exit IP probe so Home shows real connectivity immediately
                 launch {
                     delay(1500L)
                     probeExitAndDelay(settings, node.id, node.name, now, ver)
+                }
+                if (settings.geoRulesEnabled && cachedSrs.size < ir.sayeban.vpn.tools.SrsRuleSetManager.SPECS.size) {
+                    launch {
+                        delay(2500L)
+                        val proxyPort = if (settings.localProxyEnabled) settings.mixedPort else null
+                        val dl = ir.sayeban.vpn.tools.SrsRuleSetManager.downloadAll(applicationContext, proxyPort = proxyPort)
+                        dl.onSuccess { count ->
+                            if (count > 0) appendLog("INFO: Cached $count .srs rule-set(s) for offline use on next connect")
+                        }.onFailure { err ->
+                            appendLog("WARN: Background .srs download skipped: ${err.message}")
+                        }
+                    }
                 }
                 startSpeedMeter(node.id)
                 startWatchdog(node.id, settings)
@@ -245,6 +293,23 @@ class SayebanVpnService : VpnService() {
                 stopTunnel(preserveError = true)
             }
         }
+    }
+
+    private fun isTransientTunStartError(message: String): Boolean {
+        val m = message.lowercase()
+        if (m.isBlank()) return false
+        if (m.contains("permission") || m.contains("decode config") || m.contains("unknown field") || m.contains("invalid")) {
+            return false
+        }
+        return m.contains("bind") ||
+            m.contains("address already in use") ||
+            m.contains("interface") ||
+            m.contains("network") ||
+            m.contains("tun") ||
+            m.contains("timeout") ||
+            m.contains("busy") ||
+            m.contains("io") ||
+            m.contains("reset")
     }
 
     private fun probeExitAndDelay(
@@ -291,6 +356,7 @@ class SayebanVpnService : VpnService() {
                 realDelayMs = delayMs ?: _state.value.realDelayMs
             )
             SayebanWidgetProvider.updateAll(applicationContext)
+            SayebanTileService.requestUpdate(applicationContext)
         }
     }
 
@@ -395,6 +461,7 @@ class SayebanVpnService : VpnService() {
                     if (_state.value.phase == TunnelPhase.CONNECTED && _state.value.activeNodeId == activeNodeId) {
                         _state.value = _state.value.copy(realDelayMs = ms)
                         SayebanWidgetProvider.updateAll(applicationContext)
+                        SayebanTileService.requestUpdate(applicationContext)
                     }
                 } else {
                     consecutiveFailures++
@@ -402,8 +469,10 @@ class SayebanVpnService : VpnService() {
                     if (consecutiveFailures >= 2) {
                         val candidates = app.store.nodes.value.filter { it.id != activeNodeId }
                         val fallback = candidates
-                            .filter { it.pingMs != null && it.pingMs > 0 }
-                            .minByOrNull { it.pingMs ?: Int.MAX_VALUE }
+                            .filter { ir.sayeban.vpn.model.computeStabilityScore(it) != Int.MAX_VALUE }
+                            .minByOrNull { ir.sayeban.vpn.model.computeStabilityScore(it) }
+                            ?: candidates.filter { it.pingMs != null && it.pingMs > 0 }
+                                .minByOrNull { it.pingMs ?: Int.MAX_VALUE }
                             ?: candidates.firstOrNull()
                         if (fallback != null) {
                             appendLog("INFO: Auto-Failover switching to ${fallback.name}")
@@ -523,6 +592,7 @@ class SayebanVpnService : VpnService() {
             emitState(TunnelPhase.DISCONNECTED)
         }
         SayebanWidgetProvider.updateAll(applicationContext)
+        SayebanTileService.requestUpdate(applicationContext)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }

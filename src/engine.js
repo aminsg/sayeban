@@ -745,6 +745,8 @@ class EngineManager extends EventEmitter {
       const rawMsg = `${err && err.message ? err.message : ''}\n${this.engineLogs.slice(-25).join('\n')}`;
       const ruleSetFailed = this.coreType === 'sing-box' && /initial rule-set|rule-set\[\d+\]/i.test(rawMsg);
       const configDecodeFailed = this.coreType === 'sing-box' && /decode config|unknown field|invalid outbound|outbound\[|endpoint\[|missing .*key/i.test(rawMsg);
+      const hadActiveTun = this.mode === 'tun';
+      const transientTunError = this._isTransientTunError(rawMsg, hadActiveTun);
       await this._cleanupFailedStart({ keepSystemProxy: Boolean(runOpts.keepExistingSystemProxy) });
       if (ruleSetFailed && !runOpts.skipRemoteRules) {
         // Geo rule-sets could not be downloaded (blocked GitHub / proxy not ready yet): start without them.
@@ -762,6 +764,16 @@ class EngineManager extends EventEmitter {
         this.emit('state');
         return info;
       }
+      if (transientTunError && !runOpts.tunRetryAttempted) {
+        // First TUN cold-start often races with Wintun/utun interface teardown or OS route flush.
+        // Settle briefly after cleanup and perform one clean automatic retry.
+        this._setStatus('stopped');
+        await sleep(850);
+        const info = await this.start(state, { ...runOpts, tunRetryAttempted: true });
+        this.warning = 'آداپتور تونل در تلاش اول در حال آماده‌سازی بود؛ اتصال به‌صورت خودکار در تلاش دوم برقرار شد.';
+        this.emit('state');
+        return info;
+      }
       if (runOpts.keepExistingSystemProxy && fs.existsSync(this.backupFile)) {
         await disableSystemProxy(process.platform, this.backupFile, { force: true }).catch(() => {});
       }
@@ -771,6 +783,17 @@ class EngineManager extends EventEmitter {
       error.userMessage = message;
       throw error;
     }
+  }
+
+  _isTransientTunError(rawMsg = '', isTunMode = false) {
+    if (!isTunMode) return false;
+    const text = String(rawMsg || '');
+    if (!text) return false;
+    // Never retry explicit permission/privilege denials or missing binary errors.
+    if (/access is denied|permission denied|requires elevation|not found|enoent|missing .*key|unknown field|invalid outbound/i.test(text)) {
+      return false;
+    }
+    return /device or resource busy|resource busy|wintun|adapter|tun interface|utun|file exists|cannot create a file when that file already exists|route|address already in use|bind:|in use|timed out|timeout|موتور در زمان مقرر آماده نشد|موتور پیش از آماده شدن متوقف شد/i.test(text);
   }
 
   _wireOutput(child) {
@@ -1189,17 +1212,18 @@ class EngineManager extends EventEmitter {
 
   async _waitForApi(timeoutMs) {
     const deadline = Date.now() + timeoutMs;
+    const probeTimeoutMs = this.mode === 'tun' ? 1200 : 600;
     let lastErr = null;
-    let delay = 40;
+    let delay = this.mode === 'tun' ? 80 : 40;
     while (Date.now() < deadline) {
       if (this.exitInfo) throw new Error('موتور پیش از آماده شدن متوقف شد.');
       try {
-        await this._api('GET', '/proxies', null, 450);
+        await this._api('GET', '/proxies', null, probeTimeoutMs);
         return;
       } catch (err) {
         lastErr = err;
         await sleep(delay);
-        delay = Math.min(120, delay + 20);
+        delay = Math.min(180, delay + 25);
       }
     }
     throw new Error(`موتور در زمان مقرر آماده نشد (${lastErr ? lastErr.message : 'timeout'}).`);

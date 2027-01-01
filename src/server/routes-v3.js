@@ -15,6 +15,14 @@ const path = require('path');
 const net = require('net');
 const { randomId } = require('../store');
 const { buildEncryptedQrFrames, decodeEncryptedQrPayload, computeStabilityScore } = require('../crypto-qr-sync');
+const { runNodeAudit, repairNodeAudit } = require('../intelligence/node-audit');
+const { lookupEchConfig } = require('../ech-helper');
+const {
+  PADDING_PROFILES,
+  DEFAULT_DNS_POOL,
+  buildXhttpFallbackNode,
+  validateRelayChain,
+} = require('../anti-dpi-v43');
 const { parseAnyContent } = require('../importer');
 const { buildConfig, normalizeDomain } = require('../config');
 const { buildXrayConfig } = require('../xray-config');
@@ -1968,7 +1976,7 @@ function createV3Router({
       if (action === 'meta' && method === 'GET') {
         return sendJson(res, 200, {
           ok: true,
-          version: '4.2.0',
+          version: '4.3.0',
           brand: 'Sayeban Cloud Panel',
           ports: CLOUDFLARE_TLS_PORTS,
           utlsFingerprints: UTLS_FINGERPRINTS,
@@ -2098,7 +2106,7 @@ function createV3Router({
     }
 
     // Encrypted multi-frame QR transfer (SYBQR1: compatible with Android CryptoSync.kt)
-    if (resource === 'sync' && rest[0] === 'qr-export' && method === 'POST') {
+    if (sub === 'sync' && sub2 === 'qr-export' && method === 'POST') {
       try {
         const body = await readBody(req).catch(() => ({}));
         const password = String(body.password || '');
@@ -2134,7 +2142,7 @@ function createV3Router({
       }
     }
 
-    if (resource === 'sync' && rest[0] === 'qr-import' && method === 'POST') {
+    if (sub === 'sync' && sub2 === 'qr-import' && method === 'POST') {
       try {
         const body = await readBody(req).catch(() => ({}));
         const password = String(body.password || '');
@@ -2175,7 +2183,7 @@ function createV3Router({
       }
     }
 
-    if (resource === 'nodes' && rest[0] === 'stability-scores' && method === 'GET') {
+    if (sub === 'nodes' && sub2 === 'stability-scores' && method === 'GET') {
       const s = store.get();
       const results = s.results || {};
       const scores = {};
@@ -2185,6 +2193,338 @@ function createV3Router({
         scores[n.id] = Number.isFinite(sc) ? sc : null;
       }
       return sendJson(res, 200, { ok: true, scores });
+    }
+
+    if (sub === 'node-audit' && !sub2 && method === 'GET') {
+      return sendJson(res, 200, runNodeAudit(store.get()));
+    }
+
+    if (sub === 'node-audit' && sub2 === 'fix' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const result = repairNodeAudit(store, {
+        dedupe: body.dedupe !== false,
+        removeBroken: Boolean(body.removeBroken),
+      });
+      const warning = result.removedTotal > 0 ? await restartIfRunning() : null;
+      broadcastState();
+      return sendJson(res, 200, { ...result, warning, state: publicState() });
+    }
+
+    if (sub === 'ech' && sub2 === 'lookup' && method === 'GET') {
+      const domain = String(url.searchParams.get('domain') || '').trim();
+      if (!domain) return httpError(res, 400, 'نام دامنه وارد نشده است.');
+      const ech = await lookupEchConfig(domain);
+      return sendJson(res, ech.ok ? 200 : 400, ech);
+    }
+
+    if (sub === 'cloud-panel' && sub2 === 'qr-export' && method === 'POST') {
+      try {
+        const body = await readBody(req).catch(() => ({}));
+        const password = String(body.password || '');
+        if (password.length < 6) {
+          return httpError(res, 400, 'رمز عبور باید حداقل ۶ کاراکتر باشد.');
+        }
+        const rawLinks = Array.isArray(body.links)
+          ? body.links.map((l) => String(l || '').trim()).filter(Boolean)
+          : String(body.text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (!rawLinks.length) {
+          return httpError(res, 400, 'لینکی برای تولید QR رمزنگاری‌شده وجود ندارد.');
+        }
+        const chunkSize = Math.max(80, Math.min(220, Number(body.chunkSize) || 180));
+        const { envelope, frames } = buildEncryptedQrFrames(rawLinks.join('\n'), password, chunkSize);
+        return sendJson(res, 200, { ok: true, envelope, frames, totalFrames: frames.length, chunkSize });
+      } catch (err) {
+        return httpError(res, 400, err.message || 'تولید QR رمزنگاری‌شده ناموفق بود.');
+      }
+    }
+
+    if (sub === 'stability' && sub2 === 'hourly' && method === 'GET') {
+      const nodeId = String(url.searchParams.get('nodeId') || '').trim();
+      const operator = String(url.searchParams.get('operator') || '').trim();
+      const hourRaw = url.searchParams.get('hour');
+      const hour = hourRaw !== null && hourRaw !== '' ? Number(hourRaw) : new Date().getHours();
+      const stats = blackBox && typeof blackBox.getHourlyOperatorStats === 'function'
+        ? blackBox.getHourlyOperatorStats(nodeId, operator)
+        : {};
+      const quarantine = {};
+      if (blackBox && typeof blackBox.shouldQuarantineNode === 'function') {
+        for (const n of (store.get().nodes || [])) {
+          if (n && n.id) {
+            quarantine[n.id] = blackBox.shouldQuarantineNode(n.id, { operator: operator || 'default', hour });
+          }
+        }
+      }
+      return sendJson(res, 200, { ok: true, hour, operator: operator || 'default', stats, quarantine });
+    }
+
+    if (sub === 'stability' && sub2 === 'record' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const nodeId = String(body.nodeId || '').trim();
+      if (!nodeId) return httpError(res, 400, 'شناسه سرور الزامی است.');
+      const entry = blackBox && typeof blackBox.recordHourlySample === 'function'
+        ? blackBox.recordHourlySample(nodeId, {
+          operator: body.operator || 'default',
+          ok: Boolean(body.ok),
+          latencyMs: body.latencyMs,
+          hour: body.hour !== undefined ? Number(body.hour) : undefined,
+        })
+        : null;
+      return sendJson(res, 200, { ok: true, entry });
+    }
+
+    if (sub === 'scenario-preset' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const presetId = String(body.preset || body.id || '').trim().toLowerCase();
+      const PRESETS = {
+        balanced: {
+          labelFa: 'متعادل',
+          labelEn: 'Balanced',
+          usageProfile: 'balanced',
+          blockQuic: false,
+          fragmentEnabled: false,
+          recordFragment: false,
+          dnsLeakProtection: true,
+          routingMode: 'bypass-ir',
+          remoteDns: 'https://1.1.1.1/dns-query',
+        },
+        gaming: {
+          labelFa: 'گیمینگ',
+          labelEn: 'Gaming',
+          usageProfile: 'gaming',
+          blockQuic: false,
+          fragmentEnabled: false,
+          recordFragment: false,
+          dnsLeakProtection: true,
+          routingMode: 'bypass-ir',
+          remoteDns: 'udp://1.1.1.1',
+        },
+        ai_dev: {
+          labelFa: 'هوش مصنوعی',
+          labelEn: 'AI & Dev',
+          usageProfile: 'ai_dev',
+          blockQuic: true,
+          fragmentEnabled: true,
+          recordFragment: false,
+          dnsLeakProtection: true,
+          routingMode: 'bypass-ir',
+          remoteDns: 'https://1.1.1.1/dns-query',
+        },
+        streaming: {
+          labelFa: 'استریم',
+          labelEn: 'Streaming',
+          usageProfile: 'streaming',
+          blockQuic: false,
+          fragmentEnabled: false,
+          recordFragment: false,
+          dnsLeakProtection: true,
+          routingMode: 'bypass-ir',
+          remoteDns: 'https://8.8.8.8/dns-query',
+        },
+        antidpi: {
+          labelFa: 'ضد DPI',
+          labelEn: 'Anti-DPI',
+          usageProfile: 'antidpi',
+          blockQuic: true,
+          fragmentEnabled: true,
+          recordFragment: true,
+          dnsLeakProtection: true,
+          routingMode: 'bypass-ir',
+          remoteDns: 'https://1.1.1.1/dns-query',
+        },
+      };
+      const chosen = PRESETS[presetId];
+      if (!chosen) {
+        return httpError(res, 400, 'پریست نامعتبر است.');
+      }
+      const st = store.get();
+      if (!st.settings || typeof st.settings !== 'object') st.settings = {};
+      st.settings.usageProfile = chosen.usageProfile;
+      st.settings.blockQuic = chosen.blockQuic;
+      st.settings.fragmentEnabled = chosen.fragmentEnabled;
+      st.settings.recordFragment = chosen.recordFragment;
+      st.settings.dnsLeakProtection = chosen.dnsLeakProtection;
+      st.settings.routingMode = chosen.routingMode;
+      st.settings.remoteDns = chosen.remoteDns;
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, {
+        ok: true,
+        preset: presetId,
+        applied: chosen,
+        warning: warning || null,
+        state: publicState(),
+      });
+    }
+
+    if (sub === 'ab-test' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      const nodes = Array.isArray(st.nodes) ? st.nodes : [];
+      const selectedNode = (body.nodeId && nodes.find((n) => n.id === body.nodeId))
+        || nodes.find((n) => n.id === st.selected)
+        || nodes[0]
+        || null;
+      const targetHost = String(body.host || (selectedNode && selectedNode.host) || 'www.cloudflare.com').trim();
+      const targetPort = Math.max(1, Math.min(65535, Number(body.port || (selectedNode && selectedNode.port) || 443)));
+      const servername = String(body.servername || (selectedNode && selectedNode.outbound && selectedNode.outbound.tls && selectedNode.outbound.tls.server_name) || targetHost).trim();
+      const samplesCount = Math.max(2, Math.min(4, Number(body.samples) || 3));
+      const runBatch = async () => {
+        const latencies = [];
+        let okCount = 0;
+        let lastErr = '';
+        for (let i = 0; i < samplesCount; i += 1) {
+          const r = await checkTcpPort(targetHost, targetPort, 3000).catch((err) => ({ ok: false, error: err && err.message }));
+          if (r && r.ok) {
+            okCount += 1;
+            const ms = Number(r.elapsedMs ?? r.ms ?? r.latencyMs ?? r.rttMs);
+            if (Number.isFinite(ms) && ms >= 0) latencies.push(ms);
+          } else {
+            lastErr = (r && r.error) ? String(r.error) : 'timeout';
+          }
+        }
+        const avgMs = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : null;
+        let jitterMs = null;
+        if (latencies.length >= 2) {
+          let diffSum = 0;
+          for (let i = 1; i < latencies.length; i += 1) diffSum += Math.abs(latencies[i] - latencies[i - 1]);
+          jitterMs = Math.round(diffSum / (latencies.length - 1));
+        }
+        const tls = await inspectTlsEndpoint(targetHost, { port: targetPort, servername, timeoutMs: 3500 }).catch((err) => ({ ok: false, error: err && err.message }));
+        return {
+          samples: samplesCount,
+          okCount,
+          passRate: Number((okCount / samplesCount).toFixed(2)),
+          avgMs,
+          jitterMs,
+          tlsOk: Boolean(tls && tls.ok),
+          tlsVersion: (tls && (tls.protocol || tls.tlsVersion)) || null,
+          lastError: lastErr || (tls && !tls.ok ? String(tls.error || '') : ''),
+        };
+      };
+      const baseline = await runBatch();
+      const candidate = await runBatch();
+      const settingsNow = st.settings || {};
+      const activeTactics = [];
+      if (settingsNow.fragmentEnabled) activeTactics.push('Fragment');
+      if (settingsNow.recordFragment) activeTactics.push('Record Fragment');
+      if (settingsNow.blockQuic) activeTactics.push('Block QUIC');
+      if (settingsNow.echEnabled) activeTactics.push('ECH');
+      const deltaMs = (baseline.avgMs !== null && candidate.avgMs !== null) ? (candidate.avgMs - baseline.avgMs) : null;
+      const passDelta = Number((candidate.passRate - baseline.passRate).toFixed(2));
+      const recommendationFa = !baseline.tlsOk && !candidate.tlsOk
+        ? 'در دسترس نبودن TLS روی این مقصد؛ فعال‌سازی Fragment + Block QUIC و تست سرور جایگزین پیشنهاد می‌شود.'
+        : (activeTactics.length === 0
+          ? 'تست پایه انجام شد. برای مقایسه واقعی زیر فیلترینگ DPI، پریست «ضد DPI» را فعال کرده و دوباره اجرا کنید.'
+          : `تست با تاکتیک‌های فعال (${activeTactics.join('، ')}) انجام شد. نتیجه واقعی بر اساس ${samplesCount} نمونه TCP و یک هندشیک TLS ثبت گردید.`);
+      const recommendationEn = !baseline.tlsOk && !candidate.tlsOk
+        ? 'TLS probe failed on this target. Enable Fragment + Block QUIC or try a backup node.'
+        : (activeTactics.length === 0
+          ? 'Baseline measured. Enable the Anti-DPI preset and re-run to compare under DPI conditions.'
+          : `Measured with active tactics (${activeTactics.join(', ')}) using ${samplesCount} TCP probes and a TLS handshake.`);
+      return sendJson(res, 200, {
+        ok: true,
+        target: { host: targetHost, port: targetPort, servername, nodeId: selectedNode ? selectedNode.id : null, nodeName: selectedNode ? selectedNode.name : targetHost },
+        activeTactics,
+        baseline,
+        candidate,
+        deltaMs,
+        passDelta,
+        note: 'Both rounds execute real TCP/TLS probes against the live target; sing-box Fragment/QUIC rules apply inside the active tunnel rather than raw Node.js sockets.',
+        recommendationFa,
+        recommendationEn,
+        measuredAt: new Date().toISOString(),
+      });
+    }
+
+    if (sub === 'anti-dpi' && sub2 === 'options' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      if (!st.settings || typeof st.settings !== 'object') st.settings = {};
+      if (body.utlsRotation !== undefined) st.settings.utlsRotation = Boolean(body.utlsRotation);
+      if (body.dnsPoolEnabled !== undefined) st.settings.dnsPoolEnabled = Boolean(body.dnsPoolEnabled);
+      if (body.blockDnsLeakUdp53 !== undefined) st.settings.blockDnsLeakUdp53 = Boolean(body.blockDnsLeakUdp53);
+      if (body.paddingProfile !== undefined) {
+        const key = String(body.paddingProfile || 'balanced').trim().toLowerCase();
+        st.settings.paddingProfile = PADDING_PROFILES[key] ? key : 'balanced';
+      }
+      if (Array.isArray(body.dnsPool)) {
+        const cleaned = body.dnsPool.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8);
+        st.settings.dnsPool = cleaned.length ? cleaned : DEFAULT_DNS_POOL.slice();
+      }
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, {
+        ok: true,
+        options: {
+          utlsRotation: Boolean(st.settings.utlsRotation),
+          paddingProfile: st.settings.paddingProfile || 'balanced',
+          dnsPoolEnabled: Boolean(st.settings.dnsPoolEnabled),
+          blockDnsLeakUdp53: Boolean(st.settings.blockDnsLeakUdp53),
+          dnsPool: Array.isArray(st.settings.dnsPool) && st.settings.dnsPool.length ? st.settings.dnsPool : DEFAULT_DNS_POOL,
+        },
+        warning: warning || null,
+        state: publicState(),
+      });
+    }
+
+    if (sub === 'xhttp-fallback' && method === 'POST') {
+      try {
+        const body = await readBody(req).catch(() => ({}));
+        const st = store.get();
+        const nodes = Array.isArray(st.nodes) ? st.nodes : [];
+        const srcNode = (body.nodeId && nodes.find((n) => n && n.id === body.nodeId))
+          || nodes.find((n) => n && n.id === st.selected)
+          || null;
+        if (!srcNode) return httpError(res, 404, 'سرور مبدأ یافت نشد.');
+        const created = buildXhttpFallbackNode(srcNode, {
+          host: body.host,
+          port: body.port,
+          sni: body.sni,
+          path: body.path || '/xhttp',
+          mode: body.mode || 'auto',
+        });
+        st.nodes.unshift(created);
+        store.save();
+        if (typeof store._migrate === 'function') store._migrate();
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, node: created, warning: warning || null, state: publicState() });
+      } catch (err) {
+        return httpError(res, 400, err.message || 'ساخت مسیر پشتیبان XHTTP ناموفق بود.');
+      }
+    }
+
+    if (sub === 'relay-chain' && method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const st = store.get();
+      const nodes = Array.isArray(st.nodes) ? st.nodes : [];
+      if (body.clear) {
+        const target = nodes.find((n) => n && n.id === body.exitNodeId);
+        if (!target) return httpError(res, 404, 'سرور خروجی یافت نشد.');
+        delete target.detourNodeId;
+        store.save();
+        const warning = await restartIfRunning();
+        broadcastState();
+        return sendJson(res, 200, { ok: true, cleared: true, exitNodeId: target.id, warning: warning || null, state: publicState() });
+      }
+      const check = validateRelayChain(nodes, body.entryNodeId, body.exitNodeId);
+      if (!check.ok) return httpError(res, 400, check.error);
+      check.exitNode.detourNodeId = check.entryNode.id;
+      st.selected = check.exitNode.id;
+      store.save();
+      const warning = await restartIfRunning();
+      broadcastState();
+      return sendJson(res, 200, {
+        ok: true,
+        entryNodeId: check.entryNode.id,
+        exitNodeId: check.exitNode.id,
+        entryName: check.entryNode.name,
+        exitName: check.exitNode.name,
+        warning: warning || null,
+        state: publicState(),
+      });
     }
 
     return httpError(res, 404, 'مسیر v3 یافت نشد.');

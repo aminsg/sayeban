@@ -39,8 +39,16 @@ object SingBoxConfigBuilder {
     private val AI_DOMAINS = listOf("openai.com", "chatgpt.com", "anthropic.com", "claude.ai", "gemini.google.com", "aistudio.google.com")
     private val STREAMING_DOMAINS = listOf("youtube.com", "googlevideo.com", "ytimg.com", "netflix.com", "spotify.com", "twitch.tv")
 
-    fun build(node: NodeItem, settings: SayebanSettings, allNodes: List<NodeItem> = emptyList()): String {
+    fun build(
+        node: NodeItem,
+        settings: SayebanSettings,
+        allNodes: List<NodeItem> = emptyList(),
+        localRuleSetPaths: Map<String, String> = emptyMap()
+    ): String {
         val root = JSONObject()
+        val hasLocalGeositeIr = settings.geoRulesEnabled && !localRuleSetPaths["geosite-ir"].isNullOrBlank()
+        val hasLocalGeoipIr = settings.geoRulesEnabled && !localRuleSetPaths["geoip-ir"].isNullOrBlank()
+        val hasLocalGeositeAds = settings.geoRulesEnabled && !localRuleSetPaths["geosite-ads"].isNullOrBlank()
 
         root.put("log", JSONObject().apply {
             put("level", "info")
@@ -102,6 +110,12 @@ object SingBoxConfigBuilder {
                     })
                 }
             }
+            if (settings.fakeIpEnabled) {
+                put(JSONObject().apply {
+                    put("tag", "fakeip-dns")
+                    put("address", "fakeip")
+                })
+            }
         }
 
         val customDirect = parseDomainList(settings.customDirectDomains)
@@ -157,17 +171,23 @@ object SingBoxConfigBuilder {
                     put("domain_suffix", JSONArray().put(".ir"))
                     put("server", "local-dns")
                 })
-                if (settings.geoRulesEnabled) {
+                if (hasLocalGeositeIr) {
                     put(JSONObject().apply {
                         put("rule_set", "geosite-ir")
                         put("server", "local-dns")
                     })
                 }
             }
-            if (settings.geoRulesEnabled) {
+            if (hasLocalGeositeAds) {
                 put(JSONObject().apply {
                     put("rule_set", "geosite-ads")
                     put("action", "reject")
+                })
+            }
+            if (settings.fakeIpEnabled) {
+                put(JSONObject().apply {
+                    put("query_type", JSONArray().put("A").put("AAAA"))
+                    put("server", "fakeip-dns")
                 })
             }
         }
@@ -175,6 +195,13 @@ object SingBoxConfigBuilder {
         root.put("dns", JSONObject().apply {
             put("servers", dnsServers)
             put("rules", dnsRules)
+            if (settings.fakeIpEnabled) {
+                put("fakeip", JSONObject().apply {
+                    put("enabled", true)
+                    put("inet4_range", "198.18.0.0/15")
+                    if (settings.ipv6Enabled) put("inet6_range", "fc00::/18")
+                })
+            }
             put("final", "remote-dns")
             put("strategy", if (settings.ipv6Enabled) "prefer_ipv4" else "ipv4_only")
             put("independent_cache", true)
@@ -250,6 +277,13 @@ object SingBoxConfigBuilder {
                     put("action", "reject")
                 })
             }
+            if (settings.blockDnsLeakUdp53 || settings.dnsPoolEnabled) {
+                put(JSONObject().apply {
+                    put("network", "udp")
+                    put("port", 53)
+                    put("action", "reject")
+                })
+            }
             if (customBlock.isNotEmpty()) {
                 put(JSONObject().apply {
                     put("domain_suffix", JSONArray(customBlock))
@@ -274,7 +308,7 @@ object SingBoxConfigBuilder {
                     put("outbound", "direct")
                 })
             }
-            if (settings.geoRulesEnabled) {
+            if (hasLocalGeositeAds) {
                 put(JSONObject().apply {
                     put("rule_set", "geosite-ads")
                     put("outbound", "block")
@@ -285,43 +319,47 @@ object SingBoxConfigBuilder {
                     put("domain_suffix", JSONArray().put(".ir"))
                     put("outbound", "direct")
                 })
-                if (settings.geoRulesEnabled) {
+                val irSets = JSONArray()
+                if (hasLocalGeositeIr) irSets.put("geosite-ir")
+                if (hasLocalGeoipIr) irSets.put("geoip-ir")
+                if (irSets.length() > 0) {
                     put(JSONObject().apply {
-                        put("rule_set", JSONArray().put("geosite-ir").put("geoip-ir"))
+                        put("rule_set", irSets)
                         put("outbound", "direct")
                     })
                 }
             }
         }
+        val localRuleSets = JSONArray().apply {
+            if (hasLocalGeositeIr) {
+                put(JSONObject().apply {
+                    put("tag", "geosite-ir")
+                    put("type", "local")
+                    put("format", "binary")
+                    put("path", localRuleSetPaths["geosite-ir"])
+                })
+            }
+            if (hasLocalGeoipIr) {
+                put(JSONObject().apply {
+                    put("tag", "geoip-ir")
+                    put("type", "local")
+                    put("format", "binary")
+                    put("path", localRuleSetPaths["geoip-ir"])
+                })
+            }
+            if (hasLocalGeositeAds) {
+                put(JSONObject().apply {
+                    put("tag", "geosite-ads")
+                    put("type", "local")
+                    put("format", "binary")
+                    put("path", localRuleSetPaths["geosite-ads"])
+                })
+            }
+        }
         root.put("route", JSONObject().apply {
             put("auto_detect_interface", true)
-            if (settings.geoRulesEnabled) {
-                put("rule_set", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("tag", "geosite-ir")
-                        put("type", "remote")
-                        put("format", "binary")
-                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ir.srs")
-                        put("download_detour", "proxy")
-                        put("update_interval", "7d")
-                    })
-                    put(JSONObject().apply {
-                        put("tag", "geoip-ir")
-                        put("type", "remote")
-                        put("format", "binary")
-                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs")
-                        put("download_detour", "proxy")
-                        put("update_interval", "7d")
-                    })
-                    put(JSONObject().apply {
-                        put("tag", "geosite-ads")
-                        put("type", "remote")
-                        put("format", "binary")
-                        put("url", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs")
-                        put("download_detour", "proxy")
-                        put("update_interval", "7d")
-                    })
-                })
+            if (localRuleSets.length() > 0) {
+                put("rule_set", localRuleSets)
             }
             put("rules", routeRules)
             put("final", "proxy")
@@ -372,6 +410,12 @@ object SingBoxConfigBuilder {
                         if (node.obfsPassword.isNotBlank()) put("password", node.obfsPassword)
                     })
                 }
+                val hopRanges = normalizeHopPorts(node.hopPorts)
+                if (hopRanges.isNotEmpty()) {
+                    out.put("server_ports", JSONArray(hopRanges))
+                    out.put("hop_interval", node.hopInterval.ifBlank { "30s" })
+                    out.remove("server_port")
+                }
                 applyTls(out, node.copy(tls = true), settings, allowFragment = false)
             }
             ProtocolType.TUIC -> {
@@ -403,6 +447,22 @@ object SingBoxConfigBuilder {
                             )
                         )
                     )
+                }
+                applyTls(out, node.copy(tls = true), settings)
+            }
+            ProtocolType.HYSTERIA -> {
+                out.put("type", "hysteria")
+                out.put("up_mbps", node.upMbps.coerceIn(1, 2000).takeIf { node.upMbps > 0 } ?: 20)
+                out.put("down_mbps", node.downMbps.coerceIn(1, 2000).takeIf { node.downMbps > 0 } ?: 100)
+                if (node.password.isNotBlank()) out.put("auth_str", node.password)
+                if (node.obfsPassword.isNotBlank()) out.put("obfs", node.obfsPassword)
+                applyTls(out, node.copy(tls = true), settings, allowFragment = false)
+            }
+            ProtocolType.SHADOWTLS -> {
+                out.put("type", "shadowtls")
+                out.put("version", node.shadowTlsVersion.coerceIn(1, 3))
+                if (node.shadowTlsVersion >= 2 && node.password.isNotBlank()) {
+                    out.put("password", node.password)
                 }
                 applyTls(out, node.copy(tls = true), settings)
             }
@@ -478,10 +538,23 @@ object SingBoxConfigBuilder {
         if (serverName.isNotBlank()) tls.put("server_name", serverName)
         if (node.insecure) tls.put("insecure", true)
         if (node.alpn.isNotEmpty()) tls.put("alpn", JSONArray(node.alpn))
-        if (node.fingerprint.isNotBlank()) {
+        val effectiveFp = when {
+            settings.utlsRotation && !node.fingerprint.equals("unsafe", ignoreCase = true) ->
+                pickRotatedFingerprint(node.id.ifBlank { node.server })
+            node.fingerprint.isNotBlank() && !node.fingerprint.equals("unsafe", ignoreCase = true) ->
+                node.fingerprint
+            else -> ""
+        }
+        if (effectiveFp.isNotBlank()) {
             tls.put("utls", JSONObject().apply {
                 put("enabled", true)
-                put("fingerprint", node.fingerprint)
+                put("fingerprint", effectiveFp)
+            })
+        }
+        if (node.echConfig.isNotBlank() && node.realityPublicKey.isBlank()) {
+            tls.put("ech", JSONObject().apply {
+                put("enabled", true)
+                put("config", JSONArray().put(node.echConfig.trim()))
             })
         }
         if (node.realityPublicKey.isNotBlank()) {
@@ -495,5 +568,30 @@ object SingBoxConfigBuilder {
             tls.put("record_fragment", true)
         }
         out.put("tls", tls)
+    }
+
+    private val UTLS_POOL = listOf("chrome", "firefox", "safari", "ios", "edge", "qq")
+
+    private fun pickRotatedFingerprint(seed: String): String {
+        val bucket = System.currentTimeMillis() / 3_600_000L
+        val hash = ("$seed:$bucket").fold(2166136261u) { acc, c -> (acc xor c.code.toUInt()) * 16777619u }
+        return UTLS_POOL[(hash % UTLS_POOL.size.toUInt()).toInt()]
+    }
+
+    private fun normalizeHopPorts(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(',', ';', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { part ->
+                val m = Regex("^(\\d{1,5})(?:[-:](\\d{1,5}))?$").matchEntire(part) ?: return@mapNotNull null
+                val start = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                val end = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: start
+                if (start !in 1..65535 || end !in 1..65535) return@mapNotNull null
+                val lo = minOf(start, end)
+                val hi = maxOf(start, end)
+                "$lo:$hi"
+            }
+            .take(16)
     }
 }

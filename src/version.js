@@ -17,6 +17,36 @@ const APP_VERSION = readPackageVersion();
 
 const CHANGELOG = [
   {
+    version: '4.3.0',
+    date: '2027-01-01',
+    titleFa: 'سایه‌بان ۴.۳ — رفع خطای تلاش اول TUN، چرخش uTLS و Padding، پرش پورت Hysteria2، XHTTP پشتیبان، استخر DNS رمزنگاری‌شده، زنجیره‌سازی معکوس و نقشه حرارتی ۲۴ ساعته',
+    titleEn: 'Sayeban 4.3 — First-Attempt TUN Retry Fix, Dynamic uTLS & Padding, Hysteria2 Port Hopping, XHTTP Fallback, Encrypted DNS Pool, Relay Chaining & 24h Stability Heatmap',
+    categories: [
+      { key: 'feat', labelFa: 'ویژگی‌های جدید', labelEn: 'New Features' },
+      { key: 'sec', labelFa: 'ضدسانسور و امنیت', labelEn: 'Anti-DPI & Security' },
+      { key: 'fix', labelFa: 'پایداری و رفع باگ', labelEn: 'Stability & Fixes' },
+      { key: 'ops', labelFa: 'نسخه‌ها و مستندات', labelEn: 'Docs & Release' },
+    ],
+    changesFa: [
+      '[fix] رفع مشکل خطای تلاش اول در حالت تونل کامل (Desktop TUN و Android libbox): افزایش تایم‌اوت پروب API در حالت TUN، مکث کوتاه برای پاک‌سازی آداپتور و یک تلاش مجدد خودکار پس از خطاهای موقت.',
+      '[sec] افزودن چرخش پویای اثرانگشت مرورگر uTLS و پروفایل‌های Padding برای AnyTLS (`balanced` / `aggressive` / `stealth`) در هسته‌های sing-box، Xray، Mihomo و اندروید.',
+      '[sec] افزودن پشتیبانی کامل پرش پورت Hysteria2 (`mport` / `hop-ports` / `hop-interval`) در پارسر و سازنده‌های sing-box، Mihomo و اندروید.',
+      '[feat] افزودن تولیدگر مسیر پشتیبان `XHTTP / SplitHTTP` از روی نودهای VLESS/VMess/Trojan، استخر DNS رمزنگاری‌شده (`DoH / DoT / DoQ`) همراه با مسدودسازی نشت `UDP/53` و زنجیره‌سازی معکوس یک‌کلیک (`Relay / Residential Chain`) با تشخیص حلقه.',
+      '[feat] افزودن نقشه حرارتی ۲۴ ساعته پایداری روی کارت سرورها، پریست‌های سریع و تست A/B ضد DPI روی داشبورد وب، چیپ‌های وضعیت تعاملی و جابه‌جایی سریع بین ۳ سرور پایدارتر در اعلان اندروید.',
+      '[fix] اصلاح ۱۱ مسیر غیرقابل‌دسترس `v3` در سرور (`node-audit`، `ech/lookup`، `stability/hourly`، `sync/qr-*`، `scenario-preset`، `ab-test` و ...) و رفع قفل‌شدن `inspectTlsEndpoint` هنگام بستن اتصال توسط DPI.',
+      '[ops] ارتقای نسخه سراسری به `4.3.0` (`versionCode = 40300`) و به‌روزرسانی مستندات و ترجمه‌های فارسی/انگلیسی.',
+    ],
+    changesEn: [
+      '[fix] Fixed first-attempt Full Tunnel (TUN) connect failures on both Desktop and Android with tuned API readiness timeout, clean teardown settle delay, and single automatic retry on transient interface errors.',
+      '[sec] Added dynamic browser uTLS fingerprint rotation and AnyTLS padding profiles (`balanced` / `aggressive` / `stealth`) across sing-box, Xray, Mihomo, and Android.',
+      '[sec] Added Hysteria2 multi-port hopping (`mport` / `hop-ports` / `hop-interval`) in desktop/Android parsers and sing-box/Mihomo builders.',
+      '[feat] Added `XHTTP / SplitHTTP` fallback generator for VLESS/VMess/Trojan nodes, encrypted DNS pool rotation (`DoH / DoT / DoQ`) with `UDP/53` leak blocking, and cycle-safe 1-click Relay/Residential chaining.',
+      '[feat] Added 24h hourly stability heatmaps on server cards, 1-click scenario presets and Anti-DPI A/B test on Web Dashboard, interactive status chips on Android Home, and top-3 stable notification switching.',
+      '[fix] Fixed 11 unreachable `v3` server routes (`node-audit`, `ech/lookup`, `stability/hourly`, `sync/qr-*`, `scenario-preset`, `ab-test`, etc.) and fixed `inspectTlsEndpoint` hanging on DPI TCP FIN closes.',
+      '[ops] Bumped global version to `4.3.0` (`versionCode = 40300`) and updated Markdown docs and FA/EN translations.',
+    ],
+  },
+  {
     version: '4.2.0',
     date: '2026-12-25',
     titleFa: 'سایه‌بان ۴.۲ — رابط مدرن موبایل Sayeban Air (سرعت‌سنج زنده)، بنچمارک ۵ سرور برتر، تعویض خودکار پروفایل شبکه، ادغام Termux و پنل ابری v4.2',

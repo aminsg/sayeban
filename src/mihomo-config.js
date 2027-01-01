@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { parseDomainEntries, cleanPort, resolveBootstrapIp, normalizeSiteProfiles } = require('./config');
+const { pickRotatedFingerprint, normalizeHopPorts, normalizeHopInterval } = require('./anti-dpi-v43');
 
 const FALLBACK_IRAN = ['aparat.com', 'digikala.com', 'divar.ir', 'filimo.com', 'namava.ir', 'varzesh3.com', 'snapp.ir', 'alibaba.ir', 'cafebazaar.ir'];
 const FALLBACK_ADS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com', 'criteo.com', 'taboola.com', 'outbrain.com', 'yektanet.com'];
@@ -56,7 +57,7 @@ function toYaml(value, indent = 0) {
   }).join('\n');
 }
 
-function convertNodeToMihomoProxy(node, name, detourName = '') {
+function convertNodeToMihomoProxy(node, name, detourName = '', settings = null) {
   const ob = node.outbound || {};
   const type = String(ob.type || node.protocol || '').toLowerCase();
   const server = String(ob.server || '').trim();
@@ -85,7 +86,10 @@ function convertNodeToMihomoProxy(node, name, detourName = '') {
     if (tls.server_name) target.servername = tls.server_name;
     if (tls.insecure) target['skip-cert-verify'] = true;
     if (Array.isArray(tls.alpn) && tls.alpn.length) target.alpn = tls.alpn.slice();
-    const fp = tls.utls && tls.utls.fingerprint;
+    const rawFp = tls.utls && tls.utls.fingerprint;
+    const fp = (settings && settings.utlsRotation && rawFp !== 'unsafe' && !(pattng && pattng.unsafeFingerprint))
+      ? pickRotatedFingerprint(server || name || '', rawFp || 'chrome')
+      : rawFp;
     if (fp && fp !== 'unsafe' && !(pattng && pattng.unsafeFingerprint)) {
       target['client-fingerprint'] = fp;
     }
@@ -149,6 +153,13 @@ function convertNodeToMihomoProxy(node, name, detourName = '') {
     const p = { ...base, type: 'hysteria2', password: ob.password || '' };
     if (tls && tls.server_name) p.sni = tls.server_name;
     if (tls && tls.insecure) p['skip-cert-verify'] = true;
+    if (ob.server_ports || node.hopPorts) {
+      const hop = normalizeHopPorts(ob.server_ports || node.hopPorts);
+      if (hop.mihomo) {
+        p.ports = hop.mihomo;
+        p['hop-interval'] = parseInt(normalizeHopInterval(ob.hop_interval || node.hopInterval || '30s'), 10) || 30;
+      }
+    }
     return p;
   }
   if (type === 'tuic') {
@@ -265,7 +276,7 @@ function buildMihomoConfig(state, opts = {}) {
     else if (detour === 'icmp' && hasIcmp) detourName = 'icmp';
     else if (detour && detour !== node.id && validNodeIds.has(detour)) detourName = `node-${detour}`;
 
-    const converted = convertNodeToMihomoProxy(node, tag, detourName);
+    const converted = convertNodeToMihomoProxy(node, tag, detourName, settings);
     if (converted) {
       proxies.push(converted);
       supportedNodeNames.push(tag);
@@ -344,6 +355,10 @@ function buildMihomoConfig(state, opts = {}) {
   const adsSeed = readSeedDomains(resourcesDir, 'ads-domains.txt', FALLBACK_ADS);
 
   const rules = [];
+  if (settings.blockQuic) {
+    // Reject UDP/443 so browsers fall back to TCP+TLS where fragment/padding anti-DPI works cleanly.
+    rules.push('AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+  }
   const blockedLan = Array.isArray(settings.blockedLanIps) ? settings.blockedLanIps : [];
   for (const ip of blockedLan) {
     const clean = String(ip || '').trim();

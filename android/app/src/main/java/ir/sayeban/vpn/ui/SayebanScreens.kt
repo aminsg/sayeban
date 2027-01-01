@@ -189,6 +189,15 @@ fun HomeScreen(
     onGoSubs: () -> Unit,
     onGoLogs: () -> Unit,
     onApplyScenarioPreset: (String) -> Unit = {},
+    fakeIpEnabled: Boolean = false,
+    fragmentEnabled: Boolean = false,
+    blockQuic: Boolean = false,
+    geoRulesEnabled: Boolean = true,
+    srsCachedLabel: String = "",
+    onToggleFakeIp: () -> Unit = {},
+    onToggleFragment: () -> Unit = {},
+    onToggleBlockQuic: () -> Unit = {},
+    onRefreshSrs: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -651,6 +660,65 @@ fun HomeScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Interactive Smart Status Chips (tap to toggle / refresh)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            val statusChips = listOf(
+                Triple(
+                    if (fa) (if (fakeIpEnabled) "FakeIP فعال" else "FakeIP خاموش") else (if (fakeIpEnabled) "FakeIP ON" else "FakeIP OFF"),
+                    fakeIpEnabled,
+                    onToggleFakeIp
+                ),
+                Triple(
+                    if (srsCachedLabel.isNotBlank()) srsCachedLabel else if (fa) (if (geoRulesEnabled) ".srs آماده" else ".srs خاموش") else (if (geoRulesEnabled) ".srs Ready" else ".srs OFF"),
+                    geoRulesEnabled,
+                    onRefreshSrs
+                ),
+                Triple(
+                    if (fa) (if (fragmentEnabled) "Fragment فعال" else "Fragment خاموش") else (if (fragmentEnabled) "Fragment ON" else "Fragment OFF"),
+                    fragmentEnabled,
+                    onToggleFragment
+                ),
+                Triple(
+                    if (fa) (if (blockQuic) "QUIC مسدود" else "QUIC باز") else (if (blockQuic) "QUIC Block" else "QUIC Allow"),
+                    blockQuic,
+                    onToggleBlockQuic
+                ),
+                Triple(
+                    tunnel.realDelayMs?.let { if (fa) "تاخیر ${it}ms" else "Delay ${it}ms" }
+                        ?: selectedNode?.pingMs?.let { if (fa) "پینگ ${it}ms" else "Ping ${it}ms" }
+                        ?: if (fa) "تست پینگ" else "Test Ping",
+                    (tunnel.realDelayMs ?: selectedNode?.pingMs) != null,
+                    onPingSelected
+                )
+            )
+            statusChips.forEach { (label, active, onClick) ->
+                val chipColor = if (active) TealAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
+                val borderColor = if (active) TealAccent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = style.borderAlpha)
+                val textColor = if (active) TealAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = chipColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier.clickable(onClick = onClick)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = textColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -2252,6 +2320,9 @@ fun SettingsScreen(
     onImportBackupFile: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onGeoRulesEnabled: (Boolean) -> Unit = {},
+    onFakeIpEnabled: (Boolean) -> Unit = {},
+    srsCacheSummary: String = "",
+    onRefreshSrsRules: () -> Unit = {},
     onSelectIranBanksPreset: () -> Unit = {},
     onExportEncryptedSync: ((String) -> Result<String>)? = null,
     onImportEncryptedSync: ((String, String) -> Result<Unit>)? = null,
@@ -2526,9 +2597,34 @@ fun SettingsScreen(
                 }
             }
             ToggleRow(
-                label = if (fa) "استفاده از قوانین GeoIP/GeoSite (.srs) و مسدودسازی تبلیغات" else "Enable GeoIP/GeoSite (.srs) & ad-block rule-sets",
+                label = if (fa) "استفاده از قوانین محلی GeoIP/GeoSite (.srs) و مسدودسازی تبلیغات" else "Enable offline GeoIP/GeoSite (.srs) & ad-block rule-sets",
                 checked = settings.geoRulesEnabled,
                 onCheckedChange = onGeoRulesEnabled
+            )
+            if (settings.geoRulesEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        srsCacheSummary.ifBlank {
+                            if (fa) "کش محلی آماده نیست؛ VPN بدون خطای GitHub وصل می‌شود." else "Cache pending; VPN connects without GitHub errors."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onRefreshSrsRules) {
+                        Text(if (fa) "دانلود / آپدیت .srs" else "Update .srs")
+                    }
+                }
+            }
+            ToggleRow(
+                label = if (fa) "حالت FakeIP (کاهش تأخیر DNS و بهبود بازی)" else "Enable FakeIP (faster DNS & gaming latency)",
+                checked = settings.fakeIpEnabled,
+                onCheckedChange = onFakeIpEnabled
             )
             OutlinedButton(
                 onClick = { showCustomDomainsDialog = true },

@@ -1209,6 +1209,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGeoRulesEnabled(enabled: Boolean) {
         store.updateSettings { it.copy(geoRulesEnabled = enabled) }
+        if (enabled) {
+            val status = ir.sayeban.vpn.tools.SrsRuleSetManager.status(getApplication())
+            if (status.cachedCount < status.totalCount) {
+                refreshSrsRules(force = false)
+            }
+        }
+    }
+
+    fun setFakeIpEnabled(enabled: Boolean) {
+        store.updateSettings { it.copy(fakeIpEnabled = enabled) }
+    }
+
+    fun srsCacheSummary(): String {
+        val st = ir.sayeban.vpn.tools.SrsRuleSetManager.status(getApplication())
+        val fa = settings.value.language == "fa"
+        val kb = st.totalBytes / 1024L
+        return if (fa) {
+            if (st.cachedCount == 0) "هنوز کش محلی دانلود نشده (اتصال بدون خطای GitHub)"
+            else "${st.cachedCount}/${st.totalCount} فایل محلی ذخیره شده (${kb} KB)"
+        } else {
+            if (st.cachedCount == 0) "No local cache yet (connects safely without GitHub error)"
+            else "${st.cachedCount}/${st.totalCount} cached offline (${kb} KB)"
+        }
+    }
+
+    fun refreshSrsRules(force: Boolean = true) {
+        val fa = settings.value.language == "fa"
+        viewModelScope.launch {
+            _toast.value = if (fa) "در حال دریافت قوانین محلی .srs از آینه‌ها..." else "Downloading offline .srs rule-sets via mirrors..."
+            val proxyPort = if (SayebanVpnService.state.value.phase == TunnelPhase.CONNECTED && settings.value.localProxyEnabled) {
+                settings.value.mixedPort
+            } else null
+            val res = ir.sayeban.vpn.tools.SrsRuleSetManager.downloadAll(getApplication(), proxyPort = proxyPort, force = force)
+            res.onSuccess { count ->
+                val st = ir.sayeban.vpn.tools.SrsRuleSetManager.status(getApplication())
+                _toast.value = if (fa) {
+                    "قوانین .srs آماده است: ${st.cachedCount}/${st.totalCount} فایل محلی ($count جدید)"
+                } else {
+                    ".srs rules ready: ${st.cachedCount}/${st.totalCount} cached ($count updated)"
+                }
+            }.onFailure { err ->
+                _toast.value = if (fa) {
+                    "دانلود .srs انجام نشد (VPN بدون آن هم وصل می‌شود): ${err.message}"
+                } else {
+                    ".srs download failed (VPN still connects safely): ${err.message}"
+                }
+            }
+        }
     }
 
     fun setIpv6(enabled: Boolean) {
@@ -1432,11 +1480,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportSelectedConfigJson(): String? {
         val node = store.selectedNode() ?: return null
-        return SingBoxConfigBuilder.build(node, settings.value, nodes.value)
+        val cachedSrs = ir.sayeban.vpn.tools.SrsRuleSetManager.cachedRuleSetPaths(getApplication())
+        return SingBoxConfigBuilder.build(node, settings.value, nodes.value, cachedSrs)
     }
 
     fun exportNodeConfigJson(node: NodeItem): String {
-        return SingBoxConfigBuilder.build(node, settings.value, nodes.value)
+        val cachedSrs = ir.sayeban.vpn.tools.SrsRuleSetManager.cachedRuleSetPaths(getApplication())
+        return SingBoxConfigBuilder.build(node, settings.value, nodes.value, cachedSrs)
     }
 
     fun exportBackupJson(): String = store.exportBackupJson()

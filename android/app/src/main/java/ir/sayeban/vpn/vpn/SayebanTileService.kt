@@ -77,4 +77,13 @@ class SayebanTileService : TileService() {
         }
         tile.updateTile()
     }
+
+    companion object {
+        fun requestUpdate(context: android.content.Context) {
+            runCatching {
+                val cn = android.content.ComponentName(context, SayebanTileService::class.java)
+                requestListeningState(context, cn)
+            }
+        }
+    }
 }

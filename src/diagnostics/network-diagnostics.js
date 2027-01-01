@@ -168,6 +168,9 @@ function inspectTlsEndpoint(host, { port = 443, servername = '', timeoutMs = 450
     sock.once('error', (err) => {
       finish({ ok: false, status: 'failed', stage: err.code === 'ECONNRESET' ? 'tcp_reset' : 'tls_error', error: err.code || err.message });
     });
+    sock.once('close', () => {
+      finish({ ok: false, status: 'failed', stage: 'tls_closed', error: 'Connection closed during TLS handshake' });
+    });
     sock.once('secureConnect', () => {
       const cert = sock.getPeerCertificate(false) || {};
       const cipher = sock.getCipher() || {};

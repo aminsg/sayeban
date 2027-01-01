@@ -1080,6 +1080,20 @@
                       </button>` : ''}
                   </div>
                 </div>
+                <div class="preset-quick-bar" role="group" aria-label="${esc(I18N.getLang() === 'en' ? 'Scenario Presets' : 'پریست‌های سریع')}">
+                  ${[
+                    { id: 'balanced', fa: 'متعادل', en: 'Balanced' },
+                    { id: 'gaming', fa: 'گیمینگ', en: 'Gaming' },
+                    { id: 'ai_dev', fa: 'هوش مصنوعی', en: 'AI & Dev' },
+                    { id: 'streaming', fa: 'استریم', en: 'Streaming' },
+                    { id: 'antidpi', fa: 'ضد DPI', en: 'Anti-DPI' },
+                  ].map((p) => {
+                    const activePreset = (settings.usageProfile || 'balanced') === p.id;
+                    return `<button type="button" class="preset-chip-btn ${activePreset ? 'is-active' : ''}" data-scenario-preset="${p.id}" aria-pressed="${activePreset ? 'true' : 'false'}">${esc(I18N.getLang() === 'en' ? p.en : p.fa)}</button>`;
+                  }).join('')}
+                  <button type="button" class="preset-chip-btn is-ab" id="dash-ab-test-btn">${esc(I18N.getLang() === 'en' ? 'A/B Test Anti-DPI' : 'تست A/B ضد DPI')}</button>
+                  <button type="button" class="preset-chip-btn" id="dash-antidpi-v43-btn">${esc(t('antiDpi43.openBtn') || (I18N.getLang() === 'en' ? 'Anti-DPI Pro' : 'ضد DPI پیشرفته'))}</button>
+                </div>
                 <div class="server-switcher-box">
                   <div class="server-sw-info">
                     ${flagImg(activeInfo.code, 22) || `<span class="proto-tag">${esc((activeInfo.proto || 'AUTO').split(' ')[0])}</span>`}
@@ -1489,6 +1503,25 @@
         renderDashboard();
       } catch (err) { toast(err.message, 'err'); }
     });
+    root.querySelectorAll('[data-scenario-preset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const preset = btn.getAttribute('data-scenario-preset');
+        if (!preset) return;
+        btn.disabled = true;
+        try {
+          const res = await api('POST', '/api/v3/scenario-preset', { preset });
+          if (res && res.state) state.S = res.state;
+          const label = I18N.getLang() === 'en'
+            ? `Preset applied: ${(res && res.applied && res.applied.labelEn) || preset}`
+            : `پریست فعال شد: ${(res && res.applied && res.applied.labelFa) || preset}`;
+          toast(res && res.warning ? `${label} — ${res.warning}` : label, res && res.warning ? 'warn' : 'ok');
+          renderDashboard();
+        } catch (err) { toast(err.message, 'err'); }
+        finally { btn.disabled = false; }
+      });
+    });
+    $('#dash-ab-test-btn', root)?.addEventListener('click', () => openAntiDpiAbTestModal());
+    $('#dash-antidpi-v43-btn', root)?.addEventListener('click', () => openAntiDpiV43Modal());
     bindUnblockerCard(root, 'dash', renderDashboard);
     $('#hero-server-select', root)?.addEventListener('change', async (e) => {
       try {
@@ -1915,6 +1948,19 @@
   function renderConfigs() {
     const root = $('#configs-root');
     if (!root || !state.S) return;
+    const nowTs = Date.now();
+    if (!state.hourlyStabilityLoading && (!state.hourlyStabilityAt || nowTs - state.hourlyStabilityAt > 60000)) {
+      state.hourlyStabilityLoading = true;
+      api('GET', '/api/v3/stability/hourly').then((d) => {
+        state.hourlyStability = (d && d.stats) || {};
+        state.hourlyStabilityAt = Date.now();
+        if (d && d.stats && Object.keys(d.stats).length && root && !root.hidden && root.offsetParent !== null) {
+          renderConfigs();
+        }
+      }).catch(() => {}).finally(() => {
+        state.hourlyStabilityLoading = false;
+      });
+    }
     const lang = I18N.getLang();
     const S = state.S;
     const allNodes = S.nodes || [];
@@ -2166,6 +2212,41 @@
                   const col = score >= 80 ? 'var(--green)' : (score >= 50 ? 'var(--amber)' : 'var(--red)');
                   return `<span class="stability-spark ltr" title="24h stability: ${score}% (${hist.length} samples)"><svg class="spark-svg" viewBox="0 0 58 18" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="1.6" stroke-linecap="round" points="${poly}"/></svg>${score}%</span>`;
                 })()}
+                ${(() => {
+                  const byOp = (state.hourlyStability && state.hourlyStability[n.id]) || null;
+                  if (!byOp || typeof byOp !== 'object') return '';
+                  const cells = [];
+                  let hasAny = false;
+                  for (let h = 0; h < 24; h += 1) {
+                    const hr = String(h);
+                    let ok = 0;
+                    let total = 0;
+                    let latSum = 0;
+                    let latCnt = 0;
+                    const ops = [];
+                    for (const [opName, hoursMap] of Object.entries(byOp)) {
+                      const b = hoursMap && hoursMap[hr];
+                      if (!b || !b.total) continue;
+                      total += b.total;
+                      ok += b.ok || 0;
+                      if (b.avgLatencyMs) {
+                        latSum += b.avgLatencyMs * b.total;
+                        latCnt += b.total;
+                      }
+                      ops.push(opName);
+                    }
+                    if (total > 0) hasAny = true;
+                    const rate = total ? ok / total : null;
+                    const cls = rate === null ? 'hm-empty' : (rate >= 0.8 ? 'hm-ok' : (rate >= 0.45 ? 'hm-warn' : 'hm-bad'));
+                    const avgMs = latCnt ? `${Math.round(latSum / latCnt)}ms` : '—';
+                    const title = total
+                      ? `${String(h).padStart(2, '0')}:00 · ${Math.round(rate * 100)}% (${ok}/${total}) · ${avgMs}${ops.length ? ` · ${ops.join(',')}` : ''}`
+                      : `${String(h).padStart(2, '0')}:00 · No data`;
+                    cells.push(`<i class="hm-cell ${cls}" title="${esc(title)}"></i>`);
+                  }
+                  if (!hasAny) return '';
+                  return `<span class="stability-heatmap ltr" aria-label="24h hourly stability heatmap">${cells.join('')}</span>`;
+                })()}
               </div>
             </div>
           </div>
@@ -2265,6 +2346,7 @@
               <button type="button" class="nmm-item" id="cfg-feed-sched-btn">${ICONS.refresh} ${esc(lang === 'en' ? 'Auto-Refresh & Prune' : 'زمان‌بندی خودکار منابع رایگان')}</button>
               <button type="button" class="nmm-item" id="cfg-ext-cores-btn">${ICONS.download} ${esc(lang === 'en' ? 'Binaries & Helper Cores' : 'مرکز دانلود هسته‌ها و ابزارها')}</button>
               <button type="button" class="nmm-item" id="cfg-export">${ICONS.copy} ${esc(t('configs.exportAll'))}</button>
+              <button type="button" class="nmm-item" id="cfg-node-audit">${ICONS.shield} ${esc(lang === 'en' ? 'Server Health & Audit' : 'ممیزی سلامت و سازگاری')}</button>
               <button type="button" class="nmm-item" id="cfg-dedupe">${ICONS.refresh} ${esc(t('configs.dedupe'))}</button>
               <button type="button" class="nmm-item is-danger" id="cfg-prune-dead">${ICONS.trash} ${esc(t('configs.pruneDead'))}</button>
               <button type="button" class="nmm-item is-danger" id="cfg-delete-all">${ICONS.trash} ${esc(lang === 'en' ? 'Delete ALL Configs…' : 'حذف یکجای همه کانفیگ‌ها…')}</button>
@@ -2625,6 +2707,7 @@
     });
     $('#cfg-check-google', root)?.addEventListener('click', () => runGoogleAiCheck(''));
     $('#cfg-npv-btn', root)?.addEventListener('click', openNpvModal);
+    $('#cfg-node-audit', root)?.addEventListener('click', openNodeAuditModal);
     $('#cfg-dedupe', root)?.addEventListener('click', async () => {
       try {
         const res = await api('POST', '/api/nodes/dedupe', {});
@@ -2998,6 +3081,302 @@
         renderConfigs();
       } catch (err) { toast(err.message, 'err'); }
     });
+  }
+
+  function openAntiDpiV43Modal() {
+    const root = $('#modal-root');
+    if (!root || !state.S) return;
+    const en = I18N.getLang() === 'en';
+    const settings = (state.S && state.S.settings) || {};
+    const nodes = Array.isArray(state.S && state.S.nodes) ? state.S.nodes : [];
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    root.hidden = false;
+    root.innerHTML = `
+      <div class="modal-backdrop" id="ad43-backdrop">
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <h3>${esc(t('antiDpi43.title') || (en ? 'Anti-DPI Pro Controls (v4.3)' : 'کنترل‌های پیشرفته ضد DPI (نسخه ۴.۳)'))}</h3>
+            <button type="button" class="icon-btn" id="ad43-close">✕</button>
+          </div>
+          <div class="modal-body" style="display:grid;gap:12px">
+            <label class="switch-row">
+              <span>${esc(t('antiDpi43.utlsRotation') || (en ? 'Dynamic uTLS Fingerprint Rotation' : 'چرخش پویای اثرانگشت uTLS'))}</span>
+              <input type="checkbox" id="ad43-utls" ${settings.utlsRotation ? 'checked' : ''} />
+            </label>
+            <label class="switch-row">
+              <span>${esc(t('antiDpi43.dnsPool') || (en ? 'Encrypted DNS Pool (DoH / DoT / DoQ)' : 'استخر DNS رمزنگاری‌شده (DoH / DoT / DoQ)'))}</span>
+              <input type="checkbox" id="ad43-dnspool" ${settings.dnsPoolEnabled ? 'checked' : ''} />
+            </label>
+            <label class="switch-row">
+              <span>${esc(t('antiDpi43.blockUdp53') || (en ? 'Block Plaintext UDP/53 DNS Leaks' : 'مسدودسازی نشت DNS روی UDP/53'))}</span>
+              <input type="checkbox" id="ad43-udp53" ${settings.blockDnsLeakUdp53 ? 'checked' : ''} />
+            </label>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <span>${esc(t('antiDpi43.paddingProfile') || (en ? 'AnyTLS Padding Profile' : 'پروفایل Padding (AnyTLS)'))}</span>
+              <select class="input" id="ad43-padding" style="max-width:180px">
+                <option value="balanced" ${(settings.paddingProfile || 'balanced') === 'balanced' ? 'selected' : ''}>${esc(en ? 'Balanced' : 'متعادل')}</option>
+                <option value="aggressive" ${settings.paddingProfile === 'aggressive' ? 'selected' : ''}>${esc(en ? 'Aggressive' : 'تشدیدشده')}</option>
+                <option value="stealth" ${settings.paddingProfile === 'stealth' ? 'selected' : ''}>${esc(en ? 'Stealth' : 'نامحسوس')}</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end">
+              <button type="button" class="btn primary small" id="ad43-save">${esc(t('antiDpi43.saveBtn') || (en ? 'Save & Apply' : 'ذخیره و اعمال'))}</button>
+            </div>
+            <hr style="border:none;border-top:1px solid var(--border-soft);margin:2px 0" />
+            <div style="display:grid;gap:8px">
+              <strong>${esc(t('antiDpi43.xhttpTitle') || (en ? 'Reality → XHTTP Fallback Generator' : 'ساخت مسیر پشتیبان XHTTP'))}</strong>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <select class="input" id="ad43-xhttp-node" style="flex:1;min-width:180px">
+                  ${nodes.filter((n) => n && ['vless', 'vmess', 'trojan'].includes(String(n.protocol || '').toLowerCase())).map((n) => `<option value="${esc(n.id)}" ${state.S.selected === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+                </select>
+                <input class="input ltr" id="ad43-xhttp-path" value="/xhttp" style="max-width:120px" placeholder="/xhttp" />
+                <button type="button" class="btn ghost small" id="ad43-xhttp-btn">${esc(t('antiDpi43.xhttpCreate') || (en ? 'Create XHTTP Backup' : 'ساخت نسخه XHTTP'))}</button>
+              </div>
+            </div>
+            <div style="display:grid;gap:8px">
+              <strong>${esc(t('antiDpi43.relayTitle') || (en ? '1-Click Relay / Residential Chain' : 'زنجیره‌سازی معکوس (Relay / Residential)'))}</strong>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <select class="input" id="ad43-entry" style="flex:1;min-width:150px" aria-label="Entry Relay">
+                  <option value="">${esc(en ? 'Entry (Relay)...' : 'سرور ورودی (رله)...')}</option>
+                  ${nodes.map((n) => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}
+                </select>
+                <select class="input" id="ad43-exit" style="flex:1;min-width:150px" aria-label="Exit Node">
+                  <option value="">${esc(en ? 'Exit (Clean IP)...' : 'سرور خروجی (نهایی)...')}</option>
+                  ${nodes.map((n) => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}
+                </select>
+                <button type="button" class="btn ghost small" id="ad43-relay-btn">${esc(t('antiDpi43.relayLink') || (en ? 'Link Chain' : 'اتصال زنجیره'))}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    $('#ad43-close', root)?.addEventListener('click', close);
+    $('#ad43-backdrop', root)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) close(); });
+    $('#ad43-save', root)?.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/v3/anti-dpi/options', {
+          utlsRotation: Boolean($('#ad43-utls', root)?.checked),
+          dnsPoolEnabled: Boolean($('#ad43-dnspool', root)?.checked),
+          blockDnsLeakUdp53: Boolean($('#ad43-udp53', root)?.checked),
+          paddingProfile: $('#ad43-padding', root)?.value || 'balanced',
+        });
+        if (res && res.state) state.S = res.state;
+        toast(en ? 'Anti-DPI Pro options saved.' : 'تنظیمات ضد DPI پیشرفته ذخیره شد.', 'ok');
+        close();
+        renderDashboard();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#ad43-xhttp-btn', root)?.addEventListener('click', async () => {
+      const nodeId = $('#ad43-xhttp-node', root)?.value;
+      const pathVal = $('#ad43-xhttp-path', root)?.value || '/xhttp';
+      if (!nodeId) return toast(en ? 'Select a VLESS/VMess/Trojan node first.' : 'ابتدا یک سرور VLESS/VMess/Trojan انتخاب کنید.', 'warn');
+      try {
+        const res = await api('POST', '/api/v3/xhttp-fallback', { nodeId, path: pathVal });
+        if (res && res.state) state.S = res.state;
+        toast(en ? `Created: ${(res && res.node && res.node.name) || 'XHTTP backup'}` : `ساخته شد: ${(res && res.node && res.node.name) || 'XHTTP'}`, 'ok');
+        close();
+        renderDashboard();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+    $('#ad43-relay-btn', root)?.addEventListener('click', async () => {
+      const entryNodeId = $('#ad43-entry', root)?.value;
+      const exitNodeId = $('#ad43-exit', root)?.value;
+      try {
+        const res = await api('POST', '/api/v3/relay-chain', { entryNodeId, exitNodeId });
+        if (res && res.state) state.S = res.state;
+        toast(en ? `Chain linked: ${res.entryName} → ${res.exitName}` : `زنجیره متصل شد: ${res.entryName} ← ${res.exitName}`, 'ok');
+        close();
+        renderDashboard();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  }
+
+  async function openAntiDpiAbTestModal() {
+    const root = $('#modal-root');
+    if (!root) return;
+    const en = I18N.getLang() === 'en';
+    const close = () => { root.hidden = true; root.innerHTML = ''; };
+    const renderLoading = () => {
+      root.hidden = false;
+      root.innerHTML = `
+        <div class="modal-backdrop" id="abtest-backdrop">
+          <div class="modal-card" role="dialog" aria-modal="true">
+            <div class="modal-head">
+              <h3>${esc(en ? 'Anti-DPI A/B Test' : 'تست A/B ضد DPI')}</h3>
+              <button type="button" class="icon-btn" id="abtest-close">✕</button>
+            </div>
+            <div class="modal-body" style="text-align:center;padding:24px 16px">
+              <div class="caption">${esc(en ? 'Measuring real TCP/TLS handshake probes (baseline vs current round)...' : 'در حال اندازه‌گیری واقعی TCP و هندشیک TLS (دور پایه در برابر دور دوم)...')}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      $('#abtest-close', root)?.addEventListener('click', close);
+      $('#abtest-backdrop', root)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) close(); });
+    };
+    renderLoading();
+    try {
+      const r = await api('POST', '/api/v3/ab-test', { samples: 3 });
+      const b = r.baseline || {};
+      const c = r.candidate || {};
+      const deltaTxt = r.deltaMs === null ? '—' : `${r.deltaMs > 0 ? '+' : ''}${r.deltaMs} ms`;
+      const passTxt = `${r.passDelta > 0 ? '+' : ''}${Math.round((r.passDelta || 0) * 100)}%`;
+      root.innerHTML = `
+        <div class="modal-backdrop" id="abtest-backdrop">
+          <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+            <div class="modal-head">
+              <h3>${esc(en ? 'Anti-DPI A/B Test Results' : 'نتیجه تست A/B ضد DPI')}</h3>
+              <button type="button" class="icon-btn" id="abtest-close">✕</button>
+            </div>
+            <div class="modal-body">
+              <div class="caption" style="margin-bottom:10px">
+                <bdi class="ltr">${esc((r.target && r.target.nodeName) || '')} (${esc((r.target && r.target.host) || '')}:${esc((r.target && r.target.port) || 443)})</bdi>
+                ${(r.activeTactics && r.activeTactics.length) ? ` · ${esc(r.activeTactics.join(', '))}` : ''}
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px">
+                <div class="card" style="padding:10px 12px">
+                  <div class="caption">${esc(en ? 'Round A (Baseline)' : 'دور A (پایه)')}</div>
+                  <strong class="ltr">${b.avgMs !== null && b.avgMs !== undefined ? `${fmtNum(b.avgMs)} ms` : '—'}</strong>
+                  <div class="caption ltr">${fmtNum(b.okCount || 0)}/${fmtNum(b.samples || 0)} · Jitter ${b.jitterMs ?? '—'}ms · TLS ${b.tlsOk ? 'OK' : 'FAIL'}</div>
+                </div>
+                <div class="card" style="padding:10px 12px">
+                  <div class="caption">${esc(en ? 'Round B (Active)' : 'دور B (فعلی)')}</div>
+                  <strong class="ltr">${c.avgMs !== null && c.avgMs !== undefined ? `${fmtNum(c.avgMs)} ms` : '—'}</strong>
+                  <div class="caption ltr">${fmtNum(c.okCount || 0)}/${fmtNum(c.samples || 0)} · Jitter ${c.jitterMs ?? '—'}ms · TLS ${c.tlsOk ? 'OK' : 'FAIL'}</div>
+                </div>
+                <div class="card" style="padding:10px 12px">
+                  <div class="caption">${esc(en ? 'Measured Delta' : 'اختلاف اندازه‌گیری')}</div>
+                  <strong class="ltr">${esc(deltaTxt)}</strong>
+                  <div class="caption ltr">${esc(en ? 'Pass Δ' : 'تغییر موفقیت')}: ${esc(passTxt)}</div>
+                </div>
+              </div>
+              <div class="card" style="padding:10px 12px;margin-bottom:10px">
+                <div>${esc(en ? r.recommendationEn : r.recommendationFa)}</div>
+              </div>
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button type="button" class="btn ghost small" id="abtest-rerun">${esc(en ? 'Re-run' : 'اجرای مجدد')}</button>
+                <button type="button" class="btn primary small" id="abtest-done">${esc(en ? 'Close' : 'بستن')}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      $('#abtest-close', root)?.addEventListener('click', close);
+      $('#abtest-done', root)?.addEventListener('click', close);
+      $('#abtest-rerun', root)?.addEventListener('click', () => openAntiDpiAbTestModal());
+      $('#abtest-backdrop', root)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) close(); });
+    } catch (err) {
+      close();
+      toast(err.message, 'err');
+    }
+  }
+
+  async function openNodeAuditModal() {
+    const root = $('#modal-root');
+    if (!root) return;
+    const lang = I18N.getLang();
+    const en = lang === 'en';
+    let data;
+    try {
+      data = await api('GET', '/api/v3/node-audit');
+    } catch (err) {
+      toast(err.message, 'err');
+      return;
+    }
+    const draw = (report) => {
+      const s = (report && report.summary) || {};
+      const dupes = Array.isArray(report && report.duplicateGroups) ? report.duplicateGroups : [];
+      const broken = Array.isArray(report && report.brokenNodes) ? report.brokenNodes : [];
+      root.hidden = false;
+      root.innerHTML = `
+        <div class="modal-backdrop" id="naud-backdrop">
+          <div class="modal-card modal-wide" role="dialog" aria-modal="true">
+            <div class="modal-head">
+              <h3>${esc(en ? 'Server Health, Compatibility & Duplicate Audit' : 'ممیزی سلامت، سازگاری هسته‌ها و سرورهای تکراری')}</h3>
+              <button type="button" class="icon-btn" id="naud-close">✕</button>
+            </div>
+            <div class="modal-body">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:14px">
+                <div class="card" style="padding:10px 12px"><div class="caption">${esc(en ? 'Total' : 'کل سرورها')}</div><strong class="ltr">${fmtNum(s.total || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">sing-box</div><strong class="ltr">${fmtNum(s.singBoxCompatible || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">Xray</div><strong class="ltr">${fmtNum(s.xrayCompatible || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">Mihomo</div><strong class="ltr">${fmtNum(s.mihomoCompatible || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">${esc(en ? 'Duplicates' : 'تکراری')}</div><strong class="ltr">${fmtNum(s.duplicateNodeCount || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">${esc(en ? 'Broken' : 'خراب')}</div><strong class="ltr">${fmtNum(s.brokenCount || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">${esc(en ? 'Insecure TLS' : 'TLS ناامن')}</div><strong class="ltr">${fmtNum(s.insecureCount || 0)}</strong></div>
+                <div class="card" style="padding:10px 12px"><div class="caption">${esc(en ? 'Missing uTLS' : 'بدون uTLS')}</div><strong class="ltr">${fmtNum(s.missingUtlsCount || 0)}</strong></div>
+              </div>
+              ${dupes.length ? `
+                <div style="margin-bottom:12px">
+                  <div class="caption" style="margin-bottom:6px">${esc(en ? `Duplicate groups (${dupes.length})` : `گروه‌های تکراری (${fmtNum(dupes.length)})`)}</div>
+                  <div class="advisor-list">
+                    ${dupes.slice(0, 12).map((g) => `
+                      <div class="advisor-item sev-low">
+                        <div class="advisor-copy">
+                          <div class="advisor-head">
+                            <span class="sev-pill">×${fmtNum(g.count)}</span>
+                            <span>${esc(g.keepName)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${broken.length ? `
+                <div style="margin-bottom:12px">
+                  <div class="caption" style="margin-bottom:6px">${esc(en ? `Broken configs (${broken.length})` : `کانفیگ‌های خراب (${fmtNum(broken.length)})`)}</div>
+                  <div class="advisor-list">
+                    ${broken.slice(0, 12).map((b) => `
+                      <div class="advisor-item sev-high">
+                        <div class="advisor-copy">
+                          <div class="advisor-head">
+                            <span class="sev-pill">${esc(b.protocol)}</span>
+                            <span>${esc(b.name)} — ${esc(b.reason)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${!dupes.length && !broken.length && !(s.insecureCount) ? `<div class="caption">${esc(t('advisor.allGood'))}</div>` : ''}
+            </div>
+            <div class="modal-foot">
+              <div class="modal-foot-btns">
+                ${dupes.length ? `<button type="button" class="btn ghost" id="naud-fix-dupes">${esc(en ? 'Remove Duplicates' : 'حذف تکراری‌ها')}</button>` : ''}
+                ${(dupes.length || broken.length) ? `<button type="button" class="btn primary" id="naud-fix-all">${esc(en ? 'Clean Duplicates & Broken' : 'پاک‌سازی تکراری و خراب')}</button>` : ''}
+                <button type="button" class="btn ghost" id="naud-done">${esc(t('common.close'))}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      const close = () => { root.hidden = true; root.innerHTML = ''; };
+      $('#naud-close', root)?.addEventListener('click', close);
+      $('#naud-done', root)?.addEventListener('click', close);
+      $('#naud-backdrop', root)?.addEventListener('click', (e) => { if (e.target.id === 'naud-backdrop') close(); });
+      const applyFix = async (removeBroken) => {
+        try {
+          const res = await api('POST', '/api/v3/node-audit/fix', { dedupe: true, removeBroken });
+          if (res.state) state.data = res.state;
+          toast(
+            en
+              ? `Cleaned ${res.removedTotal} item(s) (${res.removedDuplicates} dup, ${res.removedBroken} broken)`
+              : `${fmtNum(res.removedTotal)} مورد پاک‌سازی شد (${fmtNum(res.removedDuplicates)} تکراری، ${fmtNum(res.removedBroken)} خراب)`,
+            res.removedTotal ? 'ok' : 'info'
+          );
+          renderConfigs();
+          draw(res.audit);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      };
+      $('#naud-fix-dupes', root)?.addEventListener('click', () => applyFix(false));
+      $('#naud-fix-all', root)?.addEventListener('click', () => applyFix(true));
+    };
+    draw(data);
   }
 
   function openFingerprintAuditModal(node, audit) {

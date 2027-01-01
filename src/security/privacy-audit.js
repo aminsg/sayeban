@@ -62,6 +62,39 @@ function runPrivacySecurityAudit({ store, engine, tor, vault, host = '127.0.0.1'
     detailFa: dnsProt ? 'فعال است.' : 'غیرفعال است؛ ممکن است DNS درخواست‌ها به ISP نشت کند.',
   });
 
+  const blockQuicOn = Boolean(settings.blockQuic);
+  checks.push({
+    id: 'block-quic-dpi',
+    category: 'antidpi',
+    severity: blockQuicOn ? 'pass' : 'info',
+    titleFa: 'مسدودسازی QUIC (UDP/443) برای ضدسانسور',
+    titleEn: 'QUIC (UDP/443) Fallback Guard',
+    detailFa: blockQuicOn ? 'فعال — مرورگرها روی TCP+TLS (سازگار با Fragment) برمی‌گردند.' : 'خاموش — در صورت اختلال یا مسدودی UDP/443 فعال‌سازی توصیه می‌شود.',
+  });
+
+  const fragOn = Boolean(settings.fragmentEnabled || settings.recordFragment);
+  checks.push({
+    id: 'tls-fragment',
+    category: 'antidpi',
+    severity: fragOn ? 'pass' : 'info',
+    titleFa: 'تکه‌تکه‌سازی TLS (Anti-SNI DPI)',
+    titleEn: 'TLS ClientHello Fragmentation',
+    detailFa: fragOn ? 'فعال است.' : 'خاموش است؛ برای عبور از فیلترینگ SNI می‌توانید آن را روشن کنید.',
+  });
+
+  const allNodes = Array.isArray(st.nodes) ? st.nodes : [];
+  const insecureNodes = allNodes.filter((n) => n && n.outbound && n.outbound.tls && n.outbound.tls.insecure === true).length;
+  checks.push({
+    id: 'node-tls-verify',
+    category: 'tls',
+    severity: insecureNodes === 0 ? 'pass' : 'warn',
+    titleFa: 'بررسی گواهی TLS سرورها',
+    titleEn: 'Server TLS Certificate Verification',
+    detailFa: insecureNodes === 0
+      ? 'هیچ سروری با حالت ناامن (insecure) یافت نشد.'
+      : `${insecureNodes} سرور دارای گزینه insecure (بدون بررسی گواهی) هستند.`,
+  });
+
   const torAuthHardened = Boolean(!tor || tor.cookieAuthEnabled !== false);
   checks.push({
     id: 'tor-control-auth',

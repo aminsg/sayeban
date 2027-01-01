@@ -415,6 +415,10 @@ class SayebanStore(private val context: Context) {
         put("localProxyEnabled", s.localProxyEnabled)
         put("fragmentEnabled", s.fragmentEnabled)
         put("blockQuic", s.blockQuic)
+        put("utlsRotation", s.utlsRotation)
+        put("dnsPoolEnabled", s.dnsPoolEnabled)
+        put("blockDnsLeakUdp53", s.blockDnsLeakUdp53)
+        put("paddingProfile", s.paddingProfile)
         put("autoConnectOnBoot", s.autoConnectOnBoot)
         put("autoFailoverEnabled", s.autoFailoverEnabled)
         put("autoSwitchOperatorProfile", s.autoSwitchOperatorProfile)
@@ -439,6 +443,7 @@ class SayebanStore(private val context: Context) {
         })
         put("favoriteNodeIds", JSONArray(s.favoriteNodeIds.toList()))
         put("geoRulesEnabled", s.geoRulesEnabled)
+        put("fakeIpEnabled", s.fakeIpEnabled)
         put("customDirectDomains", s.customDirectDomains)
         put("customProxyDomains", s.customProxyDomains)
         put("customBlockDomains", s.customBlockDomains)
@@ -499,12 +504,17 @@ class SayebanStore(private val context: Context) {
                 workDomains = sd.optString("workDomains", "")
             ) else SplitDnsConfig(),
             geoRulesEnabled = o.optBoolean("geoRulesEnabled", false),
+            fakeIpEnabled = o.optBoolean("fakeIpEnabled", false),
             ipv6Enabled = o.optBoolean("ipv6Enabled", false),
             mtu = o.optInt("mtu", 1400).coerceIn(1200, 1500),
             mixedPort = o.optInt("mixedPort", 10808).coerceIn(1024, 65535),
             localProxyEnabled = o.optBoolean("localProxyEnabled", true),
             fragmentEnabled = o.optBoolean("fragmentEnabled", false),
             blockQuic = o.optBoolean("blockQuic", false),
+            utlsRotation = o.optBoolean("utlsRotation", false),
+            dnsPoolEnabled = o.optBoolean("dnsPoolEnabled", false),
+            blockDnsLeakUdp53 = o.optBoolean("blockDnsLeakUdp53", false),
+            paddingProfile = o.optString("paddingProfile", "balanced").ifBlank { "balanced" },
             autoConnectOnBoot = o.optBoolean("autoConnectOnBoot", false),
             autoFailoverEnabled = o.optBoolean("autoFailoverEnabled", true),
             autoSwitchOperatorProfile = o.optBoolean("autoSwitchOperatorProfile", true),
