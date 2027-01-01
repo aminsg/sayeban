@@ -27,9 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -379,7 +379,7 @@ fun MetricTelemetryTray(
             ) {
                 TelemetryMetricCell(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.TrendingDown,
+                    icon = Icons.AutoMirrored.Rounded.TrendingDown,
                     label = if (fa) "اتلاف بسته" else "Packet loss",
                     value = packetLossPct?.let { String.format(Locale.US, "%d.00%%", it) } ?: "—"
                 )

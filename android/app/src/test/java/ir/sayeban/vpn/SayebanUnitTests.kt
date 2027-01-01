@@ -41,15 +41,27 @@ class SayebanUnitTests {
                 workDomains = "corp.local"
             )
         )
-        val json = SingBoxConfigBuilder.build(node, settings, listOf(node))
-        assertTrue(json.contains("\"example.com\""))
-        assertTrue(json.contains("ads.example.com"))
-        assertTrue(json.contains("corp.local"))
-        assertTrue(json.contains("\"dns-ai\""))
+        // Without local cached .srs files, builder stays safe with zero blocking GitHub URLs
+        val fallbackJson = SingBoxConfigBuilder.build(node, settings, listOf(node))
+        assertTrue(fallbackJson.contains("\"example.com\""))
+        assertTrue(fallbackJson.contains("ads.example.com"))
+        assertTrue(fallbackJson.contains("corp.local"))
+        assertTrue(fallbackJson.contains("\"dns-ai\""))
+        assertTrue(!fallbackJson.contains("raw.githubusercontent.com"))
+        assertTrue(!fallbackJson.contains("\"download_detour\""))
+
+        // With locally cached .srs files, builder emits local rule_set entries cleanly
+        val cachedPaths = mapOf(
+            "geosite-ir" to "/tmp/rules/geosite-ir.srs",
+            "geoip-ir" to "/tmp/rules/geoip-ir.srs",
+            "geosite-ads" to "/tmp/rules/geosite-ads.srs"
+        )
+        val json = SingBoxConfigBuilder.build(node, settings, listOf(node), cachedPaths)
         assertTrue(json.contains("geosite-ir"))
         assertTrue(json.contains("geoip-ir"))
         assertTrue(json.contains("geosite-ads"))
-        assertTrue(json.contains("\"download_detour\": \"proxy\""))
+        assertTrue(json.contains("\"type\": \"local\""))
+        assertTrue(!json.contains("raw.githubusercontent.com"))
     }
 
     @Test
@@ -297,5 +309,32 @@ class SayebanUnitTests {
         assertTrue(json.contains("\"padding_scheme\""))
         assertTrue(json.contains("\"network\": \"udp\""))
         assertTrue(json.contains("\"port\": 443"))
+    }
+
+    @Test
+    fun antiDpiV43_portHoppingUtlsRotationAndUdp53Block() {
+        val hyNode = NodeItem(
+            id = "hy-hop-1",
+            name = "Hy2 Hop",
+            protocol = ProtocolType.HYSTERIA2,
+            server = "hy.example.com",
+            port = 443,
+            password = "secret",
+            tls = true,
+            sni = "hy.example.com",
+            hopPorts = "20000-20100,30000",
+            hopInterval = "45s"
+        )
+        val settings = SayebanSettings(
+            utlsRotation = true,
+            blockDnsLeakUdp53 = true
+        )
+        val json = SingBoxConfigBuilder.build(hyNode, settings)
+        assertTrue(json.contains("\"server_ports\""))
+        assertTrue(json.contains("20000:20100"))
+        assertTrue(json.contains("30000:30000"))
+        assertTrue(json.contains("\"hop_interval\": \"45s\""))
+        assertTrue(json.contains("\"utls\""))
+        assertTrue(json.contains("\"port\": 53"))
     }
 }
